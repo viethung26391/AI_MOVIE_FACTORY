@@ -11,6 +11,10 @@ from .providers import ProviderError, GeminiClient
 
 class AdapterError(RuntimeError):pass
 class UncertainAdapterError(AdapterError):pass
+class ConfirmedApiRejection(AdapterError):
+    def __init__(self,evidence):
+        self.evidence=evidence
+        super().__init__(evidence.provider+' '+evidence.code+' HTTP '+str(evidence.status))
 
 
 class ClaudeHttpTransport:
@@ -32,7 +36,11 @@ class ClaudeHttpTransport:
         try:
             r=self.session.post(self.base+'/v1/messages',headers={'x-api-key':self._key,'anthropic-version':self.version,'content-type':'application/json'},json=body,timeout=self.timeout,allow_redirects=False)
             if 300<=getattr(r,'status_code',200)<400:raise UncertainAdapterError('Claude redirect rejected; no automatic resend')
-            if not r.ok:raise AdapterError('Claude HTTP '+str(r.status_code))
+            if not r.ok:
+                from .cp07_api_rejection import classify
+                evidence=classify('CLAUDE',self.base,r)
+                if evidence is not None:raise ConfirmedApiRejection(evidence)
+                raise AdapterError('Claude HTTP '+str(r.status_code))
             obj=r.json()
             if obj.get('stop_reason') in ('max_tokens','refusal','tool_use'):raise AdapterError('Claude incomplete or non-text termination')
             blocks=obj.get('content',[]);text=''.join(x.get('text','') for x in blocks if isinstance(x,dict) and x.get('type')=='text')
@@ -145,7 +153,11 @@ class GeminiHttpTransport:
             r=self.session.post(GEMINI_BASE+'/models/'+quote(model,safe='')+':generateContent',
                    headers={'x-goog-api-key':self._key,'Content-Type':'application/json'},json=body,
                    timeout=self.timeout,allow_redirects=False)
-            if not r.ok or 300<=getattr(r,'status_code',200)<400:raise AdapterError('Gemini HTTP '+str(r.status_code))
+            if not r.ok or 300<=getattr(r,'status_code',200)<400:
+                from .cp07_api_rejection import classify
+                evidence=classify('GEMINI',GEMINI_BASE,r)
+                if evidence is not None:raise ConfirmedApiRejection(evidence)
+                raise AdapterError('Gemini HTTP '+str(r.status_code))
             data=r.json();candidates=data.get('candidates',[])
             if len(candidates)!=1 or candidates[0].get('finishReason')!='STOP':
                 raise AdapterError('Gemini incomplete or non-text termination')

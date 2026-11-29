@@ -17,6 +17,7 @@ from .gpt_gateway_link import SHA
 PROVIDERS=('CLAUDE','GEMINI')
 LIMITS=('concurrency','rpm','rpd','tpm','tpd')
 ACTIVE=('RESERVED','SEND_CLAIMED','UNKNOWN')
+MAX_ATTEMPTS=3
 HEALTH=('UNVERIFIED','READY','DISABLED','REVOKED','QUOTA_EXHAUSTED','COOLDOWN')
 
 
@@ -71,6 +72,17 @@ class DirectApiPool:
                 payload_sha256 TEXT NOT NULL,plan_sha256 TEXT NOT NULL,reserved_at INTEGER NOT NULL,
                 reserved_tokens INTEGER NOT NULL,accounted_tokens INTEGER NOT NULL,state TEXT NOT NULL,
                 UNIQUE(project_id,task_id))""")
+            # Additive migration; keep original lease identity and config intact.
+            cols={x['name'] for x in db.execute('PRAGMA table_info(leases)')}
+            if 'quota_at' not in cols:
+                db.execute('ALTER TABLE leases ADD COLUMN quota_at INTEGER')
+                db.execute('UPDATE leases SET quota_at=reserved_at')
+            db.execute('''CREATE TABLE IF NOT EXISTS rejections (
+                lease_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,task_id TEXT NOT NULL,
+                provider TEXT NOT NULL,group_id TEXT NOT NULL,connection_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,payload_sha256 TEXT NOT NULL,plan_sha256 TEXT NOT NULL,
+                rejected_at INTEGER NOT NULL,accounted_tokens INTEGER NOT NULL,
+                status INTEGER NOT NULL,code TEXT NOT NULL,retry_after_sec INTEGER NOT NULL)''')
             for k in ('provider','group_id','connection_id'):
                 db.execute(f'CREATE INDEX IF NOT EXISTS lease_{k} ON leases({k},reserved_at,state)')
             row=db.execute('SELECT * FROM meta WHERE id=1').fetchone()
@@ -123,8 +135,11 @@ class DirectApiPool:
         out={'concurrency':active}
         for window,suffix in ((60,'m'),(86400,'d')):
             row=db.execute(f"""SELECT count(*),coalesce(sum(accounted_tokens),0) FROM leases
-                         WHERE {column}=? AND reserved_at>? AND state!='CANCELLED'""",(value,now-window)).fetchone()
-            out['rp'+suffix]=row[0];out['tp'+suffix]=row[1]
+                         WHERE {column}=? AND state NOT IN ('CANCELLED','SAFE_REJECTED')
+                         AND (quota_at>? OR state IN ('RESERVED','SEND_CLAIMED','UNKNOWN'))""",(value,now-window)).fetchone()
+            rejected=db.execute(f"""SELECT count(*),coalesce(sum(accounted_tokens),0) FROM rejections
+                         WHERE {column}=? AND rejected_at>?""",(value,now-window)).fetchone()
+            out['rp'+suffix]=row[0]+rejected[0];out['tp'+suffix]=row[1]+rejected[1]
         return out
 
     @staticmethod
@@ -145,30 +160,90 @@ class DirectApiPool:
             now=self._time(db)
             need(db.execute('SELECT 1 FROM leases WHERE project_id=? AND task_id=?',(project_id,task_id)).fetchone() is None,
                  'POOL_TASK_ALREADY_RESERVED_NO_RESEND')
-            pu=self._usage(db,'provider',provider,now)
-            if not self._fits(pu,self.config['providers'][provider],reserved_tokens):return None
-            candidates=[]
-            for cid,c in self.config['connections'].items():
-                if c['provider']!=provider or c['model_id']!=model_id or not c['enabled']:continue
-                h=db.execute('SELECT state,until_time FROM health WHERE connection_id=?',(cid,)).fetchone()
-                # Expired cooldown requires explicit recheck; never infer READY.
-                if h is None or h['state']!='READY':continue
-                gu=self._usage(db,'group_id',c['group_id'],now)
-                ku=self._usage(db,'connection_id',cid,now)
-                if self._fits(gu,self.config['groups'][c['group_id']]['limits'],reserved_tokens) and self._fits(ku,c['limits'],reserved_tokens):
-                    candidates.append((ku['concurrency'],ku['rpd'],cid,c))
-            if not candidates:return None
-            _,_,cid,c=min(candidates,key=lambda x:x[:3])
+            chosen=self._choose(db,provider,model_id,reserved_tokens,now)
+            if chosen is None:return None
+            cid,c=chosen
             lid='LEASE_'+digest({'project':project_id,'task_id':task_id})[:48]
-            db.execute('INSERT INTO leases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (lid,project_id,task_id,plan['task'],provider,c['group_id'],cid,model_id,payload_sha256,digest(plan),now,reserved_tokens,reserved_tokens,'RESERVED'))
+            db.execute('''INSERT INTO leases (lease_id,project_id,task_id,task,provider,group_id,connection_id,
+                         model_id,payload_sha256,plan_sha256,reserved_at,reserved_tokens,accounted_tokens,state,quota_at)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                       (lid,project_id,task_id,plan['task'],provider,c['group_id'],cid,model_id,payload_sha256,digest(plan),now,reserved_tokens,reserved_tokens,'RESERVED',now))
+            return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lid,)).fetchone())
+
+    def _choose(self,db,provider,model_id,tokens,now,excluded_keys=(),excluded_groups=()):
+        if not self._fits(self._usage(db,'provider',provider,now),self.config['providers'][provider],tokens):return None
+        candidates=[]
+        for cid,c in self.config['connections'].items():
+            if (c['provider']!=provider or c['model_id']!=model_id or not c['enabled'] or
+                    cid in excluded_keys or c['group_id'] in excluded_groups):continue
+            h=db.execute('SELECT state,until_time FROM health WHERE connection_id=?',(cid,)).fetchone()
+            if h is None or h['state']!='READY':continue
+            gu=self._usage(db,'group_id',c['group_id'],now)
+            ku=self._usage(db,'connection_id',cid,now)
+            if self._fits(gu,self.config['groups'][c['group_id']]['limits'],tokens) and self._fits(ku,c['limits'],tokens):
+                candidates.append((ku['concurrency'],ku['rpd'],cid,c))
+        if not candidates:return None
+        _,_,cid,c=min(candidates,key=lambda x:x[:3])
+        return cid,c
+
+    def reject(self,lease_id,evidence):
+        """Record a structured rejection from the HTTP transport; no dispatch."""
+        from .cp07_api_rejection import valid
+        require_id(lease_id)
+        need(valid(evidence),'POOL_REJECTION_EVIDENCE_REQUIRED')
+        with self._tx() as db:
+            now=self._time(db)
+            row=db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone()
+            need(row is not None and row['state']=='SEND_CLAIMED' and row['provider']==evidence.provider,
+                 'POOL_REJECTION_BOUNDARY_NO_RESEND')
+            db.execute('INSERT INTO rejections VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       tuple(row[k] for k in ('lease_id','project_id','task_id','provider','group_id','connection_id',
+                                             'model_id','payload_sha256','plan_sha256'))+
+                       (now,row['reserved_tokens'],evidence.status,evidence.code,evidence.retry_after_sec))
+            db.execute("UPDATE leases SET state='SAFE_REJECTED',quota_at=? WHERE lease_id=?",(now,lease_id))
+            if evidence.code=='AUTH_REJECTED':
+                db.execute("UPDATE health SET state='REVOKED',until_time=0 WHERE connection_id=? AND state NOT IN ('DISABLED')",(row['connection_id'],))
+            else:
+                ids=[k for k,v in self.config['connections'].items() if v['group_id']==row['group_id']]
+                state='COOLDOWN' if evidence.retry_after_sec else 'QUOTA_EXHAUSTED'
+                until=now+evidence.retry_after_sec if evidence.retry_after_sec else 0
+                for cid in ids:
+                    # Do not shorten a prior cooldown or clear an auth/disabled state.
+                    db.execute("""UPDATE health SET state=?,until_time=? WHERE connection_id=?
+                               AND state NOT IN ('DISABLED','REVOKED','QUOTA_EXHAUSTED')
+                               AND (state!='COOLDOWN' OR ?='QUOTA_EXHAUSTED' OR until_time<=?)""",(state,until,cid,state,until))
+            return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone())
+
+    def retry_rejected(self,lease_id):
+        """Allocate a different key only after durable safe rejection.
+        Same provider/model/payload/policy. Bounded, atomic, no implicit resend.
+        """
+        require_id(lease_id)
+        with self._tx() as db:
+            now=self._time(db)
+            row=db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone()
+            need(row is not None and row['state']=='SAFE_REJECTED','POOL_RETRY_BOUNDARY_NO_RESEND')
+            prior=db.execute('SELECT * FROM rejections WHERE project_id=? AND task_id=? ORDER BY rowid',
+                             (row['project_id'],row['task_id'])).fetchall()
+            need(bool(prior) and prior[-1]['lease_id']==lease_id and all(
+                 all(x[k]==row[k] for k in ('provider','model_id','payload_sha256','plan_sha256')) for x in prior),
+                 'POOL_REJECTION_HISTORY_MISMATCH')
+            need(len(prior)<MAX_ATTEMPTS,'POOL_RETRY_LIMIT')
+            chosen=self._choose(db,row['provider'],row['model_id'],row['reserved_tokens'],now,
+                                {x['connection_id'] for x in prior},
+                                {x['group_id'] for x in prior if x['code']=='GROUP_QUOTA_REJECTED'})
+            if chosen is None:return None
+            cid,c=chosen
+            lid='LEASE_'+digest({'project':row['project_id'],'task_id':row['task_id'],'attempt':len(prior)+1})[:48]
+            db.execute("""UPDATE leases SET lease_id=?,group_id=?,connection_id=?,reserved_at=?,quota_at=?,
+                       accounted_tokens=reserved_tokens,state='RESERVED' WHERE lease_id=?""",(lid,c['group_id'],cid,now,now,lease_id))
             return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lid,)).fetchone())
 
     def transition(self,lease_id,state,*,actual_tokens=None):
         require_id(lease_id)
         allowed={'RESERVED':{'SEND_CLAIMED','CANCELLED'},'SEND_CLAIMED':{'COMPLETED','FAILED_CONFIRMED','UNKNOWN'}}
         with self._tx() as db:
-            self._time(db)
+            now=self._time(db)
             row=db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone()
             need(row is not None and state in allowed.get(row['state'],set()),'POOL_LEASE_TRANSITION_NO_RESEND')
             if actual_tokens is not None:
@@ -179,7 +254,7 @@ class DirectApiPool:
                 need(h is not None and h['state']=='READY','POOL_NOT_READY_BEFORE_SEND')
             tokens=row['reserved_tokens'] if actual_tokens is None else actual_tokens
             if state=='CANCELLED':tokens=0
-            db.execute('UPDATE leases SET state=?,accounted_tokens=? WHERE lease_id=?',(state,tokens,lease_id))
+            db.execute('UPDATE leases SET state=?,accounted_tokens=?,quota_at=? WHERE lease_id=?',(state,tokens,now,lease_id))
             return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone())
 
     def snapshot(self):
