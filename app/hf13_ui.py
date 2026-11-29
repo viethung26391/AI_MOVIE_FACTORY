@@ -491,10 +491,12 @@ class Shell(QWidget):
         self.lab=CinemaLab(st);self.stack.addWidget(self.lab);self.muse_receipts=MuseReceiptPane(st);self.live_details.addTab(self.muse_receipts,'Chi tiết Muse Text')
         from .hf16_pool_ui import PoolPane
         self.pool_pane=PoolPane(st);self.live_details.addTab(self.pool_pane,'Muse Account Pool')
+        from .cp07_live_ui import MultiAIPane
+        self.multi_ai=MultiAIPane();self.live_details.addTab(self.multi_ai,'Multi-AI Receipts')
         self.buttons=[]
         for s,t,ic in [('Tổng quan',-1,QStyle.SP_ComputerIcon),('Tạo phim mới',8,QStyle.SP_FileDialogNewFolder),('Kịch bản',0,QStyle.SP_FileDialogDetailedView),('Master Studio',1,QStyle.SP_DirIcon),('Cinema Lab',12,QStyle.SP_DialogHelpButton),('Sản xuất phim',2,QStyle.SP_MediaPlay),('Cinema Editor / Audio',7,QStyle.SP_MediaSeekForward),('Phim hoàn chỉnh',3,QStyle.SP_DialogApplyButton),('Live Monitor',11,QStyle.SP_FileDialogListView),('Cài đặt',10,QStyle.SP_ComputerIcon)]:
             b=button(n,s,lambda _,t=t:self.go(t));b.setIcon(self.style().standardIcon(ic));b.setCheckable(True);b.setObjectName('hf13NavButton');self.buttons.append((b,t))
-        n.addStretch();self.nav_status=label('GPT / Muse · Chờ kiểm tra','hf13Muted');n.addWidget(self.nav_status);self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(2500);tabs.currentChanged.connect(self.tab_changed);self.go(-1)
+        n.addStretch();self.nav_status=label('GPT / Muse · Chờ kiểm tra','hf13Muted');n.addWidget(self.nav_status);n.addWidget(self.multi_ai.summary);self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(2500);tabs.currentChanged.connect(self.tab_changed);self.go(-1)
         self.restyle_existing()
     def restyle_existing(self):
         ws=self.st.r8;ws.owners.setViewMode(QListWidget.IconMode);ws.owners.setResizeMode(QListWidget.Adjust);ws.owners.setMovement(QListWidget.Static);ws.owners.setIconSize(QSize(112,100));ws.owners.setGridSize(QSize(165,145));ws.owners.setWordWrap(True)
@@ -598,6 +600,7 @@ class Shell(QWidget):
                         o=owner(st.store,pid,*data)
                         if o:it.setIcon(thumb(o.get('master_path','')))
             if self.stack.currentIndex()==1 and self.tabs.currentIndex()==3:self.review_refresh()
+        self.multi_ai.tick(st.store.path.parent,tuple(x['id'] for x in projects),visible=self.stack.currentIndex()==5)
         if self.stack.currentIndex()==5:
             from .production_control import identity
             from .hf15_auto import receipt_rows
