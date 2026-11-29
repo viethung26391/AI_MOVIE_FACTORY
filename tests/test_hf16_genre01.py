@@ -52,7 +52,7 @@ def test_muse_actual_outbound_genre(tmp_path):
     from test_hf16_p326 import GPT,Muse
     g=GPT();m=Muse();ctx={'project':{'idea':'Phim xuyên không cổ trang','style':'3D Animation'}}
     result=consult('CINEMA MAX',g,m,tmp_path,tmp_path/'receipts',ctx)
-    rec=json.loads(next((tmp_path/'receipts').glob('MUSE_*.json')).read_text())
+    rec=json.loads(next((tmp_path/'receipts').glob('MUSE_*.json')).read_text(encoding='utf-8'))
     assert rec['skill_capsule']['genre_profile']['primary']=='PERIOD_FANTASY'
     assert 'PERIOD_FANTASY' in m.calls[0][2]['json']['messages'][0]['content']
     assert rec['skill_delivery']['present_in_outbound_prompt'] and result['muse_proposal']
@@ -69,4 +69,4 @@ def test_gpt_transport_uses_db_genre(tmp_path):
             if path=='/jobs':self.body=body;return {'job_id':'a'*32}
             return {'id':'a'*32,'account':'a','model':'m','project':pid,'kind':'TEXT','state':'COMPLETED','answer':'{}'}
     c=Client();t=GPTTransport(c,'a','m','high',pid,tmp_path/'hf16'/pid/'gpt');t.run('SHOT_DIRECTION',{'shot':'x'},'Direct shot')
-    r=json.loads(next(t.folder.glob('hf15_*.json')).read_text());assert r['skill_capsule']['genre_profile']['primary']=='ACTION';assert 'HF16_GENRE_PROFILE_V1' in c.body['prompt'];db.close()
+    r=json.loads(next(t.folder.glob('hf15_*.json')).read_text(encoding='utf-8'));assert r['skill_capsule']['genre_profile']['primary']=='ACTION';assert 'HF16_GENRE_PROFILE_V1' in c.body['prompt'];db.close()

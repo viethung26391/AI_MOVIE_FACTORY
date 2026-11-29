@@ -48,7 +48,18 @@ def main():
                 st=ui.Studio();st.auto_timer.stop();st.progress_timer.stop();st.gpt_panel.timer.stop();st.gateway_control.timer.stop();st.resize(1500,900);st.show();app.processEvents();ws=st.r8
                 assert st.tabs.count()==6 and st.pid==pid;assert ws.owners.count()==2
                 shell=st.hf12_shell;assert shell.library.count()>=1;
-                shell.go(8);app.processEvents();assert shell.stack.currentWidget() is shell.creative;assert '40s' in shell.creative.summary.text()
+                shell.go(8);app.processEvents();assert shell.stack.currentWidget() is shell.creative
+                creative=shell.creative
+                # Current Creative form defaults to 100% shot reserve, not the old 33%.
+                # Exercise both explicit settings rather than assuming the old default.
+                assert creative.seconds.value()==30 and creative.reserve.value()==100
+                assert creative.bar.maximum()==60 and creative.bar.value()==30,creative.summary.text()
+                assert '60s nguồn' in creative.summary.text(),creative.summary.text()
+                creative.reserve.setValue(33);app.processEvents()
+                assert creative.bar.maximum()==40 and creative.bar.value()==30,creative.summary.text()
+                assert '40s nguồn' in creative.summary.text(),creative.summary.text()
+                creative.reserve.setValue(100);app.processEvents()
+                assert creative.bar.maximum()==60,creative.summary.text()
                 shell.go(7);app.processEvents();assert shell.stack.currentWidget() is shell.editor;assert shell.editor.timeline.isVisible();assert shell.editor.plan.isHidden() or not shell.editor.plan.isVisible()
                 shell.go(10);app.processEvents();assert shell.stack.currentIndex()==4
                 shell.go(11);app.processEvents();assert shell.stack.currentIndex()==5
