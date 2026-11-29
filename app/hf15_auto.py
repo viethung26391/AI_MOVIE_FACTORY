@@ -269,6 +269,11 @@ def auto_edit(store,pid,ep,muse,gpt,cap,notify=lambda x:None,model_path="",repai
     return {'state':'DRAFT_READY','report':report,'plan':rec['plan'],'draft':rec,'folder':str(root)}
 
 def music_auto(rec,muse,gpt,root,notify=lambda x:None):
+    from .cp07_postproduction_bridge import post_scope
+    with post_scope(rec,root,gpt,muse) as (client,media):
+        return _music_auto(rec,media,client,root,notify)
+
+def _music_auto(rec,muse,gpt,root,notify=lambda x:None):
     root=Path(root);root.mkdir(parents=True,exist_ok=True);muse.notify=notify;muse.check();gpt.check()
     if file_sha256(rec['picture'])!=rec['sha256']:raise ValueError('Picture changed')
     req=d.music_request(rec)
@@ -341,7 +346,14 @@ def loudness(path):
     return out
 
 def mix_auto(rec,muse,gpt,root,notify=lambda x:None):
-    root=Path(root);chosen,cue=music_auto(rec,muse,gpt,root,notify)
+    from .cp07_postproduction_bridge import post_scope, BoundPostClient
+    with post_scope(rec,root,gpt,muse) as (client,media):
+        if isinstance(client,BoundPostClient) and not client.endpoint.internal_preview:
+            raise ValueError('POST_INTERNAL_PREVIEW_PERMISSION_REQUIRED')
+        return _mix_auto(rec,media,client,root,notify)
+
+def _mix_auto(rec,muse,gpt,root,notify=lambda x:None):
+    root=Path(root);chosen,cue=_music_auto(rec,muse,gpt,root,notify)
     if type(cue.get('duration_ms')) is not int or abs(cue['duration_ms']-rec['duration_ms'])>100 or not isinstance(cue.get('cues'),list) or not cue['cues']:raise ValueError('Cue Sheet thiếu thời lượng / cue')
     prev=0
     for x in cue['cues']:
@@ -351,10 +363,18 @@ def mix_auto(rec,muse,gpt,root,notify=lambda x:None):
     vol=gain.get('gain')
     if type(vol) not in (int,float) or not 0<=vol<=1:raise ValueError('Gain không hợp lệ')
     entry={'path':chosen['path'],'start_ms':0,'end_ms':rec['duration_ms'],'volume':vol,'rights_confirmed':True}
+    from .cp07_postproduction_bridge import BoundPostClient
+    if isinstance(gpt,BoundPostClient):
+        # The existing local mixer requires permission to use the audio. Pilot
+        # permission is internal preview only, not a certification of rights.
+        entry['rights_scope']='INTERNAL_PREVIEW_ONLY'
+        entry['music_sha256']=file_sha256(chosen['path'])
     cache=root/'mix_ref.json';old=g.load(cache) if cache.exists() else None
     if old and old.get('cue')==entry and old.get('result',{}).get('picture_sha256')==rec['sha256'] and Path(old['result']['path']).is_file() and file_sha256(old['result']['path'])==old['result']['sha256']:return old['result'],entry
     import uuid
-    out=Path(rec['picture']).parent/('music_'+uuid.uuid4().hex[:8]+'.mp4');result=d.mix_cues(rec,[entry],out)
+    out=Path(rec['picture']).parent/('music_'+uuid.uuid4().hex[:8]+'.mp4')
+    if isinstance(gpt,BoundPostClient):out=root/('internal_mix_'+uuid.uuid4().hex[:8]+'.mp4')
+    result=d.mix_cues(rec,[entry],out)
     if frame_count(out)!=frame_count(rec['picture']):raise ValueError('Music render changed frame count / rate')
     g.save(out.with_suffix('.json'),result|{'cues':[entry],'rights':'INTERNAL_TEST_ONLY','loudness':loudness(out)});g.save(cache,{'result':result,'cue':entry});return result,entry
 
