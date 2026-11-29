@@ -1,0 +1,7 @@
+# HOTFIX04 — SMART DIALOGUE
+- Source-only update trên HF03. Không sửa media, gateway, profile. Lần mở Studio tạo thêm bảng r7_coverage_policy (FK cascade), không sửa row thoại cũ. Rollback source vẫn đọc DB và bỏ qua bảng mới; cài đặt % mới không có hiệu lực ở HF03.
+- Tab Dự án: cấu hình chế độ/min/max/ngoại lệ, lưu tăng revision; xuất REQUEST mới. REQUEST cũ giữ contract gốc, không ép kiểm mới. Phim AFF silent/none không tính voiceover CapCut vào thoại Muse.
+- Validator TEXT_BUDGET_V1 kiểm min/max của từng episode_id trong gói, dùng công thức ở workflows/V7/DIALOGUE_POLICY.md. Không đủ -> trả lỗi nêu tập, ước tính, mục tiêu, khai báo và số giây thiếu. Không tự sửa lời thoại. Ngoại lệ chỉ khi người dùng bật và có lý do theo episode_id. Không phải quota ép từng Shot.
+- Thống kê theo tập/cảnh đọc snapshot, hash media bằng worker, chỉ hiển thị phần ASR đã phân tích đúng hash. Ước tính lời thoại không đo âm lượng/giọng/khẩu hình; không bảo đảm Muse nói đủ. Shot đã khóa không bị thay đổi. 
+- Windows: đóng Studio, backup DB riêng nếu cần, chạy UPDATE_WINDOWS.bat, RUN_STARTUP_GUI_TEST_WINDOWS.bat, RUN_CANVAS_HF03_GUI_TEST_WINDOWS.bat, START_WINDOWS.bat. Kiểm tra nút cấu hình thoại, min/max, lưu và xuất REQUEST mới; thử gói dưới min/đạt; thử silent; xem báo cáo. Không chạy Muse để nghiệm thu importer.
+- ChatGPT Project: thay Instructions và Sources bằng V7.2 đồng bộ. Schema 3.0, workflow_version 7.0, request_id/revision giữ nguyên theo REQUEST.

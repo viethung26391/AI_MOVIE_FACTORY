@@ -1,0 +1,7 @@
+Linux Python 3.13.5; Python 3.12 syntax AST: 75 files OK. Not Windows Python 3.12 runtime.
+................................s.....s................................. [ 40%]
+....................................................................s... [ 81%]
+..............................s..                                        [100%]
+173 passed, 7 skipped in 24.27s
+
+10 new tests: persistent budget, account conflict, report originals/diff, invalid original, 1080p/concat/burn, missing derivatives, profile-filter diagnostic, ASR child failure/restart, stalled owned process, two scenes/four shots (approx 32s). Muse/ASR simulated; real FFmpeg and SQLite. No Windows/Muse UAT.

@@ -1,0 +1,3 @@
+label,server,username,password
+MUSE 01,http://proxy-01.example.com:8000,USER_PLACEHOLDER,PASSWORD_PLACEHOLDER
+MUSE 02,http://proxy-02.example.com:8000,USER_PLACEHOLDER,PASSWORD_PLACEHOLDER

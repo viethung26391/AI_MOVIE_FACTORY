@@ -1,0 +1,56 @@
+# Python/runtime
+.venv/
+.venv_*/
+**/.venv/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+build/
+dist/
+*.pyc
+*.pyo
+
+# Runtime state, credentials, private project data
+.env
+**/.env
+*.sqlite
+*.sqlite3
+*.db
+LOCAL_BACKUPS/
+source_backups/
+**/LOCAL_BACKUPS/
+**/source_backups/
+**/cookies/
+**/*cookies*/
+**/*profile*/
+**/*credential*/
+**/*credentials*/
+**/*secret*/
+**/*token*/
+
+# Production media and local generated outputs
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.onnx
+*.bin
+*.safetensors
+models/*
+!models/*MANIFEST*.json
+
+# Local app metadata
+.claude/settings.local.json
+**/.claude/settings.local.json
+*.log
+!docs/**/*.log

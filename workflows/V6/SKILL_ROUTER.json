@@ -1,0 +1,133 @@
+{
+  "version": "6.0",
+  "engine": "MUSE_ONLY",
+  "source_status": "README_OR_MANUAL_REVIEWED_NOT_FULL_REPO",
+  "sources": [
+    {
+      "id": "01_FILM_CREW",
+      "url": "https://github.com/LuoJiangYong/muse-video-skill",
+      "document": "skills/01_FILM_CREW.md",
+      "role": "Biên kịch, phân vai đạo diễn, storyboard, gate"
+    },
+    {
+      "id": "02_MUSE_PROMPT",
+      "url": "https://github.com/masonmosen/muse-video-prompt-skill",
+      "document": "skills/02_MUSE_PROMPT.md",
+      "role": "Prompt, timing, kiểm tra frame"
+    },
+    {
+      "id": "03_CHARACTER_KEYFRAME",
+      "url": "https://github.com/sonlovinbot-team/Muse-animated-short-film",
+      "document": "skills/03_CHARACTER_KEYFRAME.md",
+      "role": "Character Sheet, Storyboard, Keyframe"
+    },
+    {
+      "id": "04_MOTION_DIRECTOR",
+      "url": "https://github.com/dichenxiang/muse-video-prompt",
+      "document": "skills/04_MOTION_DIRECTOR.md",
+      "role": "Chuyển động, blocking, nối cảnh"
+    },
+    {
+      "id": "05_VIDEO_MASTER",
+      "url": "https://github.com/corporealinc/muse-video-master-skill",
+      "document": "skills/05_VIDEO_MASTER.md",
+      "role": "Hook, short-form, stitch/QC"
+    },
+    {
+      "id": "06_FILM_DIRECTOR",
+      "url": "https://github.com/dunkeyyfong/ai-film-director",
+      "document": "skills/06_FILM_DIRECTOR.md",
+      "role": "Bible, reference QA, drift"
+    },
+    {
+      "id": "07_AUDIO_CONTINUITY",
+      "url": "https://github.com/svenkatreddy/universal-video-skills",
+      "document": "skills/07_AUDIO_CONTINUITY.md",
+      "role": "Shot grammar, âm thanh, QA"
+    },
+    {
+      "id": "08_PROMPT_STYLES",
+      "url": "https://github.com/apimodels/muse-video-prompts",
+      "document": "skills/08_PROMPT_STYLES.md",
+      "role": "Thư viện ví dụ prompt"
+    },
+    {
+      "id": "09_EVIDENCE_CASES",
+      "url": "https://github.com/imagineVid/Awesome-muse-video-prompts-and-skills",
+      "document": "skills/09_EVIDENCE_CASES.md",
+      "role": "Thử nghiệm có nguồn và continuity"
+    },
+    {
+      "id": "10_UGC_MANUAL",
+      "url": "https://github.com/duclm1x1/Muse-Chat-MCP/blob/main/manual/MUSE_MANUAL.md",
+      "document": "skills/10_UGC_MANUAL.md",
+      "role": "UGC, logo, hậu kỳ"
+    },
+    {
+      "id": "11_CANVAS",
+      "url": "https://github.com/huwanbin/Muse-Canvas",
+      "document": "skills/11_CANVAS.md",
+      "role": "Quản lý graph tài sản"
+    },
+    {
+      "id": "12_EDITOR",
+      "url": "https://github.com/magicwand1993/muse-studio",
+      "document": "skills/12_EDITOR.md",
+      "role": "Hậu kỳ, timeline, phụ đề"
+    },
+    {
+      "id": "13_MUSE_API_EXAMPLES",
+      "url": "https://github.com/useapi/muse-api",
+      "document": "skills/13_MUSE_API_EXAMPLES.md",
+      "role": "Ví dụ Muse API"
+    }
+  ],
+  "stages": {
+    "story": [
+      "01",
+      "06",
+      "05"
+    ],
+    "art": [
+      "03",
+      "06",
+      "11"
+    ],
+    "shot": [
+      "02",
+      "04",
+      "03",
+      "08",
+      "09"
+    ],
+    "audio": [
+      "07",
+      "12"
+    ],
+    "short_social": [
+      "05",
+      "02",
+      "09"
+    ],
+    "affiliate": [
+      "10",
+      "05",
+      "08",
+      "09",
+      "06"
+    ],
+    "qc": [
+      "02",
+      "04",
+      "06",
+      "07",
+      "09",
+      "12"
+    ],
+    "adapter": [
+      "11",
+      "13"
+    ]
+  },
+  "rule": "Apply only relevant techniques; report per-ID evidence; no alternative generators; runtime capability overrides examples."
+}

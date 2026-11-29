@@ -1,0 +1,13 @@
+# Kho CHAR/LOC xuyên suốt phim — PROJECT_MASTER_REUSE_V1
+Đọc context/characters.json, environments.json, voice_bible.json, locked_assets.json, shared_resource_inventory.json (nếu policy yêu cầu). CHAR/LOC dùng chung trong cùng project_id qua mọi Season/Episode/Scene/Shot. Không tạo lại chỉ vì sang tập mới; không đổi tên/mô tả/voice của owner cũ.
+## Nguồn chuẩn và ánh xạ
+Shared inventory là mảng owner: owner_type, owner_id, name, description, master_asset_id, master_sha256, reuse_ready, scope, version_policy. Locked inventory là mảng ảnh: owner_type, owner_id, asset_id, sha256, role, path. Với owner cần dùng lại, yêu cầu đúng một mục shared reuse_ready=true và đúng một Master locked tương ứng; so khớp owner_type, owner_id, role=master, shared.master_asset_id == locked.asset_id và shared.master_sha256 == locked.sha256. Kiểm tra path/hash ảnh trong REQUEST và manifest, tên/mô tả/voice từ context. Locked inventory là nguồn asset ID/hash của RESULT; Studio kiểm tra DB và ảnh thực tại import. Nếu thiếu, lệch, mơ hồ hoặc reuse_ready=false với owner cần dùng: báo INCOMPLETE, yêu cầu Studio xác minh, không tự chọn bên thắng, không bịa hash/approval, không tự tạo owner trùng. Với REQUEST cũ không có shared policy/inventory, dùng locked inventory đã xác minh; nếu thiếu Master hợp lệ, báo thiếu.
+Entity trong RESULT có existing_id đúng owner_id. Master slot source=EXISTING_LOCKED, role=master, existing_asset_id=locked.asset_id, existing_sha256=locked.sha256; owner_key là key logic của entity trong gói. Không producer job. Ref trỏ key logic slot, không trỏ asset_id local. Không lấy ảnh project khác, không tự hợp nhất tên tương tự. Storyboard/keyframe/video vẫn riêng Scene/Shot.
+## Biến thể
+Chưa hỗ trợ nhiều Master đã khóa đồng thời trên cùng owner_id. Nếu cần biến thể thật, yêu cầu xác nhận và owner mới tên phân biệt, không ghi đè Master cũ. Ví dụ S02E01 dùng lại An CHAR_001 và sân LOC_001, không khai báo lại thành owner mới. Kiểm tra trước bàn giao theo VALIDATION_CHECKLIST.
+
+## Bộ Master nhiều góc local (R8 HF01)
+REQUEST có context/professional_master_inventory.json: owner_type, owner_id, role, asset_id, sha256, ready. Các bảng phụ không phải nguồn EXISTING_LOCKED trong result schema 3.0. Chỉ dùng Master gốc trong locked_assets theo luật trên. Không khai báo pro_* slot/job; Tool tự sinh theo owner và giữ dependency/hash với Master gốc. Không tự tạo lại Master đã duyệt. Tạo bổ sung và duyệt bảng nhiều góc trước sản xuất Shot mới.
+
+
+HF05: GPT_SHEETS_V2 truyền prompt bằng entity field theo AUTO_CINEMA_HF05.md; vẫn không truyền asset IDs của bảng phụ. Chỉ bảng nháp cùng owner/root version được xem xét. Master đã duyệt giữ nguyên, không tự đổi. Phương án cũ còn hiệu lực cho request cũ.

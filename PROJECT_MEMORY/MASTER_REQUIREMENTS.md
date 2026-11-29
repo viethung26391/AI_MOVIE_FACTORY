@@ -1,0 +1,3 @@
+# MASTER REQUIREMENTS
+
+Maintain 13 steps, 19 groups, C01-C15, D01-D12, 8 cores, CP07→CP08→CP09→CP10. User goal: idea in, complete film out. AI decides artistic content; Tool mediates, validates technical constraints and executes. MUSE ONLY is zero GPT/Claude/Gemini. Gemini TEXT ONLY. No direct AI-to-AI. Preserve locks, data, receipts, source/media, recovery and rollback. Multi-AI: direct Claude/Gemini adapters, 9 allowlist modes, task routing, pool/failover, token ledger, context/capsule, Happy Hour verified-only, Scene dispatcher, global monitor. Nothing is accepted as live/product complete from offline tests alone.

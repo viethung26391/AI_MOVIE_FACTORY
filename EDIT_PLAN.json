@@ -1,0 +1,37 @@
+{
+  "schema": "HF12_EDIT_V1",
+  "project_id": "MOV_3F695F1C2F",
+  "episode": "S01E01",
+  "revision": 34,
+  "clips": [
+    {
+      "shot_id": "S01E01_SC001_SH001",
+      "sha256": "8adcc6065f4e59fadb5329d5a63dc2aa0e1349f2d14494c92c44ed7fd67a0497",
+      "in_ms": 0,
+      "out_ms": 7750,
+      "reason": "Retain wallet discovery, pickup, rise and moving rightward eyeline; shorten the prolonged final hold. Proxy frames inspected near OUT."
+    },
+    {
+      "shot_id": "S01E01_SC001_SH002",
+      "sha256": "f649f815f2ef27f01c50e831b963732a33872be1f96f2a88293d84a4d3fa71e0",
+      "in_ms": 1250,
+      "out_ms": 6750,
+      "reason": "Retain search, full aligned dialogue with handles, wallet raise and recognition; remove excess setup and prolonged hold. Proxy frames inspected near both boundaries."
+    },
+    {
+      "shot_id": "S01E01_SC001_SH003",
+      "sha256": "b507ac79ad7c744187a7632ce4dc88821ef6e60cb88433283f45ec1a5f99652c",
+      "in_ms": 0,
+      "out_ms": 10000,
+      "reason": "Preserve the complete shot because audio alignment is uncertain. Reported duplicated wallet and staging mismatch remain unresolved; technical draft only."
+    },
+    {
+      "shot_id": "S01E01_SC001_SH004",
+      "sha256": "51282048471ca4c02e1d32cfbc24e6a732e6594d3ab609b30a9e26a900be7c9d",
+      "in_ms": 3000,
+      "out_ms": 9750,
+      "reason": "Enter on bread lowered and woman holding her chest, retain tearing, full aligned dialogue with handles and larger-piece handoff. Omit visible early bite; this does not undo story deviation. Unverified nonlocked audio at entry requires listening in draft."
+    }
+  ],
+  "omitted": {}
+}

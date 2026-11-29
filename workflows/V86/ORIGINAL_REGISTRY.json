@@ -1,0 +1,299 @@
+{
+  "sources": [
+    {
+      "repo": "LuoJiangYong/muse-video-skill",
+      "url": "https://github.com/LuoJiangYong/muse-video-skill",
+      "roles": [
+        "crew",
+        "screenplay"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "masonmosen/muse-video-prompt-skill",
+      "url": "https://github.com/masonmosen/muse-video-prompt-skill",
+      "roles": [
+        "prompt",
+        "dialogue"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/dialogue.md",
+        "references/prompt-template.md",
+        "references/model-notes.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "sonlovinbot-team/Muse-animated-short-film",
+      "url": "https://github.com/sonlovinbot-team/Muse-animated-short-film",
+      "roles": [
+        "animation",
+        "character",
+        "storyboard",
+        "environment",
+        "continuity",
+        "screenplay",
+        "dialogue",
+        "editing"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/01-character-sheets.md",
+        "references/02-story-and-script.md",
+        "references/03-keyframes.md",
+        "references/04-mega-prompts.md",
+        "references/05-video-generation.md",
+        "references/06-vo-production.md",
+        "references/07-assembly.md",
+        "references/08-lessons.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines. Read original character sheet and keyframe references first; do not enable upstream TTS/VO or end-frame adapter semantics not verified locally."
+    },
+    {
+      "repo": "dichenxiang/muse-video-prompt",
+      "url": "https://github.com/dichenxiang/muse-video-prompt",
+      "roles": [
+        "camera",
+        "continuity"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "corporealinc/muse-video-master-skill",
+      "url": "https://github.com/corporealinc/muse-video-master-skill",
+      "roles": [
+        "reels",
+        "hook"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/dialogue.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "dunkeyyfong/ai-film-director",
+      "url": "https://github.com/dunkeyyfong/ai-film-director",
+      "roles": [
+        "character",
+        "environment",
+        "directing",
+        "screenplay",
+        "storyboard",
+        "continuity",
+        "prompt"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "svenkatreddy/universal-video-skills",
+      "url": "https://github.com/svenkatreddy/universal-video-skills",
+      "roles": [
+        "dialogue",
+        "audio",
+        "editing"
+      ],
+      "entrypoints": [
+        "skills/dialogue-and-audio/SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "apimodels/muse-video-prompts",
+      "url": "https://github.com/apimodels/muse-video-prompts",
+      "roles": [
+        "prompt",
+        "examples"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "imagineVid/Awesome-muse-video-prompts-and-skills",
+      "url": "https://github.com/imagineVid/Awesome-muse-video-prompts-and-skills",
+      "roles": [
+        "examples"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "duclm1x1/Muse-Chat-MCP",
+      "url": "https://github.com/duclm1x1/Muse-Chat-MCP",
+      "roles": [
+        "affiliate",
+        "audio"
+      ],
+      "entrypoints": [
+        "manual/MUSE_MANUAL.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "macsur/muse-video-make",
+      "url": "https://github.com/macsur/muse-video-make",
+      "roles": [
+        "long",
+        "movie"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "AokiFish/museai-video",
+      "url": "https://github.com/AokiFish/museai-video",
+      "roles": [
+        "production"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "siri2moon/moonreel",
+      "url": "https://github.com/siri2moon/moonreel",
+      "roles": [
+        "reels"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "toosielu/muse-idea-to-short",
+      "url": "https://github.com/toosielu/muse-idea-to-short",
+      "roles": [
+        "scene",
+        "continuity",
+        "editing"
+      ],
+      "entrypoints": [
+        "muse-idea-to-short.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Unverified research pointer; read source before use. Muse-only."
+    },
+    {
+      "repo": "zenstory-ai/drama-skills",
+      "url": "https://github.com/zenstory-ai/drama-skills",
+      "roles": [
+        "screenplay",
+        "dialogue",
+        "hook",
+        "crew",
+        "storyboard"
+      ],
+      "entrypoints": [
+        "skills/short-drama-develop/SKILL.md",
+        "skills/short-drama-write/SKILL.md",
+        "README_EN.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Reference craft only; no other provider syntax, code or API. License and exact commit verified at runtime."
+    },
+    {
+      "repo": "wuwangzhang1216/DirectorSKILL",
+      "url": "https://github.com/wuwangzhang1216/DirectorSKILL",
+      "roles": [
+        "screenplay",
+        "directing",
+        "camera",
+        "continuity",
+        "dialogue",
+        "editing",
+        "audio",
+        "character",
+        "environment",
+        "storyboard"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/blocking-and-staging.md",
+        "references/sound-and-dialogue.md",
+        "references/editing-and-assembly.md",
+        "assets/beat-sheet-template.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Reference craft only; no other provider syntax, code or API. License and exact commit verified at runtime."
+    },
+    {
+      "repo": "djyy1031/ai-comic-drama-director-skills",
+      "url": "https://github.com/djyy1031/ai-comic-drama-director-skills",
+      "roles": [
+        "directing",
+        "continuity",
+        "storyboard",
+        "character"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Reference craft only; no other provider syntax, code or API. License and exact commit verified at runtime."
+    },
+    {
+      "repo": "xiaobaicy/seedance-short-drama-director-skill",
+      "url": "https://github.com/xiaobaicy/seedance-short-drama-director-skill",
+      "roles": [
+        "directing",
+        "continuity",
+        "camera"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Reference craft only; no other provider syntax, code or API. License and exact commit verified at runtime."
+    }
+  ],
+  "note": "Runtime sync validates immutable commit and license; no original text bundled without byte verification."
+}

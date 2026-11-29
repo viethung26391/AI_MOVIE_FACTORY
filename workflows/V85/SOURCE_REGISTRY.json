@@ -1,0 +1,540 @@
+{
+  "schema": "HF16_SOURCE_REGISTRY_V1",
+  "audited_at": "2026-11-26",
+  "audit_method": "GitHub landing pages / README opened via web fetch; only two entry files read verbatim (S01 SKILL.md, S02 references/model-notes.md). No commit hash was visible; every commit is PENDING_PIN until pinned with git ls-remote on the user's machine.",
+  "classification_values": [
+    "CORE",
+    "SUPPORT",
+    "EXAMPLES",
+    "TOOL_IDEAS_ONLY",
+    "REJECTED",
+    "UNVERIFIED"
+  ],
+  "evidence_values": [
+    "LINK_ONLY",
+    "README_READ",
+    "FILE_READ",
+    "PINNED",
+    "KNOWLEDGE_READY"
+  ],
+  "sources": [
+    {
+      "id": "S01",
+      "url": "https://github.com/LuoJiangYong/muse-video-skill",
+      "platform": "generic agent skill; compiler targets Seedance 2.0; SKILL.md does not mention muse.ai",
+      "license": "MIT",
+      "classification": "SUPPORT",
+      "evidence": "FILE_READ",
+      "files_read": [
+        "README.md",
+        "SKILL.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "director review loop",
+        "visible cause for emotions"
+      ],
+      "limits": "No timing, hand or prop rules."
+    },
+    {
+      "id": "S02",
+      "url": "https://github.com/masonmosen/muse-video-prompt-skill",
+      "platform": "Muse Video built-in",
+      "license": "MIT",
+      "classification": "SUPPORT",
+      "evidence": "FILE_READ",
+      "files_read": [
+        "README.md",
+        "references/model-notes.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "Muse capability hypotheses",
+        "reference order",
+        "ASCII names",
+        "no audio input",
+        "snapshot continuation",
+        "frame self-check"
+      ],
+      "limits": "3 commits, 0 stars; limits are self-reported; Taiwan-accent dialogue default not applicable."
+    },
+    {
+      "id": "S03",
+      "url": "https://github.com/sonlovinbot-team/Muse-animated-short-film",
+      "platform": "Muse AI",
+      "license": "MIT (keep credit)",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "character sheets",
+        "keyframes K1..K(N+1) and match cuts",
+        "first->last frame clips",
+        "realism rule",
+        "aspect lock"
+      ],
+      "limits": "End-frame support not confirmed elsewhere; read references/05-video-generation.md."
+    },
+    {
+      "id": "S04",
+      "url": "https://github.com/dichenxiang/muse-video-prompt",
+      "platform": "text-to-video tools such as Muse; optional local MCP",
+      "license": "NOT_SHOWN",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "decoded last frame as continuation anchor",
+        "PSNR seam check",
+        "storyboard duration/continuity validator"
+      ],
+      "limits": "No license -> paraphrase methods only; no 'micro-action' content in README."
+    },
+    {
+      "id": "S05",
+      "url": "https://github.com/corporealinc/muse-video-master-skill",
+      "platform": "agent skill (Claude Code, Muse custom-skills); merges S01+S02",
+      "license": "MIT + original licenses",
+      "classification": "SUPPORT",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "hook gate",
+        "~10 s clips + snapshot continuation",
+        "region 403 note 2026-11-05"
+      ],
+      "limits": "Mostly duplicates S01+S02."
+    },
+    {
+      "id": "S06",
+      "url": "https://github.com/dunkeyyfong/ai-film-director",
+      "platform": "multi-provider incl. Meta Muse",
+      "license": "MIT",
+      "classification": "SUPPORT",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "identity block copied verbatim",
+        "image QA PASS/FIX/REDO",
+        "retry ladder"
+      ],
+      "limits": "1 commit; README says untested on real production; Muse rules inferred."
+    },
+    {
+      "id": "S07",
+      "url": "https://github.com/svenkatreddy/universal-video-skills",
+      "platform": "multi-provider adapters",
+      "license": "MIT",
+      "classification": "SUPPORT",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "negative blocks",
+        "asset registry",
+        "per-shot QA with frame evidence"
+      ],
+      "limits": "dialogue-and-audio/SKILL.md not read."
+    },
+    {
+      "id": "S08",
+      "url": "https://github.com/apimodels/muse-video-prompts",
+      "platform": "Meta Muse Video",
+      "license": "CC BY 4.0 (editorial); prompts belong to their authors",
+      "classification": "EXAMPLES",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "timed prompt syntax incl. 0.3 s steps (benchmark inspiration)"
+      ],
+      "limits": "Do not copy prompts; 4000-char limit applies to a third-party API, not Muse web."
+    },
+    {
+      "id": "S09",
+      "url": "https://github.com/imagineVid/Awesome-muse-video-prompts-and-skills",
+      "platform": "Meta Muse Video",
+      "license": "CC BY 4.0 (editorial); third-party rights excluded",
+      "classification": "EXAMPLES",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "cases with result clips for benchmark design"
+      ],
+      "limits": "Curated, not independent measurement."
+    },
+    {
+      "id": "S10",
+      "url": "https://github.com/duclm1x1/Muse-Chat-MCP",
+      "platform": "muse.ai browser automation (Playwright)",
+      "license": "MIT",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "failure classification of DOM automation"
+      ],
+      "limits": "Session cookies/HAR sensitive; ToS risk; not integrated."
+    },
+    {
+      "id": "S11",
+      "url": "https://github.com/macsur/muse-video-make",
+      "platform": "muse2api local",
+      "license": "MIT",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "plan-only dry run",
+        "cancel semantics (local stop != server cancel)"
+      ],
+      "limits": "Not integrated."
+    },
+    {
+      "id": "S12",
+      "url": "https://github.com/AokiFish/museai-video",
+      "platform": "Muse space or muse2api; also Runway/Kling/Luma presets",
+      "license": "MIT",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "storyboard grid per <=10 s segment",
+        "style bible injection"
+      ],
+      "limits": "Other providers -> not integrated."
+    },
+    {
+      "id": "S13",
+      "url": "https://github.com/siri2moon/moonreel",
+      "platform": "muse.ai via muse2api (cookies)",
+      "license": "MIT",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "queued jobs with retry"
+      ],
+      "limits": "Recommends a secondary account (account risk)."
+    },
+    {
+      "id": "S14",
+      "url": "https://github.com/toosielu/muse-idea-to-short",
+      "platform": "Muse",
+      "license": "NOT_SHOWN",
+      "classification": "SUPPORT",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "review checklist: face change, action happened, dialogue/audio correct"
+      ],
+      "limits": "No license; most defaults marked pending test."
+    },
+    {
+      "id": "S15",
+      "url": "https://github.com/huwanbin/Muse-Canvas",
+      "platform": "muse.ai + Infinite Canvas; agent uses DeepSeek",
+      "license": "MIT",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [],
+      "limits": "Extra AI provider -> not integrated."
+    },
+    {
+      "id": "S16",
+      "url": "https://github.com/magicwand1993/muse-studio",
+      "platform": "Google Flow (not muse.ai)",
+      "license": "MIT",
+      "classification": "REJECTED",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [],
+      "limits": "Wrong platform."
+    },
+    {
+      "id": "S17",
+      "url": "https://github.com/useapi/muse-api",
+      "platform": "third-party paid API (useapi.net) for muse.ai",
+      "license": "MIT (examples only)",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "note: Muse accounts creatable in US/CA only (per README)"
+      ],
+      "limits": "Paid intermediary -> not used."
+    },
+    {
+      "id": "S18",
+      "url": "https://github.com/win4r/MuseAI-Skills",
+      "platform": "unofficial archive of muse.ai skills/runtime (Linux binaries)",
+      "license": "NONE_OVERALL",
+      "classification": "REJECTED",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [],
+      "limits": "No overall license; legal risk; do not copy or redistribute. Lists a TTS skill path (informational only)."
+    },
+    {
+      "id": "S19",
+      "url": "https://github.com/lachinhan/hosiflow-studio",
+      "platform": "muse.ai via Chrome extension; ships .exe",
+      "license": "MIT app + GPL FFmpeg wasm in extension",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "Vietnamese screenplay -> node canvas idea",
+        "character vault"
+      ],
+      "limits": "Do not run binaries."
+    },
+    {
+      "id": "S20",
+      "url": "https://github.com/bynne2602/museflow",
+      "platform": "MV3 extension on muse.ai",
+      "license": "GPL-2.0-or-later",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [],
+      "limits": "GPL -> do not copy code."
+    },
+    {
+      "id": "S21",
+      "url": "https://github.com/lynbyte/muse-gateway",
+      "platform": "OpenAI-compatible gateway over muse.ai accounts; account pool; tunnels",
+      "license": "MIT (+ paid license server)",
+      "classification": "TOOL_IDEAS_ONLY",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "task API with polling"
+      ],
+      "limits": "Do NOT adopt multi-account pooling or public tunnels."
+    },
+    {
+      "id": "S22",
+      "url": "https://github.com/calesthio/generative-media-skills",
+      "platform": "unknown providers",
+      "license": "MIT",
+      "classification": "UNVERIFIED",
+      "evidence": "LINK_ONLY",
+      "files_read": [
+        "README.md (landing)"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [],
+      "limits": "editing-montage/SKILL.md existence not confirmed; read SKILL_INDEX.md."
+    },
+    {
+      "id": "S23",
+      "url": "https://bins.blog/posts/muse-ai-video-generation-prompts/",
+      "platform": "'Muse' (product not specified)",
+      "license": "UNKNOWN (default copyright)",
+      "classification": "EXAMPLES",
+      "evidence": "README_READ",
+      "files_read": [
+        "article 2026-11-02"
+      ],
+      "commit": "N/A",
+      "use_for": [
+        "sub-second timed beats and left/right hand syntax"
+      ],
+      "limits": "No measurements; author calls randomness the biggest problem."
+    },
+    {
+      "id": "S24",
+      "url": "https://github.com/djyy1031/ai-comic-drama-director-skills",
+      "platform": "Codex -> Seedance 2.0/2.5",
+      "license": "MIT",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "performance: goals, tactics, listener reactions",
+        "body mechanics",
+        "prop-hand checks",
+        "axis checks",
+        "inherited state",
+        "dialogue shot length"
+      ],
+      "limits": "Seedance-specific durations; avoids hard last-frame joins by default (conflicts with S03/S04; see SKILL_POLICY)."
+    },
+    {
+      "id": "S25",
+      "url": "https://github.com/zenstory-ai/drama-skills",
+      "platform": "Claude Code / Codex",
+      "license": "MIT",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "causal beats",
+        "continuity lock pasted verbatim",
+        "shot start/end points; keyframe=start, prompt=motion between"
+      ],
+      "limits": "No showrunner/series bible by name."
+    },
+    {
+      "id": "S26",
+      "url": "https://github.com/wuwangzhang1216/DirectorSKILL",
+      "platform": "Claude; many video providers (no Muse)",
+      "license": "MIT",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "shot purpose",
+        "blocking before framing",
+        "keyframe as cheap control point",
+        "axis/30-degree/eyeline",
+        "failure taxonomy F1-F19 with cost-ordered fixes"
+      ],
+      "limits": "Director style overlays not needed."
+    },
+    {
+      "id": "S27",
+      "url": "https://github.com/kangarooking/director-skills",
+      "platform": "Claude/Codex; some skills Seedance/Miora",
+      "license": "MIT",
+      "classification": "SUPPORT",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "action causal chains",
+        "reduce teleport/clipping"
+      ],
+      "limits": "Scope is fight scenes; no physics model."
+    },
+    {
+      "id": "S28",
+      "url": "https://github.com/xiaobaicy/seedance-short-drama-director-skill",
+      "platform": "Seedance 2.0",
+      "license": "NOT_SHOWN",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "action timeline incl. what must stay still",
+        "camera start/end",
+        "seam cards N-1",
+        "tail 0.5-1 s check and trim",
+        "only accepted takes enter continuity"
+      ],
+      "limits": "No license -> paraphrase only."
+    },
+    {
+      "id": "S29",
+      "url": "https://github.com/browser-use/video-use",
+      "platform": "coding agents + ElevenLabs Scribe (required)",
+      "license": "MIT",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "inventory before cutting",
+        "transcript as text",
+        "filmstrip+waveform at decision points",
+        "EDL -> FFmpeg render"
+      ],
+      "limits": "Replace Scribe with local Faster Whisper; no new provider."
+    },
+    {
+      "id": "S30",
+      "url": "https://github.com/alexey1312/Vibe-Editing-Agent-Skill",
+      "platform": "agent skill; FFmpeg + Python stdlib",
+      "license": "MIT",
+      "classification": "CORE",
+      "evidence": "README_READ",
+      "files_read": [
+        "README.md"
+      ],
+      "commit": "PENDING_PIN",
+      "use_for": [
+        "EDL with separate source/output time",
+        "VFR flag",
+        "10 ms fades",
+        "caption retime",
+        "qa_scan black/freeze/silence/loudness"
+      ],
+      "limits": "5 commits; benchmarks self-reported; loudness normalisation and ASR quality not measured."
+    }
+  ],
+  "status": "RESEARCH_ONLY_NOT_EXECUTED",
+  "note": "Imported source audit from Claude; commits pending; no source code executed. Source claims are not local evidence."
+}

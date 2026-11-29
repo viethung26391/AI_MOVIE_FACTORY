@@ -1,0 +1,323 @@
+{
+  "sources": [
+    {
+      "repo": "LuoJiangYong/muse-video-skill",
+      "url": "https://github.com/LuoJiangYong/muse-video-skill",
+      "roles": [
+        "crew",
+        "screenplay"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "masonmosen/muse-video-prompt-skill",
+      "url": "https://github.com/masonmosen/muse-video-prompt-skill",
+      "roles": [
+        "prompt",
+        "dialogue"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/dialogue.md",
+        "references/prompt-template.md",
+        "references/model-notes.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "sonlovinbot-team/Muse-animated-short-film",
+      "url": "https://github.com/sonlovinbot-team/Muse-animated-short-film",
+      "roles": [
+        "animation",
+        "character",
+        "storyboard",
+        "environment",
+        "continuity"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/01-character-sheets.md",
+        "references/02-story-and-script.md",
+        "references/03-keyframes.md",
+        "references/04-mega-prompts.md",
+        "references/05-video-generation.md",
+        "references/06-vo-production.md",
+        "references/07-assembly.md",
+        "references/08-lessons.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines. Read original character sheet and keyframe references first; do not enable upstream TTS/VO or end-frame adapter semantics not verified locally."
+    },
+    {
+      "repo": "dichenxiang/muse-video-prompt",
+      "url": "https://github.com/dichenxiang/muse-video-prompt",
+      "roles": [
+        "camera",
+        "continuity"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "corporealinc/muse-video-master-skill",
+      "url": "https://github.com/corporealinc/muse-video-master-skill",
+      "roles": [
+        "reels",
+        "hook"
+      ],
+      "entrypoints": [
+        "SKILL.md",
+        "references/dialogue.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "dunkeyyfong/ai-film-director",
+      "url": "https://github.com/dunkeyyfong/ai-film-director",
+      "roles": [
+        "character",
+        "environment",
+        "directing"
+      ],
+      "entrypoints": [
+        "SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "svenkatreddy/universal-video-skills",
+      "url": "https://github.com/svenkatreddy/universal-video-skills",
+      "roles": [
+        "dialogue",
+        "audio",
+        "editing"
+      ],
+      "entrypoints": [
+        "skills/dialogue-and-audio/SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "apimodels/muse-video-prompts",
+      "url": "https://github.com/apimodels/muse-video-prompts",
+      "roles": [
+        "prompt",
+        "examples"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "imagineVid/Awesome-muse-video-prompts-and-skills",
+      "url": "https://github.com/imagineVid/Awesome-muse-video-prompts-and-skills",
+      "roles": [
+        "examples"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "duclm1x1/Muse-Chat-MCP",
+      "url": "https://github.com/duclm1x1/Muse-Chat-MCP",
+      "roles": [
+        "affiliate",
+        "audio"
+      ],
+      "entrypoints": [
+        "manual/MUSE_MANUAL.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "macsur/muse-video-make",
+      "url": "https://github.com/macsur/muse-video-make",
+      "roles": [
+        "long",
+        "movie"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "AokiFish/museai-video",
+      "url": "https://github.com/AokiFish/museai-video",
+      "roles": [
+        "production"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "siri2moon/moonreel",
+      "url": "https://github.com/siri2moon/moonreel",
+      "roles": [
+        "reels"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Use only Muse-compatible methods. No scripts or third-party engines."
+    },
+    {
+      "repo": "toosielu/muse-idea-to-short",
+      "url": "https://github.com/toosielu/muse-idea-to-short",
+      "roles": [
+        "scene",
+        "continuity",
+        "editing"
+      ],
+      "entrypoints": [
+        "muse-idea-to-short.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Unverified research pointer; read source before use. Muse-only."
+    }
+  ],
+  "development_references": [
+    {
+      "repo": "huwanbin/Muse-Canvas",
+      "url": "https://github.com/huwanbin/Muse-Canvas",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "magicwand1993/muse-studio",
+      "url": "https://github.com/magicwand1993/muse-studio",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "useapi/muse-api",
+      "url": "https://github.com/useapi/muse-api",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "win4r/MuseAI-Skills",
+      "url": "https://github.com/win4r/MuseAI-Skills",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "opt/hatch/skills/tts/SKILL.md"
+      ],
+      "type": "SKILL",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "lachinhan/hosiflow-studio",
+      "url": "https://github.com/lachinhan/hosiflow-studio",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "bynne2602/museflow",
+      "url": "https://github.com/bynne2602/museflow",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "lynbyte/muse-gateway",
+      "url": "https://github.com/lynbyte/muse-gateway",
+      "roles": [
+        "development_reference"
+      ],
+      "entrypoints": [
+        "README.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Research only; not loaded by production registry; no TTS/API integration or execution."
+    },
+    {
+      "repo": "calesthio/generative-media-skills",
+      "url": "https://github.com/calesthio/generative-media-skills",
+      "roles": [
+        "development_reference",
+        "editing"
+      ],
+      "entrypoints": [
+        "skills/production/post-production/editing-montage/SKILL.md"
+      ],
+      "type": "RESEARCH",
+      "status": "LINK_ONLY",
+      "policy": "Editing research only; not loaded by production registry. No code execution."
+    }
+  ],
+  "policy": "See CONTRACT_V7 for source verification/reporting. Registry URLs are not verified skills; no external engines or code execution."
+}

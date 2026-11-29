@@ -1,0 +1,5 @@
+{
+  "picture_sha256": "0fef74650ec11cfe727cf5cbfde5630ad8130b6aaca9b908ef99df7c676e4b09",
+  "duration_ms": 30021,
+  "instruction": "Analyze the attached locked picture and compose an original instrumental soundtrack synchronized to the final timeline. Preserve intentional silence and dialogue. Return a separate WAV or MP3, not a video or a description. If unsupported, state the limitation. Also propose cue start/end milliseconds, mood and intended volume. Do not copy existing music."
+}

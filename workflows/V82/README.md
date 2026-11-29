@@ -1,0 +1,2 @@
+# Compatibility
+New V8.2 requests use this consolidated English-first package. Older V7.4, V7.5, V8.0 snapshots are retained in Gateway. No migration of old projects or approvals. Existing ZIP contract and asset rules remain. Windows Python 3.12 x64. Production and art quality require actual Muse/Windows tests. Workflow V8.2 is a planning preview, not a guarantee of source verification, multi-job screenplay splitting, automatic final Reel export or Hollywood quality.

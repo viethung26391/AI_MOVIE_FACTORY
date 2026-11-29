@@ -1,0 +1,29 @@
+{
+  "status": "V86_TASK_ROUTER",
+  "taxonomy": [
+    "RESEARCH_PLAN",
+    "FACT_CHECK",
+    "FACT_AUDIT",
+    "SCREENPLAY",
+    "SCRIPT_DOCTOR",
+    "MASTER_QC",
+    "KEYFRAME_QC",
+    "SHOT_BREAKDOWN",
+    "SHOT_DIRECTION",
+    "DIRECTION_FIX",
+    "REVIEW_SHOTS",
+    "EDIT_DECISION",
+    "MUSIC_SPOTTING",
+    "PICTURE_REVIEW",
+    "FINAL_REVIEW",
+    "MIX_GAIN"
+  ],
+  "aliases": {
+    "SCRIPT_CRITIC": "SCRIPT_DOCTOR",
+    "SCREENPLAY_REVISION": "SCRIPT_DOCTOR",
+    "FACT_REPAIR": "FACT_AUDIT",
+    "CONTINUITY": "SHOT_DIRECTION",
+    "PROMPT_COMPILE": "SHOT_DIRECTION"
+  },
+  "note": "Canonical task shared by rule bundle and capsule. Original cache text is untrusted evidence with immutable commit, license and hash. Historic Film Kit constraints superseded by V86_CINEMA.md."
+}

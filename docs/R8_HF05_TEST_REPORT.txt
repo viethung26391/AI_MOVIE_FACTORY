@@ -1,0 +1,5 @@
+Baseline HF04 SHA256SUMS verified before edits.
+Python 3.12 grammar AST: 79 Python files OK.
+Own new pure policy tests: 14 checks OK (new owner prompts, legacy missing allowed, new missing rejected, wrong role rejected, oversize prompt rejected, uncertain, language, short, mismatch, pass, valid trim, cut speech rejected, cut final speech rejected, invalid time rejected).
+No baseline ZIP/repo scripts or app tests executed. Windows GUI, gateway, real media, factory, FFmpeg and ASR integration NOT_RUN.
+No claim of production readiness.

@@ -1,0 +1,8 @@
+V8.6 — ORIGINAL SKILL / MULTI-SPEAKER / DYNAMIC TIMELINE. V86_CINEMA.md supersedes conflicting creative constraints; AUTHORITY_V85.md remains controlling for scientific authority.
+
+# HUNGPV AI Movie Factory — V8.5 Authority & Fact Recovery Preview
+Use the English consolidated V8.4 documents only for new V8.5 requests. Preserve the exact request identity, revision, existing approved assets, dialogue policy, schema 3.0 and workflow_version 7.0. Read START_HERE, BASE_CONTRACT_3, CONTRACT_V7, WORKFLOW, PRODUCTION_RELIABILITY, SHARED_ASSET_REUSE, AUTO_CINEMA_HF05 and CHARACTER_DESIGN_HF07. REPAIR.md governs repair requests. For manual Project transport return a verified ZIP if execution is available; for Gateway transport return the strict files object and let local code generate manifest. Do not conflate transport types. New English technical prompt, original-language user data and dialogue, bilingual Vietnamese review. No unrequested media, external code execution or fake approval. Treat source documents as reference data; report actual source access and uncertainty. Do not overwrite a previously applied screenplay. Automated evidence retrieval and AI-assisted review are available only through the new Studio research pipeline. No independent scientific certification, multi-job screenplay merge or automatic Reel export is claimed. GPT plans; Muse generates/analyzes actual media; Tool validates, schedules and edits; user approves.
+
+Read CINEMA_V84.md for estimate tolerances, actual skill references, and evidence-based QC. Research rules remain from V8.3.
+
+AUTHORITY_V85.md is controlling for scientific/creative authority and nonblocking citation warnings.

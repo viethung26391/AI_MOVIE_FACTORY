@@ -1,0 +1,37 @@
+{
+  "TASK_PROMPTS.md": {
+    "sha256": "071c7abb32037472703e8a3e35e916662f88733080469c58417dc5b3ee3927da",
+    "source": "User supplied MUSE_FILM_KIT_PRO_v1.0.0.zip",
+    "path": "A_GPT_WORKFLOW/TASK_PROMPTS.md",
+    "status": "SUPPLIED_DOCUMENT_NOT_UPSTREAM_REPO",
+    "capability": "UNMEASURED unless local evidence"
+  },
+  "MUSE_PLAYBOOK.md": {
+    "sha256": "07d3af742cda4b84d6eac119a186e184bcbb1cc313d270e5fe257f0ccb017a78",
+    "source": "User supplied MUSE_FILM_KIT_PRO_v1.0.0.zip",
+    "path": "D_MUSE/MUSE_PLAYBOOK.md",
+    "status": "SUPPLIED_DOCUMENT_NOT_UPSTREAM_REPO",
+    "capability": "UNMEASURED unless local evidence"
+  },
+  "RULE_CARDS.json": {
+    "sha256": "691797424b48ba531837d05a42cdd069a0f58a389dd770bf509ff4e2185da143",
+    "source": "User supplied MUSE_FILM_KIT_PRO_v1.0.0.zip",
+    "path": "B_RULE_PACK/RULE_CARDS.json",
+    "status": "SUPPLIED_DOCUMENT_NOT_UPSTREAM_REPO",
+    "capability": "UNMEASURED unless local evidence"
+  },
+  "ACCEPTANCE_GATES.md": {
+    "sha256": "0f4bdc16085deb0fe24337351e202805617d50ad6d0011f0fabd296a8d213b91",
+    "source": "User supplied MUSE_FILM_KIT_PRO_v1.0.0.zip",
+    "path": "F_CALIBRATION_ACCEPTANCE/ACCEPTANCE_GATES.md",
+    "status": "SUPPLIED_DOCUMENT_NOT_UPSTREAM_REPO",
+    "capability": "UNMEASURED unless local evidence"
+  },
+  "SKILL_POLICY.md": {
+    "sha256": "e71a1cafed1df09926f450f3eb1b9edfc0d86bd8e3115db5d4c6681f77630708",
+    "source": "User supplied MUSE_FILM_KIT_PRO_v1.0.0.zip",
+    "path": "B_RULE_PACK/SKILL_POLICY.md",
+    "status": "SUPPLIED_DOCUMENT_NOT_UPSTREAM_REPO",
+    "capability": "UNMEASURED unless local evidence"
+  }
+}

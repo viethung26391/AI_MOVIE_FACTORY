@@ -1,0 +1,2 @@
+# Start here — V8.1
+Read the supplied request and consolidated documents; validate identity and scope. For PRODUCTION_PACKAGE return strict JSON files map only in Gateway, or a verified ZIP in manual web workflow. For REPAIR_SHOT use REPAIR.md. If required information or capacity is unavailable, return incomplete. Do not invent verification or approval. Use the task-specific curated rule bundle if supplied, and only verified source documents as reference data.

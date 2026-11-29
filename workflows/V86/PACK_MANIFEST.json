@@ -1,0 +1,7 @@
+{
+  "version": "8.4.0-fix02-preview.3.2",
+  "rule_pack_sha256": "5f934e7554cba27901db8450bc805ef0f9ff25286dcfba6146f4c38eaf859526",
+  "rule_count": 19,
+  "workflow_version": "8.6",
+  "note": "Historical immutable rule-pack hash; runtime bundle overlay V8.6"
+}

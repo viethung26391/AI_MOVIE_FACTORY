@@ -1,0 +1,105 @@
+"""Windows R8 smoke: temp DB, real Qt, fake Muse. Never sends HTTP."""
+import os,sys,tempfile,time,traceback,json,zipfile,threading
+from pathlib import Path
+from unittest.mock import patch
+from .gui_test_wait import cooperative_wait, wait_until
+
+def main():
+    os.environ['HUNGPV_DISABLE_AUTO_GATEWAYS']='1';os.environ.setdefault('QT_QPA_PLATFORM','offscreen');os.environ.pop('HUNGPV_CANVAS_SAFE_MODE',None)
+    with tempfile.TemporaryDirectory(prefix='hungpv_r8_gui_') as td:
+        home=Path(td);os.environ['HUNGPV_MOVIE_HOME']=str(home)
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PIL import Image
+        from . import ui,native,r8_ui,pro_master,asset_reuse
+        from .storage import Store
+        from .bridge import import_result
+        from examples.create_demo_r7_package import demo_r7
+        from examples.create_demo_native_package import write_package
+        ui.APP_HOME=home;app=QApplication.instance() or QApplication([]);app.setStyle('Fusion')
+        from contextlib import closing
+        with closing(Store(home/'studio.db')) as db:
+            pid=db.create_project('R8 Smoke','temp',language='none')
+            native.export_request(db,pid,home/'req.zip',workflow='V7')
+            with zipfile.ZipFile(home/'req.zip') as z:
+                task=json.loads(z.read('task.json'))
+            p,docs=demo_r7(task)
+            db.apply_proposal(pid,import_result(db,write_package(home/'res.zip',p,docs)))
+        calls=[];lock=threading.Lock();errors=[];old=sys.excepthook;sys.excepthook=lambda t,v,b:errors.append(''.join(traceback.format_exception(t,v,b)))
+        class Fake:
+            def __init__(self,*a,**kw):pass
+            def health(self):return {}
+            def image(self,prompt,**kw):
+                with lock:calls.append(kw);jid='task_test_'+str(len(calls))
+                return {'jobid':jid,'status':'completed','result':{'assets':[{'type':'image','assetId':'/v1/media/'+jid}]}}
+            def download(self,url,path,kind):Image.new('RGB',(160,220),(int(url.rsplit('_',1)[-1])*30,120,160)).save(path);return str(path)
+            def video(self,*a,**kw):raise AssertionError('No video submit in GUI smoke')
+        def no_http(*a,**kw):raise AssertionError('HTTP disabled')
+        def diagnostic():
+            if st is None:return {'errors':errors,'calls':len(calls)}
+            jobs=st.store.many('SELECT id,shot_id,status,provider_jobid,error FROM muse_jobs WHERE project_id=?',(pid,))
+            return {'errors':errors,'calls':len(calls),'busy':st.r8.busy(),'jobs':jobs}
+        def wait(fn,timeout=25):
+            wait_until(fn,timeout,details=diagnostic,interval_ms=50)
+        st=None
+        try:
+            with patch('requests.sessions.Session.request',no_http),patch.object(r8_ui,'MuseClient',Fake),patch.object(ui.Studio,'confirm',lambda *_:True),patch.object(ui.Studio,'error',lambda _,e:errors.append(str(e))),patch.object(ui.Studio,'info',lambda *_:None):
+                st=ui.Studio();st.auto_timer.stop();st.progress_timer.stop();st.gpt_panel.timer.stop();st.gateway_control.timer.stop();st.resize(1500,900);st.show();app.processEvents();ws=st.r8
+                assert st.tabs.count()==6 and st.pid==pid;assert ws.owners.count()==2
+                shell=st.hf12_shell;assert shell.library.count()>=1;
+                shell.go(8);app.processEvents();assert shell.stack.currentWidget() is shell.creative;assert '40s' in shell.creative.summary.text()
+                shell.go(7);app.processEvents();assert shell.stack.currentWidget() is shell.editor;assert shell.editor.timeline.isVisible();assert shell.editor.plan.isHidden() or not shell.editor.plan.isVisible()
+                shell.go(10);app.processEvents();assert shell.stack.currentIndex()==4
+                shell.go(11);app.processEvents();assert shell.stack.currentIndex()==5
+                st.muse_token.setText('TEST');st.muse_browser_confirm.setChecked(True)
+                st.tabs.setCurrentIndex(1);app.processEvents();ws.create_master.click();wait(lambda:not ws.busy())
+                assert not errors,errors
+                # HF14 generates two anchors and four sheets in one run, before approval.
+                slots=native.rows(st.store,pid)
+                roots=[s for s in slots if asset_reuse.is_master(s)]
+                sheets=[s for s in slots if pro_master.is_sheet(s)]
+                assert len(roots)==2 and len(sheets)==4,diagnostic()
+                assert len(calls)==6,diagnostic()
+                jobs=st.store.jobs(pid)
+                assert len(jobs)==6 and all(j['status'].upper()=='DOWNLOADED' for j in jobs),diagnostic()
+                assert {j['shot_id'] for j in jobs}=={s['slot_id'] for s in roots+sheets},diagnostic()
+                assert all(not s['selected_asset_id'] for s in roots+sheets),diagnostic()
+                for sheet in sheets:
+                    parent,anchor=pro_master.draft_anchor(st.store,pid,sheet)
+                    candidates=pro_master.candidates(st.store,pid,sheet)
+                    assert len(candidates)==1 and not parent['selected_asset_id'],diagnostic()
+                    attempt=st.store.one('SELECT inputs FROM native_attempts WHERE project_id=? AND slot_id=? AND asset_id=?',(pid,sheet['slot_id'],candidates[0]['asset_id']))
+                    assert json.loads(attempt['inputs'])[parent['slot_id']]==anchor['asset_id'],diagnostic()
+                # Repeating create before approval must not resubmit existing drafts.
+                ws.create_master.click();wait(lambda:not ws.busy());assert len(calls)==6 and not errors,diagnostic()
+                # Exercise individual anchor and both sheet approvals for one owner.
+                ws.owners.setCurrentRow(0);ws.show_owner();app.processEvents()
+                typ,oid=ws.selected_owner();assert ws.approve_master.isEnabled() and not ws.candidates.currentData()[2],diagnostic()
+                ws.approve_master.click();wait(lambda:not ws.busy());assert not errors,diagnostic()
+                assert asset_reuse.owner(st.store,pid,typ,oid)['status']=='APPROVED',diagnostic()
+                for _ in range(2):
+                    ws.show_owner();app.processEvents()
+                    assert ws.approve_master.isEnabled() and ws.candidates.currentData()[2],diagnostic()
+                    ws.approve_master.click();wait(lambda:not ws.busy());assert not errors,diagnostic()
+                locked={s['slot_id']:s['selected_asset_id'] for s in native.rows(st.store,pid) if s['selected_asset_id'] and s['owner_id']==oid and s['owner_type']==typ}
+                assert len(locked)==3,diagnostic()
+                # Batch approval must finish the remaining owner without changing locks.
+                assert ws.approve_all.isEnabled();ws.approve_all.click();wait(lambda:not ws.busy())
+                assert not errors and pro_master.all_ready(st.store,pid),diagnostic()
+                assert all(o['status']=='APPROVED' for o in st.store.characters(pid)+st.store.environments(pid)),diagnostic()
+                assert all(native.get_slot(st.store,pid,sid)['selected_asset_id']==aid for sid,aid in locked.items()),diagnostic()
+                assert len(calls)==6,diagnostic()
+                ws.create_master.click();wait(lambda:not ws.busy());assert len(calls)==6 and not errors,diagnostic()
+                st.tabs.setCurrentIndex(2);app.processEvents();shell.flow.refresh();assert shell.flow.tree.topLevelItemCount()>=8;shell.flow_tabs.setCurrentWidget(st.canvas);app.processEvents();cv=st.canvas;assert cv.simple_mode and not cv.primary_btn.isVisible() and not cv.approve_btn.isVisible();assert cv.items
+                node=next(iter(cv.items.values()));cv.view.set_zoom(1);cv.view.centerOn(node);app.processEvents();point=cv.view.mapFromScene(node.mapToScene(node.boundingRect().center()))
+                for _ in range(20):QTest.mouseClick(cv.view.viewport(),Qt.LeftButton,Qt.NoModifier,point);cooperative_wait(5)
+                assert len(calls)==6 and not errors,errors
+                print('R8 HF14 GUI SMOKE OK — six tabs, 2 anchors + 4 draft sheets in one run, individual/batch approval, exact references, no duplicate jobs, Production Flow and passive Canvas; fake Muse, temporary data only',flush=True)
+        finally:
+            if st:
+                if st.r8.busy():st.r8.pause();wait(lambda:not st.r8.busy())
+                st.close();app.processEvents()
+            sys.excepthook=old
+        assert not errors,errors
+if __name__=='__main__':main()

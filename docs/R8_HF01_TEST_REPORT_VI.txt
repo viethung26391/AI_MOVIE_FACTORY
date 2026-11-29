@@ -1,0 +1,8 @@
+R8 HOTFIX01 — TEST REPORT
+Baseline: R8 ONE CLICK FULL FILM PREVIEW checksum verified.
+Python offline: 3.13.5 / Linux. Syntax Python 3.12: 70 files.
+Pytest: 158 passed, 7 skipped (Qt/PySide6 unavailable); no failures.
+New tests: approved anchor preservation, 4 supplemental local sheets, correct candidate approval, duplicate avoidance, new season same sheet IDs, supplemental image ref order, 2 overlapping HTTP mock submits with journal, gateway capacity filters, same-commit cache dependency expansion.
+Full pipeline: FakeMuse + mocked ASR, actual FFmpeg/FFprobe, 2 Master anchors + 4 sheets + storyboard + keyframe + video; repeated production uses existing assets.
+No actual paid Muse, no user DB or live account, no Windows Qt or Faster Whisper inference performed.
+GitHub: verified public listing of 8 animated-short-film reference documents; did not clone 20 repositories or verify all commits/licenses.

@@ -1,0 +1,21 @@
+# MASTER CHECKLIST
+
+- [x] CP07 recovery/status/journals.
+- [x] Batch Sync transaction and rendered recovery.
+- [x] Technical Take ranking + UI visibility.
+- [x] Redacted AI exchange file ledger.
+- [x] Additive SQLite `ai_exchanges` projection.
+- [x] Direct Claude/Gemini adapter foundation, live disabled.
+- [x] Local policy/task capability foundation.
+- [x] A02 cache redaction result guard fixed.
+- [x] A03 full fingerprint identity collision fixed.
+- [x] A04 Claude timeout classified UNKNOWN/no resend.
+- [x] A05 LOCAL provider allowed by policy.
+- [x] A06 ledger begin/transition FileLock claim protection.
+- [x] 97 local provider/ledger/CP07 tests; compile PASS.
+- [ ] Complete runtime artifact source/Workflow/Skill Library handoff parity (A01).
+- [ ] Claude/Gemini capability/live tests.
+- [ ] All 9 mode full call-site wiring/negative tests.
+- [ ] Multi-API pool/failover/Scene dispatcher/token/happy-hour.
+- [ ] Windows/Muse Live/product acceptance.
+- [ ] CP07 full gate, CP08, CP09, CP10.

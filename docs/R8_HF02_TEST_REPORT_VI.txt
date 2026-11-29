@@ -1,0 +1,3 @@
+163 passed, 7 skipped (Linux Python 3.13.5, FFmpeg thật, Muse/ASR mô phỏng trong pipeline).
+5 test HF02 mới đạt. 73 file Python parse grammar 3.12 OK; chưa chạy Python 3.12 thật.
+Windows/PySide6/Muse gateway thật chưa nghiệm thu.

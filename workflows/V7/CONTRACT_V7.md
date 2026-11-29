@@ -1,0 +1,19 @@
+# WORKFLOW 7.0 — STRICT DIALOGUE CONTRACT
+BASE_CONTRACT_3.md quy định cấu trúc result.json, manifest, image jobs, board, các tài liệu bắt buộc, logical slots, references. Không đổi schema_version 3.0; dùng workflow_version=7.0 trong result.json và sao chép nguyên `task.dialogue_policy` vào `result.dialogue_policy`. REQUEST V7 không chấp nhận result V6. Tất cả media mới do Muse tạo, assets=[]; không chứa ảnh giả. Các ràng buộc dữ liệu do BASE_CONTRACT_3 quy định.
+
+## Trường mới (result.json)
+- workflow_version: "7.0"
+- dialogue_policy: object nguyên văn từ task.json.
+- dialogue_review: object có story_function, character_voice, naturalness, audience_hook, revision_notes (chuỗi cụ thể, không phải điểm số); coverage_exception (chuỗi legacy cho REQUEST cũ); coverage_exceptions (object key episode_id -> lý do cụ thể, chỉ khi REQUEST TEXT_BUDGET_V1 cho phép ngoại lệ). Quy tắc và công thức duy nhất tại DIALOGUE_POLICY. Tool tự tính speech_budget nội bộ, GPT không khai runtime pass.
+- characters có thoại: voice_profile object gồm language, accent, tone, pace, personality; existing_id dùng nguyên hồ sơ trong context/voice_bible.json.
+- scenes[].dialogues[]: trường cũ dialogue_id, speaker_key, text, language, subtitle_vi, subtitle_en; bổ sung shot_start_ms, shot_end_ms (integer, tương đối với Shot), units_per_second (number), pause_ms (integer), delivery (string). Không dùng start_ms/end_ms cho timing dự kiến. Khóa dialogue_id duy nhất trong gói; mỗi ID được sử dụng đúng 1 Shot trong audio.dialogue_ids, đúng thứ tự, không chồng thời gian. Một Shot chỉ có một speaker. Không thoại cho mode silent hoặc language none.
+- shots[].prompt chứa chính xác text của từng dialogue_id; shots[].audio.dialogue_ids=[] cho Shot im lặng. Tool tạo dialogue_lock/r7_strict nội bộ, không khai báo approval hoặc runtime pass. Không thay ngôn ngữ câu thoại. Độ dài prompt gốc tối đa 5000 ký tự; để chỗ cho chỉ thị khóa thoại runtime.
+## Skill Report duy nhất
+`skills/skill_report.json`: object `{skills: [], conflicts_resolved: [], limits: []}`. Mỗi phần tử skills có `repo`, `source_url`, `commit` (40 hex hoặc null), `license` (giá trị xác minh hoặc null), `files_read` (mảng đường dẫn thực đọc), `status`, `techniques`, `applied_to`, `limitations` (mảng). Status chỉ READ_ORIGINAL (đã đọc tài liệu gốc, ghi file thực đọc), LINK_ONLY (chỉ biết URL), UNAVAILABLE (đã thử nhưng không lấy được tài liệu cần). Không ghi verified_loaded. Runtime chỉ kiểm khuôn object/skills array và file, GPT tự chịu trách nhiệm bằng chứng.
+Metadata cache `context/github_sources.json` là mảng theo repo, có commit/license/files (map relative path -> SHA-256) và status ORIGINAL_TEXT_PARTIAL hoặc LINK_ONLY. Đường dẫn bytes: `github_skills/<owner>__<repo>/<relative_path>`, gồm LICENSE.txt nếu cache hợp lệ. Xác minh hash từng file với metadata và manifest trước khi đọc. Cache partial không chứng minh đã đọc hết repo: ghi đúng file thực đọc, thiếu file phụ thì ghi limitations. Nếu cache không có, ưu tiên URL gốc khi truy cập được. Chỉ dùng kỹ thuật phù hợp Muse, không sao chép nguyên văn prompt/phim mẫu, tôn trọng license. Các repo nghiên cứu phát triển Tool không định tuyến vào sản xuất mặc định. Với Skill phim hoạt hình đọc 01-character-sheets.md và 03-keyframes.md trước khi lập art/keyframe; nếu nguồn không tải được ghi đúng UNAVAILABLE/LINK_ONLY, vẫn có thể áp dụng quy tắc nội bộ đã xác định. Cache có thể có missing_paths; loader lần theo Markdown tương đối cùng repo (giới hạn 32 đường dẫn, 450 KB/repo, allowlist license). Không coi đó là bản clone đầy đủ.
+## REPAIR_SHOT
+Xem REPAIR.md (schema 1.0 riêng).
+
+
+## Negotiated HF07 voice metadata
+Với task.character_design_policy=CHARACTER_DESIGN_PLAN_V1, voice_profile của nhân vật mới có thoại thêm f0_target_hz và f0_range_hz theo CHARACTER_DESIGN_HF07.md. Không sửa voice_profile đã khóa; REQUEST cũ không bắt buộc. Trang phục chỉ là kế hoạch trong description/Bible/continuity/prompt hiện có.

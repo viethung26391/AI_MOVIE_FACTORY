@@ -1,0 +1,26 @@
+# HUNGPV AI MOVIE STUDIO R8 HOTFIX05 — AUTO CINEMA PREVIEW
+
+## Baseline và phạm vi
+Dựa trên Full Source HF04 Windows Compatibility lấy từ Library, kiểm tra toàn bộ SHA256SUMS. Không xác minh được source trên máy nếu Codex đã sửa thêm; gói SAFE UPDATE từ chối khác hash. Không sửa Muse2API, không GPT2API, không gửi API bên ngoài mới. Python 3.12 64-bit, giữ các file và đường chạy cũ. Không đụng database/profile/media khi cập nhật source. Bản này CHƯA nghiệm thu Windows/Muse. Không phải bản COMPLETE của toàn bộ thiết kế.
+
+## Chức năng đã viết trong mã nguồn (chưa nghiệm thu runtime)
+- REQUEST mới báo `GPT_SHEETS_V2`. GPT trả 2 prompt bảng phụ trên từng owner. Validator kiểm tra khóa, độ dài, tỷ lệ; slot/job pro_* vẫn local, không đổi schema 3.0/workflow 7.0. Gói cũ vẫn có chế độ thủ công legacy.
+- Tab Dự án: bật AUTO và xác nhận import. Tool tự tạo root và bảng nháp từ phiên bản root thật, không tự duyệt. Duyệt ảnh gốc trước hoặc dùng nút duyệt toàn bộ mới nhất khi đã xem hết; bảng chỉ duyệt nếu đúng hash/root đã khóa. Từ chối root tạo lại root và bảng không còn đúng phiên bản; từ chối bảng tạo lại riêng. Ảnh đã khóa không tự thay. Duyệt đủ tự chạy film. Nếu thiếu model/refs/gateway hoặc thiếu prompt thì giữ ở hold. Giới hạn mặc định AUTO 10 lần tạo/tài nguyên, 10 job Muse toàn hệ thống; mục đích chống vòng lặp, không phải giới hạn credit. Không auto gửi UNKNOWN. Bản cũ 3 lần. Sau tắt máy dùng Tiếp tục để đối chiếu job; không khởi động ngầm gửi tiền.
+- Tab Sản xuất: tiến độ slot/ảnh/video ứng viên/Scene Gate C và QC flags. Xem QC của MP4 đã tải, xem expected/observed, kiểm tra lại cục bộ không gửi Muse. ASR không chắc chắn, ngôn ngữ chưa rõ, short speech estimate đơn thuần -> review, không coi lỗi bộ QC là lỗi media. Lỗi thật có thể thử lại có giới hạn. Diagnostic ZIP thêm flags/similarity/duration/hash, không xuất transcript/cookie/token.
+- AUTO: các Shot trong Scene chờ Shot trước đạt QC kỹ thuật; Scene độc lập vẫn tiến triển khi đủ điều kiện. GPT có tài liệu lập Scene-first, anti-closure, continuity in/out, nhịp dựng. Không mặc định mỗi clip có mở/thân/kết.
+- Chạy song song dự án: nhập trước các ZIP với AUTO tắt nếu muốn gom lô; vào Sản xuất > Chạy song song dự án, chọn các phim. Một coordinator xen kẽ các engine, một SQLite writer, một ASR worker dùng chung, cap toàn hệ thống; checkpoint từng phim. Dự án bị chặn không làm dừng dự án khác. Chờ lô kết thúc rồi duyệt Master; không import/edit/duyệt trong lúc lô chạy. Không tự chuyển dự án khi còn Job chưa rõ bên ngoài lô.
+- Mở Chrome xem tài khoản: mở Profile đăng nhập cục bộ đã có, đúng proxy, lock Profile, không đọc/đồng bộ cookie. Đây KHÔNG phải cửa sổ Chrome thực do gateway quản lý; không xác nhận theo dõi đúng Job. Tối đa 2 cửa sổ xem; đóng trực tiếp Chrome. Chỉ xem trong lúc chạy. Gateway window show/hide/chuyển quyền chưa có.
+- Tab Phim hoàn chỉnh: phối nhạc nền từ file cá nhân có quyền, loop/fade/duck theo âm lượng nguồn, xuất bản MP4 nháp riêng; không gọi Muse, không sửa final đã duyệt. Không phải tách thoại/nhạc hoàn chỉnh. Editor timeline cũ bổ sung kiểm tra không cắt vùng thoại khóa nếu có ASR đáng tin. Chưa tự động chọn điểm cắt hay đồng bộ lại phụ đề bản trim.
+
+## CHƯA HOÀN THÀNH, không tuyên bố có
+- Chỉ định chính xác account Muse theo Scene, đổi account khi hết credit theo Scene, live gateway Chrome; adapter hiện không truyền account_id cho video/image.
+- Actual Frame Chain, Motion/Visual/Continuity QC tự động, tự động Smart Trim, chọn phiên bản tốt nhất theo cả chuỗi, chủ động tạo N ứng viên/Shot, tách thời lượng nguồn/edited target và tỷ lệ thoại bản dựng. Không khóa giọng hoặc lip-sync thực. Nâng cấp sau cần nghiệm thu gateway và contract timeline; không ép bằng pixel similarity hoặc tự đánh dấu PASS.
+- Cấu hình nhịp/diễn xuất/nhạc tự động ở REQUEST chưa đầy đủ; GPT đọc ghi chú kịch bản hiện có. Nhạc bản nháp phải được xem riêng. Chưa tự trao đổi GPT; sửa prompt bằng ZIP REPAIR như cũ. Không GPT2API.
+
+## Cách sử dụng thử
+1. Dừng Studio và các Job thật an toàn; sao lưu studio.db (và WAL nếu có), cấu hình, profile/media. Dùng SAFE UPDATE kiểm hash HF04 hoặc giải nén Full Source vào thư mục mới, đặt HUNGPV_MOVIE_HOME trỏ sandbox test riêng. Không ghi đè nguồn Codex đã thay đổi.
+2. Đồng bộ tài liệu `workflows/V7`/gói Workflow V7.4 vào Project ChatGPT. Xuất REQUEST mới từ HF05. Không sửa REQUEST cũ, không nhập trùng đã APPLIED.
+3. Thử phim mới 30s: nhập ZIP, bật AUTO, xác nhận. Kiểm tra đủ 6 tài nguyên nếu 1 CHAR/1 LOC. Tạo lại ảnh gốc và xác minh bảng cũ không thể duyệt. Duyệt gốc/bảng đúng phiên bản; đủ thì tự chuyển film.
+4. Giả lập kiểm tra lỗi QC model bằng cấu hình test: không được sinh thêm Job; kiểm tra lại đúng video. Kiểm tra status và diagnostic ZIP. Lỗi nội dung thật có giới hạn thử lại. Test mất kết nối khi submit: UNKNOWN phải giữ, không tự gửi lại.
+5. Với 2 dự án đã nhập và duyệt phù hợp, chạy lô; kiểm chứng tổng job <= 10, không lẫn project, pause/resume, không treo UI. Test mở Chrome xem đúng Profile local, không tạo trùng Chrome. Test music draft, hash gốc không đổi. Kiểm tra bản dựng tay không cắt thoại.
+6. Chạy bộ test có sẵn trên Windows Python 3.12 và GUI UAT; không coi số test HF04 là test HF05. Kiểm định chất lượng hình/thoại/điểm nối thực trước dùng sản xuất.

@@ -1,0 +1,7 @@
+Linux Python 3.13.5; AST Python 3.12 syntax: 76 files OK.
+.................................s.....s................................ [ 40%]
+.......................................................................s [ 80%]
+.................................s..                                     [100%]
+176 passed, 7 skipped in 22.68s
+
+3 new tests: Windows gateway interpreter check (2 branches), owner graph exact job tracking (1). Qt GUI skipped without PySide6; no Windows HF04 or real Muse UAT.
