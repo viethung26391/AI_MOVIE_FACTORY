@@ -1,5 +1,7 @@
 """Settings dialog, no paid call. Model/key changes use new connection IDs."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt,QTimer
+from queue import Queue,Empty
+from threading import Thread
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QLineEdit,QComboBox,
     QSpinBox,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QPushButton,
     QDialogButtonBox,QMessageBox)
@@ -16,7 +18,8 @@ def buttons(d,v):
 class ApiManager(QDialog):
     def __init__(self,home,parent=None,*,service=None):
         super().__init__(parent);self.setWindowTitle('AI Connection Manager · Claude / Gemini')
-        self.resize(940,560);self.service=service or ApiSettings(home);self.data=None
+        self.resize(940,560);self.service=service or ApiSettings(home);self.data=None;self.probing=False;self.results=Queue(maxsize=1)
+        self.poll=QTimer(self);self.poll.setInterval(200);self.poll.timeout.connect(self.finish_check)
         v=QVBoxLayout(self);v.addWidget(plain('Key lưu mã hóa DPAPI. Thay Key/model bằng ID mới. Nhóm quota phải tương ứng tài khoản/dự án thật; không tách nhóm để vượt hạn mức.'))
         self.status=plain();v.addWidget(self.status)
         self.table=QTableWidget(0,7);self.table.setHorizontalHeaderLabels(['ID kết nối','AI','Nhóm quota','Model','Bật','Trạng thái','Đang giữ slot'])
@@ -25,11 +28,40 @@ class ApiManager(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True);v.addWidget(self.table,1)
         r=QHBoxLayout();v.addLayout(r)
         self.actions={}
-        for name,fn in [('Thêm Key',self.add),('Bật / tắt',self.toggle),('Xóa Key',self.retire),('Giới hạn quota',self.edit_limits),('Đồng bộ',self.sync),('Tải lại',self.refresh)]:
+        for name,fn in [('Thêm Key',self.add),('Bật / tắt',self.toggle),('Xóa Key',self.retire),('Giới hạn quota',self.edit_limits),('Kiểm tra API',self.check),('Đồng bộ',self.sync),('Tải lại',self.refresh)]:
             b=QPushButton(name);b.clicked.connect(lambda _,fn=fn:self.safe(fn));r.addWidget(b);self.actions[name]=b
-        v.addWidget(plain('Giới hạn cục bộ; ô quota để trống nghĩa là chưa cấu hình giới hạn, không phải quota vô hạn. Key mới chưa xác minh; kiểm tra kết nối sẽ được bổ sung ở P5B.'))
-        b=QPushButton('Đóng');b.clicked.connect(self.accept);v.addWidget(b)
+        v.addWidget(plain('Giới hạn cục bộ; ô quota để trống nghĩa là chưa cấu hình giới hạn, không phải quota vô hạn. Key mới chưa xác minh. Kiểm tra API gửi đúng một yêu cầu nhỏ, có thể tính phí. Không tự thử lại.'))
+        self.close_button=QPushButton('Đóng');self.close_button.clicked.connect(self.accept);v.addWidget(self.close_button)
         self.safe(self.refresh)
+
+    def reject(self):
+        if not self.probing:super().reject()
+
+    def closeEvent(self,event):
+        if self.probing:event.ignore()
+        else:super().closeEvent(event)
+
+    def check(self):
+        cid,m=self.current()
+        if not m['enabled']:raise ValueError('POOL_PROBE_ENABLE_FIRST')
+        if QMessageBox.question(self,'Kiểm tra API','Gửi đúng một yêu cầu JSON nhỏ tới Key đã chọn; có thể tính phí. Tiếp tục?')!=QMessageBox.Yes:return
+        revision=self.data['vault']['revision'];binding=self.data['binding'];service=self.service.service
+        self.probing=True
+        for b in self.actions.values():b.setEnabled(False)
+        self.close_button.setEnabled(False);self.status.setText('Đang kiểm tra '+cid+' · Không tự gửi lại.')
+        q=self.results
+        def work():
+            from .cp07_api_health import check_connection
+            try:q.put((True,check_connection(service,cid,expected_revision=revision,expected_binding=binding)))
+            except Exception:q.put((False,{'state':'PROBE_NOT_COMPLETED','connection_id':cid}))
+        Thread(target=work,daemon=True,name='CP07-api-health').start();self.poll.start()
+
+    def finish_check(self):
+        try:ok,value=self.results.get_nowait()
+        except Empty:return
+        self.poll.stop();self.probing=False;self.close_button.setEnabled(True)
+        self.safe(self.refresh)
+        self.status.setText('Kiểm tra '+value['connection_id']+' · '+value['state']+' · Không tự thử lại.')
 
     def safe(self,fn):
         try:fn()

@@ -18,6 +18,7 @@ PROVIDERS=('CLAUDE','GEMINI')
 LIMITS=('concurrency','rpm','rpd','tpm','tpd')
 ACTIVE=('RESERVED','SEND_CLAIMED','UNKNOWN')
 MAX_ATTEMPTS=3
+PROBE_PROJECT='CP07_API_HEALTH'
 HEALTH=('UNVERIFIED','READY','DISABLED','REVOKED','QUOTA_EXHAUSTED','COOLDOWN')
 
 
@@ -200,7 +201,7 @@ class DirectApiPool:
             if cap[k] is not None and usage[k]+increment>cap[k]:return False
         return True
 
-    def reserve(self,project_id,task_id,task,payload_sha256,*,provider,model_id,reserved_tokens,mode,enabled_providers=None,priority=None):
+    def reserve(self,project_id,task_id,task,payload_sha256,*,provider,model_id,reserved_tokens,mode,enabled_providers=None,priority=None,_probe_connection=None):
         require_id(project_id);require_id(task_id)
         need(isinstance(payload_sha256,str) and SHA.fullmatch(payload_sha256),'POOL_PAYLOAD_SHA')
         need(type(reserved_tokens) is int and 1<=reserved_tokens<=10**9,'POOL_TOKEN_RESERVATION')
@@ -211,7 +212,12 @@ class DirectApiPool:
             now=self._time(db)
             need(db.execute('SELECT 1 FROM leases WHERE project_id=? AND task_id=?',(project_id,task_id)).fetchone() is None,
                  'POOL_TASK_ALREADY_RESERVED_NO_RESEND')
-            chosen=self._choose(db,provider,model_id,reserved_tokens,now)
+            if _probe_connection is None:
+                need(project_id!=PROBE_PROJECT,'POOL_PROBE_SCOPE')
+                chosen=self._choose(db,provider,model_id,reserved_tokens,now)
+            else:
+                need(project_id==PROBE_PROJECT and plan['task']=='TEXT','POOL_PROBE_SCOPE')
+                chosen=self._choose_probe(db,_probe_connection,provider,model_id,reserved_tokens,now)
             if chosen is None:return None
             cid,c=chosen
             lid='LEASE_'+digest({'project':project_id,'task_id':task_id})[:48]
@@ -220,6 +226,35 @@ class DirectApiPool:
                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (lid,project_id,task_id,plan['task'],provider,c['group_id'],cid,model_id,payload_sha256,digest(plan),now,reserved_tokens,reserved_tokens,'RESERVED',now))
             return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lid,)).fetchone())
+
+    def _probe_health_ok(self,db,cid,now):
+        c=self.config['connections'].get(cid)
+        if not c or not c['enabled']:return False
+        h=db.execute('SELECT state,until_time FROM health WHERE connection_id=?',(cid,)).fetchone()
+        if not h:return False
+        # An expired cooldown permits a single explicit check, not an
+        # automatic READY transition. Quota exhaustion without a reset
+        # time and revoked keys require external reconciliation.
+        if not (h['state'] in ('UNVERIFIED','READY') or
+                (h['state']=='COOLDOWN' and h['until_time']<=now)):return False
+        for peer,row in self.config['connections'].items():
+            if row['group_id']!=c['group_id']:continue
+            ph=db.execute('SELECT state,until_time FROM health WHERE connection_id=?',(peer,)).fetchone()
+            if not ph or ph['state']=='QUOTA_EXHAUSTED' or (ph['state']=='COOLDOWN' and ph['until_time']>now):return False
+        return True
+
+    def _choose_probe(self,db,cid,provider,model,tokens,now):
+        require_id(cid)
+        c=self.config['connections'].get(cid)
+        if not c or c['provider']!=provider or c['model_id']!=model or not self._probe_health_ok(db,cid,now):return None
+        # Never start another check while the selected key has an unresolved
+        # task. Normal production may still use other admissible keys.
+        if self._usage(db,'connection_id',cid,now)['concurrency']:return None
+        for column,identity,cap in (('provider',provider,self.config['providers'][provider]),
+             ('group_id',c['group_id'],self.config['groups'][c['group_id']]['limits']),
+             ('connection_id',cid,c['limits'])):
+            if not self._fits(self._usage(db,column,identity,now),cap,tokens):return None
+        return cid,c
 
     def _choose(self,db,provider,model_id,tokens,now,excluded_keys=(),excluded_groups=()):
         if not self._fits(self._usage(db,'provider',provider,now),self.config['providers'][provider],tokens):return None
@@ -273,7 +308,7 @@ class DirectApiPool:
         with self._tx() as db:
             now=self._time(db)
             row=db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone()
-            need(row is not None and row['state']=='SAFE_REJECTED','POOL_RETRY_BOUNDARY_NO_RESEND')
+            need(row is not None and row['state']=='SAFE_REJECTED' and row['project_id']!=PROBE_PROJECT,'POOL_RETRY_BOUNDARY_NO_RESEND')
             prior=db.execute('SELECT * FROM rejections WHERE project_id=? AND task_id=? ORDER BY rowid',
                              (row['project_id'],row['task_id'])).fetchall()
             need(bool(prior) and prior[-1]['lease_id']==lease_id and all(
@@ -302,10 +337,30 @@ class DirectApiPool:
             if state=='SEND_CLAIMED':
                 # No paid dispatch after key was disabled/health changed.
                 h=db.execute('SELECT state FROM health WHERE connection_id=?',(row['connection_id'],)).fetchone()
-                need(h is not None and h['state']=='READY' and self.config['connections'][row['connection_id']]['enabled'],'POOL_NOT_READY_BEFORE_SEND')
+                ready=(self._probe_health_ok(db,row['connection_id'],now) if row['project_id']==PROBE_PROJECT else
+                       h is not None and h['state']=='READY' and self.config['connections'][row['connection_id']]['enabled'])
+                need(ready,'POOL_NOT_READY_BEFORE_SEND')
             tokens=row['reserved_tokens'] if actual_tokens is None else actual_tokens
             if state=='CANCELLED':tokens=0
             db.execute('UPDATE leases SET state=?,accounted_tokens=?,quota_at=? WHERE lease_id=?',(state,tokens,now,lease_id))
+            return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone())
+
+    def finish_probe(self,lease_id,*,passed,actual_tokens=None):
+        """Atomically commit probe result and health, never release UNKNOWN."""
+        need(type(passed) is bool,'POOL_PROBE_RESULT')
+        need(actual_tokens is None or (type(actual_tokens) is int and 0<=actual_tokens<=10**9),'POOL_ACTUAL_TOKENS_INVALID')
+        require_id(lease_id)
+        with self._tx() as db:
+            now=self._time(db)
+            row=db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone()
+            need(row is not None and row['project_id']==PROBE_PROJECT and row['state']=='SEND_CLAIMED','POOL_PROBE_BOUNDARY')
+            state='COMPLETED' if passed else 'FAILED_CONFIRMED'
+            tokens=row['reserved_tokens'] if actual_tokens is None else actual_tokens
+            db.execute('UPDATE leases SET state=?,accounted_tokens=?,quota_at=? WHERE lease_id=?',(state,tokens,now,lease_id))
+            if passed and self._probe_health_ok(db,row['connection_id'],now):
+                db.execute("UPDATE health SET state='READY',until_time=0 WHERE connection_id=?",(row['connection_id'],))
+            elif not passed:
+                db.execute("UPDATE health SET state='UNVERIFIED',until_time=0 WHERE connection_id=? AND state='READY'",(row['connection_id'],))
             return dict(db.execute('SELECT * FROM leases WHERE lease_id=?',(lease_id,)).fetchone())
 
     def snapshot(self):
@@ -319,7 +374,8 @@ class DirectApiPool:
                     'state':'DISABLED' if not c['enabled'] else h['state'],
                     'cooldown_remaining_sec':max(0,h['until_time']-now),
                     'usage':self._usage(db,'connection_id',cid,now),'limits':c['limits']}
-            return {'schema':'CP07_DIRECT_API_POOL_V1','config_sha256':self.config_sha256,'as_of':now,
+            jobs=[dict(x) for x in db.execute("SELECT project_id,task_id,task,provider,group_id,connection_id,model_id,state,reserved_at FROM leases WHERE state IN ('RESERVED','SEND_CLAIMED','UNKNOWN') ORDER BY reserved_at,lease_id LIMIT 201")]
+            return {'jobs':jobs[:200],'jobs_truncated':len(jobs)>200,'schema':'CP07_DIRECT_API_POOL_V1','config_sha256':self.config_sha256,'as_of':now,
                     'quota_source':'LOCAL_RESERVATIONS_ONLY',
                     'providers':{p:{'usage':self._usage(db,'provider',p,now),'limits':v} for p,v in self.config['providers'].items()},
                     'groups':{g:{'usage':self._usage(db,'group_id',g,now),'limits':v['limits']} for g,v in self.config['groups'].items()},
