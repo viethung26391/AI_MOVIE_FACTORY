@@ -22,11 +22,17 @@ TASK_CAPABILITIES={
 
 def production_allowlist(mode,enabled_providers=None):
     mapping={'MUSE ONLY':{'MUSE'},'GPT + MUSE':{'GPT','MUSE'},'CLAUDE + MUSE':{'CLAUDE','MUSE'},'GEMINI + MUSE':{'GEMINI','MUSE'},'CLAUDE + GEMINI + MUSE':{'CLAUDE','GEMINI','MUSE'},'CLAUDE + GPT + MUSE':{'CLAUDE','GPT','MUSE'},'GEMINI + GPT + MUSE':{'GEMINI','GPT','MUSE'},'FULL MULTI-AI':{'CLAUDE','GEMINI','GPT','MUSE'}}
-    if mode=='AUTO SMART PRO':return set(enabled_providers or mapping['FULL MULTI-AI'])
+    if mode=='AUTO SMART PRO':
+        if enabled_providers is None or isinstance(enabled_providers,(str,bytes)):
+            raise ValueError('AUTO_PROVIDER_SELECTION_REQUIRED')
+        selected=set(enabled_providers)
+        if not selected or not selected.issubset(mapping['FULL MULTI-AI']) or 'MUSE' not in selected:
+            raise ValueError('INVALID_AUTO_PROVIDER_SELECTION')
+        return selected
     if mode not in MULTI_MODES:raise ValueError('INVALID_PRODUCTION_MODE')
     return mapping[mode]
 
-def authorize_task(mode,task,provider,*,media=False):
+def authorize_task(mode,task,provider,*,media=False,enabled_providers=None):
     task=str(task).upper();provider=str(provider).upper();cap=TASK_CAPABILITIES.get(task)
     if mode=='LEGACY_TEXT':mode='FULL MULTI-AI'
     if not cap:
@@ -35,13 +41,13 @@ def authorize_task(mode,task,provider,*,media=False):
     if cap['kind'] not in TASK_KINDS:raise ValueError('INVALID_TASK_KIND')
     if provider=='GEMINI' and (media or cap['kind']!='TEXT'):raise ValueError('GEMINI_TEXT_ONLY')
     if media and cap['kind']!='MUSE_MEDIA':raise ValueError('MEDIA_TASK_KIND_MISMATCH')
-    if provider not in production_allowlist(mode) and provider!='LOCAL':raise ValueError('PROVIDER_NOT_ALLOWED_BY_MODE')
+    if provider not in production_allowlist(mode,enabled_providers) and provider!='LOCAL':raise ValueError('PROVIDER_NOT_ALLOWED_BY_MODE')
     if provider not in cap['providers']:raise ValueError('PROVIDER_NOT_CAPABLE_FOR_TASK')
     return {'policy_version':'PRODUCTION_POLICY_V1','mode':mode,'task':task,'provider':provider,'kind':cap['kind']}
 
 
-def policy_snapshot(mode,task,provider,*,media=False,model='',connection=''):
-    policy=authorize_task(mode,task,provider,media=media)
+def policy_snapshot(mode,task,provider,*,media=False,model='',connection='',enabled_providers=None):
+    policy=authorize_task(mode,task,provider,media=media,enabled_providers=enabled_providers)
     policy.update({'model':str(model or ''),'connection':str(connection or '')})
     return policy
 
@@ -86,7 +92,8 @@ def policy(home,pid):
     link.require(bool(link.ID.fullmatch(pid)),'INVALID_PROJECT')
     p=Path(home)/'hf16'/pid/'ai_policy.json'
     mode=read(p).get('engine','GPT + MUSE')
-    return mode if mode in MODES else 'GPT + MUSE'
+    if mode not in MODES:raise ValueError('INVALID_OR_NOT_WIRED_AI_MODE')
+    return mode
 
 def set_policy(home,pid,mode):
     link.require(mode in MODES and bool(link.ID.fullmatch(pid)),'INVALID_AI_POLICY')

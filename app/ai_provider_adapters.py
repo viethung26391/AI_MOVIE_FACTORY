@@ -28,7 +28,8 @@ class ClaudeHttpTransport:
     def __call__(self,task,context,model):
         body={'model':model,'max_tokens':4096,'messages':[{'role':'user','content':json.dumps({'task':task,'context':context},ensure_ascii=False)}]}
         try:
-            r=self.session.post(self.base+'/v1/messages',headers={'x-api-key':self._key,'anthropic-version':self.version,'content-type':'application/json'},json=body,timeout=self.timeout)
+            r=self.session.post(self.base+'/v1/messages',headers={'x-api-key':self._key,'anthropic-version':self.version,'content-type':'application/json'},json=body,timeout=self.timeout,allow_redirects=False)
+            if 300<=getattr(r,'status_code',200)<400:raise UncertainAdapterError('Claude redirect rejected; no automatic resend')
             if not r.ok:raise AdapterError('Claude HTTP '+str(r.status_code))
             obj=r.json();blocks=obj.get('content',[]);text=''.join(x.get('text','') for x in blocks if isinstance(x,dict) and x.get('type')=='text')
             if not text:raise AdapterError('Claude response has no text block')
@@ -41,22 +42,26 @@ class ClaudeHttpTransport:
 
 class ClaudeTextAdapter:
     provider='CLAUDE'
-    def __init__(self,home,project_id,model='claude-opus-5-5',transport=None,policy='LEGACY_TEXT'):
+    def __init__(self,home,project_id,model='claude-opus-5-5',transport=None,policy='LEGACY_TEXT',enabled_providers=None):
         self.ledger=Ledger(home,project_id);self.project_id=project_id;self.model=model;self.transport=transport;self.policy=policy
+        if isinstance(enabled_providers,(str,bytes)):raise ValueError('INVALID_AUTO_PROVIDER_SELECTION')
+        self.enabled_providers=None if enabled_providers is None else tuple(enabled_providers)
     def generate_json(self,task,context,request_id=''):
         from .hf16_ai_router import authorize_task
-        authorize_task(self.policy,task,'CLAUDE')
+        authorize_task(self.policy,task,'CLAUDE',enabled_providers=self.enabled_providers)
         if self.transport is None:raise AdapterError('Claude transport is disabled until capability gate')
         request={'task':task,'context':context,'input_kind':'TEXT','policy_snapshot':{'mode':self.policy,'provider':'CLAUDE','model':self.model}};rec=self.ledger.begin(self.provider,task,self.model,request,request_id=request_id,policy=self.policy)
-        if rec['state'] in ('RECEIVED',):
-            if isinstance(rec.get('response'),dict) and rec['response'].get('truncated'):raise AdapterError('Cached audit response is truncated; business result unavailable')
-            return rec['response']
+        if rec['state']=='RECEIVED':
+            return self.ledger.cached_result(rec)
+        # Claim the send boundary atomically. A loser must not change the winner's receipt.
+        self.ledger.transition(rec['exchange_id'],'SENT_CONFIRMED')
         try:
-            self.ledger.transition(rec['exchange_id'],'SENT_CONFIRMED')
             result=self.transport(task,context,self.model)
             if not isinstance(result,dict):raise AdapterError('Claude response must be JSON object')
             self.ledger.transition(rec['exchange_id'],'RECEIVED',response=result,usage=result.get('_usage',{}) if isinstance(result,dict) else {})
             return result
+        except UncertainAdapterError:
+            self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code='UNCERTAIN_TRANSPORT');raise
         except AdapterError:
             self.ledger.transition(rec['exchange_id'],'FAILED',error_code='ADAPTER_ERROR');raise
         except Exception as ex:
@@ -64,8 +69,10 @@ class ClaudeTextAdapter:
 
 class GeminiTextAdapter:
     provider='GEMINI'
-    def __init__(self,home,project_id,model='gemini-2.5-flash',transport=None,policy='LEGACY_TEXT'):
+    def __init__(self,home,project_id,model='gemini-2.5-flash',transport=None,policy='LEGACY_TEXT',enabled_providers=None):
         self.ledger=Ledger(home,project_id);self.project_id=project_id;self.model=model;self.transport=transport;self.policy=policy
+        if isinstance(enabled_providers,(str,bytes)):raise ValueError('INVALID_AUTO_PROVIDER_SELECTION')
+        self.enabled_providers=None if enabled_providers is None else tuple(enabled_providers)
     @staticmethod
     def _text_only(value,key=''):
         if isinstance(value,dict):
@@ -79,19 +86,21 @@ class GeminiTextAdapter:
         elif isinstance(value,(bytes,bytearray)):raise AdapterError('Gemini TEXT ONLY violation')
     def generate_json(self,task,context,request_id=''):
         from .hf16_ai_router import authorize_task
-        authorize_task(self.policy,task,'GEMINI')
+        authorize_task(self.policy,task,'GEMINI',enabled_providers=self.enabled_providers)
         self._text_only(context)
         if self.transport is None:raise AdapterError('Gemini transport is disabled until capability gate')
         request={'task':task,'context':context,'input_kind':'TEXT','policy_snapshot':{'mode':self.policy,'provider':'GEMINI','model':self.model}};rec=self.ledger.begin(self.provider,task,self.model,request,request_id=request_id,policy=self.policy)
         if rec['state']=='RECEIVED':
-            if isinstance(rec.get('response'),dict) and rec['response'].get('truncated'):raise AdapterError('Cached audit response is truncated; business result unavailable')
-            return rec['response']
+            return self.ledger.cached_result(rec)
+        self.ledger.transition(rec['exchange_id'],'SENT_CONFIRMED')
         try:
-            self.ledger.transition(rec['exchange_id'],'SENT_CONFIRMED');result=self.transport(task,context,self.model)
+            result=self.transport(task,context,self.model)
             if not isinstance(result,dict):raise AdapterError('Gemini response must be JSON object')
             self.ledger.transition(rec['exchange_id'],'RECEIVED',response=result,usage=result.get('_usage',{}) if isinstance(result,dict) else {})
             return result
+        except UncertainAdapterError:
+            self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code='UNCERTAIN_TRANSPORT');raise
         except AdapterError:
             self.ledger.transition(rec['exchange_id'],'FAILED',error_code='ADAPTER_ERROR');raise
         except Exception as ex:
-            self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code=type(ex).__name__);raise AdapterError('Gemini exchange unresolved; no automatic resend') from ex
+            self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code=type(ex).__name__);raise UncertainAdapterError('Gemini exchange unresolved; no automatic resend') from ex

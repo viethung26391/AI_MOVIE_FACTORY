@@ -63,25 +63,41 @@ class Ledger:
     def path(self,eid):return self.root/(eid+'.json')
     def begin(self,provider,task,model,request,*,request_id='',policy=''):
         safe=redact(request);full=fingerprint(request);rh=_hash(_canon(full));audit_hash=_hash(_canon(safe));eid=exchange_id(self.project_id,provider,task,model,rh);p=self.path(eid)
-        if p.exists():
-            with FileLock(str(p)+'.lock',timeout=3):
+        with FileLock(str(p)+'.lock',timeout=3):
+            if p.exists():
                 old=load(p)
                 if old.get('request_sha256')!=rh:raise ValueError('AI exchange identity mismatch')
                 if old.get('state') in ('UNKNOWN','SENT_CONFIRMED'):raise ValueError('AI exchange unresolved; reconcile before resend')
+                if old.get('state') not in ('SUBMIT_PENDING','RECEIVED'):
+                    raise ValueError('AI exchange terminal or invalid; review before retry')
                 return old
-        rec={'schema':'AI_EXCHANGE_V1','exchange_id':eid,'project_id':self.project_id,'provider':provider,'task':task,'model':model,'request_id':request_id,'policy':policy,'state':'SUBMIT_PENDING','send_boundary':False,'request_sha256':rh,'request_bytes':len(_canon(safe)),'request':safe,'response':None,'response_sha256':None,'usage':{},'error_code':None,'created_at':time.time(),'updated_at':time.time()}
-        with FileLock(str(p)+'.lock',timeout=3):
-            if p.exists():return load(p)
+            rec={'schema':'AI_EXCHANGE_V1','exchange_id':eid,'project_id':self.project_id,'provider':provider,'task':task,'model':model,'request_id':request_id,'policy':policy,'state':'SUBMIT_PENDING','send_boundary':False,'request_sha256':rh,'request_bytes':len(_canon(safe)),'request':safe,'response':None,'response_sha256':None,'usage':{},'error_code':None,'created_at':time.time(),'updated_at':time.time()}
             save(p,rec)
-        return rec
+            return rec
     def transition(self,eid,state,**fields):
         if state not in VALID:raise ValueError('Invalid AI exchange state')
         p=self.path(eid)
         with FileLock(str(p)+'.lock',timeout=3):
             rec=load(p)
             if rec.get('state') in TERMINAL and state!=rec.get('state'):raise ValueError('AI exchange already terminal')
-            if state=='SENT_CONFIRMED':rec['send_boundary']=True
+            if state=='SENT_CONFIRMED':
+                if rec.get('state')!='SUBMIT_PENDING' or rec.get('send_boundary'):
+                    raise ValueError('AI exchange unresolved or send already claimed')
+                rec['send_boundary']=True
             if 'response' in fields:
-                safe=redact(fields.pop('response'));rec['response']=safe;rec['response_sha256']=_hash(_canon(safe));rec['response_bytes']=len(_canon(safe))
+                result=fields.pop('response')
+                safe=redact(result)
+                rec['business_response_sha256']=_hash(_canon(result))
+                rec['response']=safe;rec['response_sha256']=_hash(_canon(safe));rec['response_bytes']=len(_canon(safe))
             rec.update(fields,state=state,updated_at=time.time());save(p,rec);return rec
+    @staticmethod
+    def cached_result(rec):
+        """Return only an intact, unmodified business response, never a lossy audit."""
+        response=rec.get('response')
+        if rec.get('state')!='RECEIVED' or not isinstance(response,dict):
+            raise ValueError('AI exchange cached business result unavailable')
+        digest=_hash(_canon(response))
+        if digest!=rec.get('response_sha256') or digest!=rec.get('business_response_sha256'):
+            raise ValueError('AI exchange cached business result unavailable; reconcile without resend')
+        return response
     def records(self):return [load(p) for p in sorted(self.root.glob('EX_*.json'))]
