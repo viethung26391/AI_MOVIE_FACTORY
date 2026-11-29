@@ -11,6 +11,7 @@ TASK_KINDS={'TEXT','MUSE_MEDIA','LOCAL'}
 
 TASK_CAPABILITIES={
     'SCREENPLAY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'SCREENPLAY_PACKAGE':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCRIPT_DOCTOR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCREENPLAY_REVISION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'FACT_AUDIT':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},

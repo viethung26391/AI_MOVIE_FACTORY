@@ -15,6 +15,14 @@ def compiler(raw,answer=None):
     return out['prompt'] if answer is None else base64.b64decode(out['zip'],validate=True)
 
 def run(store,rec,muse,notify=lambda x:None):
+    from filelock import FileLock
+    from .cp07_screenplay_package import assert_legacy_owner
+    folder=Path(rec['request_path']).parent
+    with FileLock(str(folder/'cp07_screenplay.lock'),timeout=0):
+        assert_legacy_owner(folder)
+        return _run_legacy(store,rec,muse,notify)
+
+def _run_legacy(store,rec,muse,notify=lambda x:None):
     pid=rec['project_id'];req=Path(rec['request_path']);folder=req.parent;raw=req.read_bytes()
     link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED')
     link.require(store.project(pid)['revision']==rec['base_revision'] and not store.one('SELECT id FROM proposals WHERE request_id=?',(rec['request_id'],)),'PROJECT_REVISION_OR_PROPOSAL_CHANGED')
@@ -32,6 +40,16 @@ def run(store,rec,muse,notify=lambda x:None):
     return _complete(store,rec,muse,enriched,pack,notify)
 
 def finish(store,rec,muse,notify=lambda x:None):
+    from filelock import FileLock
+    from .cp07_screenplay_package import PreparedScreenplayEndpoint, assert_legacy_owner, finish_prepared
+    folder=Path(rec['request_path']).parent
+    with FileLock(str(folder/'cp07_screenplay.lock'),timeout=0):
+        if isinstance(muse,PreparedScreenplayEndpoint):
+            return finish_prepared(store,rec,muse,notify)
+        assert_legacy_owner(folder)
+        return _finish_legacy(store,rec,muse,notify)
+
+def _finish_legacy(store,rec,muse,notify=lambda x:None):
     raw=Path(rec['request_path']).read_bytes();link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED');folder=Path(rec['request_path']).parent
     pack=link.load(folder/'research_pack.json');link.require(research.hash_obj(pack)==rec['evidence_sha256'],'EVIDENCE_PACK_CHANGED')
     research.validate_pack(pack,link.inspect(raw,'REQUEST'))

@@ -1,0 +1,133 @@
+"""P4C2B1 — pilot completion of a prepared fictional screenplay request.
+
+Uses the existing V8.6 local compiler and Studio preflight. Only explicit
+injection into hf16_muse_screenplay.finish is supported. No Studio cutover,
+research bypass, collaboration, paid transport setup, or implicit import.
+"""
+import io
+import zipfile
+from pathlib import Path
+from . import gpt_gateway_link as link, hf16_research as research
+from .cp07_unified_router import UnifiedTextRouter, RouteError, digest, require_id
+from .cp07_production_policy import normalize
+
+OWNER = 'cp07_screenplay_owner.json'
+
+
+def assert_legacy_owner(folder):
+    if (Path(folder)/OWNER).exists():
+        raise RouteError('UNIFIED_SCREENPLAY_OWNER_NO_LEGACY_SEND')
+
+
+class PreparedScreenplayEndpoint:
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None):
+        self.home=Path(home).resolve()
+        self.pid=require_id(project_id)
+        self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
+        self.policy=normalize(mode,enabled_providers=enabled_providers,priority=priority,creativity='FAST')
+
+
+def same_documents(a,b,*,ignore_manifest=False):
+    with zipfile.ZipFile(io.BytesIO(a)) as x, zipfile.ZipFile(io.BytesIO(b)) as y:
+        names=set(x.namelist())
+        return names==set(y.namelist()) and all(x.read(n)==y.read(n) for n in names
+                                                if not(ignore_manifest and n=='manifest.json'))
+
+
+def finish_prepared(store,rec,client,notify):
+    # Called under the existing finish wrapper's request-folder lock.
+    from .hf16_muse_screenplay import compiler
+    from .hf11_repair import prepare_import
+    from .hf10_repair import preflight
+    pid=require_id(rec['project_id'])
+    rid=require_id(rec['request_id'])
+    home=Path(store.path.parent).resolve()
+    request=Path(rec['request_path']).resolve()
+    folder=request.parent
+    if client.home!=home or client.pid!=pid:
+        raise RouteError('SCREENPLAY_PROJECT_MISMATCH')
+    # Pilot uses an explicit new scope, not an existing GPT/Muse job folder.
+    expected=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
+    if folder!=expected or request.name!='REQUEST.zip':
+        raise RouteError('SCREENPLAY_PILOT_SCOPE_REQUIRED')
+    if rec.get('cinema_mode')!='FAST':
+        raise RouteError('SCREENPLAY_COLLABORATION_NOT_WIRED')
+    if any(rec.get(k) for k in ('job_id','result_path','gateway_id')):
+        raise RouteError('SCREENPLAY_EXISTING_JOB_REQUIRES_RECONCILIATION')
+    raw=request.read_bytes()
+    m=link.inspect(raw,'REQUEST')
+    link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED')
+    link.require(all(m[k]==rec[k] for k in ('project_id','request_id','base_revision')),'REQUEST_IDENTITY_MISMATCH')
+    link.require(store.project(pid)['revision']==rec['base_revision'] and not store.one('SELECT id FROM proposals WHERE request_id=?',(rid,)),'PROJECT_REVISION_OR_PROPOSAL_CHANGED')
+    # Only a verified no-research plan is supported at this checkpoint.
+    pack=link.load(folder/'research_pack.json')
+    link.require(research.hash_obj(pack)==rec['evidence_sha256'],'EVIDENCE_PACK_CHANGED')
+    research.validate_pack(pack,m)
+    if pack.get('status')!='NOT_REQUIRED':
+        raise RouteError('SCREENPLAY_RESEARCH_PIPELINE_NOT_WIRED')
+    enriched=research.attach(raw,pack)  # validates plan, forced research and request hash
+    marker=folder/OWNER
+    binding={'schema':'CP07_PREPARED_SCREENPLAY_V1','project_id':pid,'request_id':rid,
+             'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
+             'policy':client.policy}
+    task_id='PKG_'+digest({'request_id':rid,'project_id':pid,'request_sha256':rec['request_sha256']})
+    receipt=client.core.root/(task_id+'.json')
+    enriched_path=folder/'UNIFIED_REQUEST_ENRICHED.zip'
+    dispatch=folder/'cp07_screenplay_dispatch.json'
+    if marker.exists():
+        if link.load(marker)!=binding:
+            raise RouteError('SCREENPLAY_OWNER_OR_POLICY_CHANGED_NO_RESEND')
+    else:
+        allowed={'REQUEST.zip','research_pack.json','cp07_screenplay.lock'}
+        if receipt.exists() or any(p.name not in allowed for p in folder.iterdir()):
+            raise RouteError('SCREENPLAY_EXISTING_ARTIFACTS_RECONCILE')
+        link.save(marker,binding)
+    if enriched_path.exists():
+        saved=enriched_path.read_bytes()
+        if not same_documents(saved,enriched):
+            raise RouteError('SCREENPLAY_ENRICHED_INPUT_CHANGED')
+        enriched=saved
+    else:
+        if dispatch.exists():
+            raise RouteError('SCREENPLAY_ENRICHED_INPUT_MISSING_NO_RESEND')
+        link.atomic(enriched_path,enriched)
+    prompt=compiler(enriched)+'\nENGINE ROLE: The selected AI is responsible for this screenplay. Any workflow reference to GPT as creative specialist means the selected AI here. Do not call other AI, external tools or render media. Follow the exact JSON file-map contract. Tool is the sole intermediary.'
+    ctx={'request_identity':{k:m[k] for k in ('project_id','request_id','base_revision')},
+         'request_sha256':rec['request_sha256'],'enriched_sha256':link.sha(enriched)}
+    claim={'task_id':task_id,'payload_sha256':digest({'context':ctx,'instruction':prompt})}
+    if dispatch.exists():
+        if link.load(dispatch)!=claim or not receipt.exists():
+            raise RouteError('SCREENPLAY_DISPATCH_UNRESOLVED_NO_RESEND')
+    elif receipt.exists():
+        raise RouteError('SCREENPLAY_ORPHAN_RECEIPT_NO_RESEND')
+    else:
+        link.save(dispatch,claim)
+    policy=client.policy
+    notify('Unified AI · hoàn thiện kịch bản V8.6')
+    result=client.core.run(task_id,'SCREENPLAY_PACKAGE',ctx,prompt,mode=policy['mode'],
+                           enabled_providers=policy['enabled_providers'],priority=policy['priority'])
+    provider=link.load(receipt)['provider']
+    # Direct adapters may attach measured usage outside the creative file map.
+    # Remove only that known metadata field, not any malformed creative fields.
+    answer=dict(result)
+    usage=answer.pop('_usage',None)
+    if usage is not None and (not isinstance(usage,dict) or any(type(v) is not int or v<0 for v in usage.values())):
+        raise RouteError('SCREENPLAY_USAGE_METADATA_INVALID')
+    data=compiler(enriched,answer)
+    dest=folder/'UNIFIED_RESULT.zip'
+    if dest.exists():
+        if not same_documents(dest.read_bytes(),data,ignore_manifest=True):
+            raise RouteError('SCREENPLAY_COMPILER_RESULT_CHANGED')
+    else:
+        link.atomic(dest,data)
+    # Existing local repair and actual import validator; never apply a proposal.
+    dest=Path(prepare_import(store,pid,dest,provider,notify))
+    check=preflight(store,pid,dest)
+    link.save(folder/'PREFLIGHT_UNIFIED.json',check)
+    return dict(rec,state='DRAFT_READY' if check['ok'] else 'REVIEW_REQUIRED',
+                validation_error='' if check['ok'] else check['error'],
+                result_path=str(dest),result_sha256=link.sha(dest.read_bytes()),
+                creative_provider=provider,routing='CP07_FIX02_P4C2B1',
+                research_version=research.SCHEMA,
+                fact_audit={'state':'NOT_REQUIRED','evidence_sha256':research.hash_obj(pack),
+                            'result_sha256':link.sha(dest.read_bytes())})
