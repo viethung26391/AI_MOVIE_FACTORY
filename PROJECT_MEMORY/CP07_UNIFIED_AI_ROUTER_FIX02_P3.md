@@ -1,0 +1,3 @@
+# FIX02 P3 — Staged production policy
+Parent 529fe5bdebc126f90bf3e15df7820a6313572b67: owner Windows log 74 passed in 5.03s (P1, P2 and selected FIX01 tests).
+New staged configuration supports all 9 modes and independent FAST/PRO/CINEMA MAX levels. Revision conflict, digest verification, project isolation, original legacy configuration hash, read-only route preview, known unresolved unified task diagnostics. Never writes legacy ai_policy.json or activates a mode. Activation remains blocked by design pending legacy reconciliation and actual runtime cutover. Diagnostic scan is advisory, not an atomic cross-process admission gate. No UI or paid calls. No change to main. P3 tests pending Windows.
