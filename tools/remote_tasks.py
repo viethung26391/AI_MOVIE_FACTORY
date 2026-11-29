@@ -10,8 +10,8 @@ import sys
 import tempfile
 
 TASK = 'RUN_CONTROL_SELFTEST'
-MODULES = ('smart_update.py', 'sync_agent.py', 'source_sync.py', 'remote_tasks.py')
-TESTS = ('test_smart_update.py', 'test_sync_agent.py', 'test_source_sync.py', 'test_remote_tasks.py')
+MODULES = ('smart_update.py', 'sync_agent.py', 'source_sync.py', 'remote_tasks.py', 'release_slots.py')
+TESTS = ('test_smart_update.py', 'test_sync_agent.py', 'test_source_sync.py', 'test_remote_tasks.py', 'test_release_slots.py')
 MAX_FILE = 512 * 1024
 CHILD = """import json, sys, unittest
 sys.path.insert(0, sys.argv[1])
