@@ -325,7 +325,15 @@ def repair_batch(store,pid,ep,inv,assessment,required,root,client,model,cap,max_
     return True
 
 def review_video(muse,gpt,path,context,folder,kind):
-    """Real MP4 review, GPT receives observations not a file-path masquerading as media."""
+    """Real MP4 review; explicit CP07 pilot returns advisory text only."""
+    from .cp07_post_review import review_scope
+    with review_scope(muse,gpt,path,context,folder,kind) as pilot:
+        if pilot is not None:
+            return pilot()
+        return _review_video_legacy(muse,gpt,path,context,folder,kind)
+
+def _review_video_legacy(muse,gpt,path,context,folder,kind):
+    """Legacy review contract, unchanged for existing callers."""
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);sha=file_sha256(path);duration=round(probe_media(path)['duration_seconds']*1000)
     prompt='Inspect the actual attached MP4. Review narrative, continuity, cut boundaries, voice audibility, lip-sync and (when present) music balance. Return JSON only with sha256 (provided attachment identifier), issues [{start_ms,end_ms,observation}], status PASS or REPAIR or UNCERTAIN. Timecodes are local milliseconds. Mark limits of inspection.\n'+canonical({'attachment_sha256':sha,'duration_ms':duration,'review_kind':kind})
     text,_=muse.run(path,prompt,'ANALYSIS',folder);r=parse_json(text)
@@ -380,6 +388,9 @@ def _mix_auto(rec,muse,gpt,root,notify=lambda x:None):
 
 def auto_postproduction(store,pid,ep,muse,gpt,cap,notify,model,repair,include_music):
     from . import hf15_render as fr
+    from .cp07_postproduction_bridge import PostEndpoint
+    if isinstance(gpt,PostEndpoint):
+        raise ValueError('CP07_LEGACY_EDL_AUTHORITY_NOT_ALLOWED')
     r=auto_edit(store,pid,ep,muse,gpt,cap,notify,model,repair)
     if r['state']!='DRAFT_READY':return r
     root=Path(r['folder']);rec=r['draft'];notify('Muse: phân tích bản dựng thật')

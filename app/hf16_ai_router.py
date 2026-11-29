@@ -24,6 +24,8 @@ TASK_CAPABILITIES={
     'FACT_REPAIR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'MUSIC_SPOTTING':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'MIX_GAIN':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'PICTURE_REVIEW':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'FINAL_REVIEW':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'VIDEO_GENERATION':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},
     'MEDIA_QC':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},
     'FINAL_EDL':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},
