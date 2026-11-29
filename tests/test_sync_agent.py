@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from tools.sync_agent import AgentError,Journal,OWNER_ID,REPORT_ISSUE,parse_comment,flush,now
+from tools.sync_agent import AgentError,Journal,OWNER_ID,REPORT_ISSUE,parse_comment,flush,now,record_source_status,diagnostics
 
 def command(agent,kind='STATUS',ident=None,expires=None,author=OWNER_ID,cid=1,**extra):
     payload={'schema':1,'id':ident or uuid.uuid4().hex,'target':agent,'kind':kind,
@@ -63,5 +63,17 @@ class AgentTests(unittest.TestCase):
         payload=json.loads(self.j.db.execute('SELECT payload FROM events').fetchone()[0])
         self.assertEqual(payload['state'],'REJECTED')
         self.assertNotIn('EXEC',json.dumps(payload))
+
+    def test_source_status_task(self):
+        t=self.j.claim(command(self.j.agent,kind='SOURCE_SYNC_STATUS'))
+        self.assertEqual(t['kind'],'SOURCE_SYNC_STATUS')
+        with self.assertRaises(AgentError):
+            diagnostics('SOURCE_SYNC_STATUS',Path(self.tmp.name))
+    def test_source_status_change_only(self):
+        state={'code':'SYNCED','local_head':'a'*40,'github_main':'a'*40,'dirty':False}
+        self.assertTrue(record_source_status(self.j,state))
+        self.assertFalse(record_source_status(self.j,state))
+        self.assertTrue(record_source_status(self.j,dict(state,code='SOURCE_DIRTY',dirty=True)))
+        self.assertEqual(self.j.db.execute('SELECT count(*) FROM events').fetchone()[0],2)
 
 if __name__=='__main__':unittest.main()
