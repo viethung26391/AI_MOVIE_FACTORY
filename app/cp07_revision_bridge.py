@@ -13,11 +13,13 @@ from .cp07_production_policy import normalize
 
 
 class RevisionEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,collaboration_level='FAST'):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
         self.policy=normalize(mode,enabled_providers=enabled_providers,priority=priority)
+        if collaboration_level not in ('FAST','PRO','CINEMA MAX'):raise RouteError('INVALID_REVISION_COLLABORATION_LEVEL')
+        self.collaboration_level=collaboration_level
 
 
 class BoundRevisionClient:
@@ -27,6 +29,10 @@ class BoundRevisionClient:
         self.marker=marker
         self.parent=parent
         self.last_provider=None
+
+    def consult(self,context):
+        from .cp07_revision_collaboration import consult_revision
+        return consult_revision(self,context)
 
     def run(self,task,context,instruction):
         if task not in ('SCREENPLAY_REVISION','FACT_AUDIT'):
@@ -72,7 +78,9 @@ def revision_scope(home,pid,snap,report,indices,note,client,collaboration):
             raise RouteError('UNIFIED_REVISION_COLLABORATION_NOT_WIRED')
     binding={'schema':'CP07_REVISION_INTENT_V1','intent':key,'snapshot_sha256':parent,
              'owner':'UNIFIED' if unified else 'LEGACY'}
-    if unified:binding['policy']=client.policy
+    if unified:
+        binding['policy']=client.policy
+        if client.collaboration_level!='FAST':binding['collaboration_level']=client.collaboration_level
     with FileLock(str(marker)+'.lock',timeout=0):
         if marker.exists():
             if link.load(marker)!=binding:

@@ -24,8 +24,7 @@ def revision_preview(store,pid,runtime,snap,report,indices,note):
     _,rec=verified_draft(store.path.parent,pid)
     if rec['state']!='IMPORTED' or snap['identity']['request_id']!=rec['request_id']:
         raise RouteError('CP07_REVISION_ORIGINAL_IMPORT_REQUIRED')
-    # No silent downgrade of the selected creative level.
-    if rt.policy['creativity']!='FAST':raise RouteError('CP07_REVISION_COLLABORATION_PENDING · PRO/MAX chưa được tích hợp sửa kịch bản.')
+    # The bound runtime owns the creative level; never silently downgrade.
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
     return rev.create(store,snap,report,indices,note,rt.revision())

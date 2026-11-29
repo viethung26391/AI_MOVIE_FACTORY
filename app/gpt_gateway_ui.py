@@ -312,7 +312,6 @@ class GatewayPanel(QWidget):
         from .cp07_studio_candidate import owner_path,bound_runtime
         if owner_path(self.home,pid).exists():
             rt=bound_runtime(self.home,pid,self.cp07_sessions.get(pid))
-            if rt.policy['creativity']!='FAST':raise ValueError('CP07 sửa kịch bản PRO/MAX chưa tích hợp; không tự hạ FAST.')
             def work(notify):
                 from filelock import FileLock
                 from .cp07_studio_remaining import revision_preview

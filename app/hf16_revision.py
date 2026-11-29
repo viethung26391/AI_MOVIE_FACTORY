@@ -136,6 +136,7 @@ def _create_locked(store,snap,report,indices,note,gpt,collaboration=None):
         ctx['collaboration']=collaboration({'identity':snap['identity'],'scope_scenes':scope,'user_note':note,'selected_findings':selected,'screenplay':snap['screenplay'],'plan':snap['plan'],'facts':e.get('facts',[])})
     from .cp07_revision_bridge import BoundRevisionClient
     if isinstance(gpt,BoundRevisionClient):
+        if gpt.endpoint.collaboration_level!='FAST':ctx['collaboration']=gpt.consult(ctx)
         instruction=instruction.replace('Use only Muse.','Use only the selected creative specialist.').replace('GPT is final creative authority, Muse advice is not approval or capability evidence.',
             'The selected creative specialist is responsible for this candidate; advisory input is not approval or capability evidence.')
     response=gpt.run('SCREENPLAY_REVISION',ctx,instruction)

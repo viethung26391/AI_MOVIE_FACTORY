@@ -66,7 +66,7 @@ class RuntimeEndpoints:
         return ScriptDoctorEndpoint(self.home,self.pid,self.endpoints,**self.args())
     def revision(self):
         from .cp07_revision_bridge import RevisionEndpoint
-        return RevisionEndpoint(self.home,self.pid,self.endpoints,**self.args())
+        return RevisionEndpoint(self.home,self.pid,self.endpoints,**self.args(),collaboration_level=self.policy['creativity'])
     def post(self,*,internal_preview=False):
         from .cp07_postproduction_bridge import PostEndpoint
         return PostEndpoint(self.home,self.pid,self.endpoints,**self.args(),internal_preview=internal_preview)

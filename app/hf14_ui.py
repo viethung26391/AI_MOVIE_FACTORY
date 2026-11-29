@@ -102,8 +102,7 @@ class Screenplay(QWidget):
             pid=self.st.require_pid();candidate=owner_path(self.st.store.path.parent,pid).exists()
             if candidate:
                 level=read_owner(self.st.store.path.parent,pid)['policy']['creativity']
-                if level!='FAST':raise ValueError('CP07 sửa kịch bản PRO/MAX chưa tích hợp; không tự hạ FAST.')
-                message='CP07 · Tạo bản sửa riêng qua AI đã chọn, Fact Audit nếu có nguồn; chỉ áp dụng sau khi đọc và xác minh, chưa render.'
+                message='CP07 · '+level+' · Tạo bản sửa riêng qua AI đã chọn; Muse tham vấn Scene nếu PRO/MAX, Fact Audit nếu có nguồn; chỉ áp dụng sau khi đọc và xác minh, chưa render.'
             else:message='Tạo bản sửa riêng từ các cảnh được chọn? Chế độ '+self.st.gpt_panel.cinema_mode.currentText()+' · tham vấn và kiểm định theo cấu hình hiện có. Không áp dụng hoặc render.'
             if not self.st.confirm(message):return
             self._save_revision_note();self.st.gpt_panel.revise_screenplay(self.snapshot,self.doctor_report,ids,self.note.toPlainText().strip())
