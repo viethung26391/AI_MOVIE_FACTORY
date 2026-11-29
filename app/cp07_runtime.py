@@ -15,10 +15,16 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
-        if set(connections)!=set(self.policy['enabled_providers']):
+        direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
+        models={} if _pool_models is None else dict(_pool_models)
+        pooled=_pool_configuration is not None
+        if pooled and (set(models)!=direct or _pool is None or set(connections)&direct):
+            raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
+        if not pooled and (_pool is not None or models):raise RouteError('RUNTIME_POOL_CONFIGURATION_REQUIRED')
+        if set(connections)|set(models)!=set(self.policy['enabled_providers']):
             raise RouteError('RUNTIME_SELECTED_CONNECTIONS_REQUIRED')
         self.endpoints={};self.muse_transport=None
         for provider,config in connections.items():
@@ -38,6 +44,54 @@ class RuntimeEndpoints:
                 if t.policy!=self.policy['mode']:
                     raise RouteError('RUNTIME_DIRECT_POLICY_MISMATCH')
                 self.endpoints[provider]=direct_endpoint(t,cid,ready=ready,envelope=self.envelope(provider))
+        self.pooled_endpoints={}
+        if pooled:
+            from .cp07_pool_endpoint import PoolEndpoint
+            from .cp07_pool_config import PoolConfiguration
+            from .cp07_unified_router import digest
+            if not isinstance(_pool_configuration,PoolConfiguration) or _pool_configuration.home!=self.home:
+                raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
+            vault=_pool_configuration.vault
+            snap=vault.snapshot()
+            if digest(snap)!=_pool.binding()['vault_sha256']:
+                raise RouteError('POOL_VAULT_SYNC_REQUIRED')
+            try:
+                for provider,model in models.items():
+                    ids=sorted(cid for cid,c in _pool.config['connections'].items()
+                               if c['provider']==provider and c['model_id']==model and c['enabled'])
+                    if not ids:raise RouteError('RUNTIME_POOL_MODEL_NOT_CONFIGURED')
+                    transports=vault.build_transports(provider,model,ids,expected_revision=snap['revision'])
+                    try:
+                        endpoint=PoolEndpoint(self.home,self.pid,_pool,provider,model,self.policy,transports,
+                                              envelope=self.envelope(provider),configuration=_pool_configuration)
+                    except BaseException:
+                        for t in transports.values():t.session.close()
+                        raise
+                    self.pooled_endpoints[provider]=endpoint
+                    self.endpoints[provider]=endpoint.endpoint()
+            except BaseException:
+                for endpoint in self.pooled_endpoints.values():
+                    for t in endpoint.transports.values():t.session.close()
+                raise
+
+    @classmethod
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None):
+        """Explicit production factory. Only GPT/Muse gateway configs; all
+        selected direct providers must use the synchronized encrypted vault.
+        No health probe or paid dispatch here. No silent single-key fallback.
+        """
+        from .cp07_pool_config import PoolConfiguration
+        normalized=normalize(**policy)
+        direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
+        if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
+            raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
+        if not direct:return cls(home,pid,normalized,gateway_connections)
+        service=configuration if configuration is not None else PoolConfiguration(home)
+        if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
+            raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
+        pool=service.open()
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models)
+
     def envelope(self,provider):
         def build(task,ctx,instruction):
             # Preserve exact compiler contract. The package prompt already

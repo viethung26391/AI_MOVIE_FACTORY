@@ -6,6 +6,7 @@ No replay after uncertain dispatch, no automatic cross-provider retry after
 a send claim, no automatic API-key discovery. Runtime/UI wiring is later.
 """
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from .cp07_api_pool import DirectApiPool,MAX_ATTEMPTS,need
 from .cp07_production_policy import normalize
@@ -30,10 +31,15 @@ def actual_usage(provider,value):
 
 
 class PoolEndpoint:
-    def __init__(self,home,pid,pool,provider,model,policy,transports,*,envelope=None):
+    def __init__(self,home,pid,pool,provider,model,policy,transports,*,envelope=None,configuration=None):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         need(isinstance(pool,DirectApiPool) and pool.path==self.home/'hf16'/'direct_api_pool_v1.sqlite','POOL_HOME_MISMATCH')
         self.pool=pool;self.policy=normalize(**policy);self.provider=provider;self.model=model
+        self.configuration=configuration
+        if configuration is not None:
+            from .cp07_pool_config import PoolConfiguration
+            need(isinstance(configuration,PoolConfiguration) and configuration.home==self.home,'POOL_CONFIG_HOME_MISMATCH')
+            with configuration.guard(pool):pass
         need(provider in ('CLAUDE','GEMINI') and provider in self.policy['enabled_providers'],'POOL_PROVIDER_NOT_ALLOWED')
         self.transports=dict(transports);self.envelope=envelope
         self.adapter=ClaudeTextAdapter if provider=='CLAUDE' else GeminiTextAdapter
@@ -47,8 +53,15 @@ class PoolEndpoint:
         need(len({v[1:] for v in self.bindings.values()})==1,'POOL_TRANSPORT_CONTRACT_MISMATCH')
         self.output_cap=next(iter(self.bindings.values()))[-1]
         # Public identity contains neither the raw key nor its digest.
-        self.connection_id='POOL_'+provider+'_'+digest({'config':pool.config_sha256,'model':model,
-            'contract':next(iter(self.bindings.values()))[1:]})[:32]
+        # Vault-backed projects bind the provider/model/transport contract,
+        # not the mutable list of keys or limits. The epoch guard separately
+        # invalidates the old in-memory runtime after any change.
+        scope={'config':pool.config_sha256} if configuration is None else {'vault_home':configuration.vault.home_id}
+        self.connection_id='POOL_'+provider+'_'+digest(dict(scope,model=model,
+            contract=next(iter(self.bindings.values()))[1:]))[:32]
+
+    def guard(self):
+        return nullcontext() if self.configuration is None else self.configuration.guard(self.pool)
 
     def binding(self,t):
         need(type(t) is self.transport_type,'POOL_HTTP_TRANSPORT_REQUIRED')
@@ -77,9 +90,10 @@ class PoolEndpoint:
         # Conservative byte-based estimate plus output budget; not a provider
         # tokenizer. Missing usage retains the reservation.
         estimate=len(json.dumps({'task':plan['task'],'context':payload},ensure_ascii=False).encode('utf-8'))+self.output_cap
-        lease=self.pool.reserve(self.pid,task_id,plan['task'],ph,provider=self.provider,
-            model_id=self.model,reserved_tokens=estimate,mode=plan['mode'],
-            enabled_providers=plan['selected'],priority=plan['order'])
+        with self.guard():
+            lease=self.pool.reserve(self.pid,task_id,plan['task'],ph,provider=self.provider,
+                model_id=self.model,reserved_tokens=estimate,mode=plan['mode'],
+                enabled_providers=plan['selected'],priority=plan['order'])
         if lease is None:return None
         return lambda:self.execute(task_id,plan,text,ph,lease)
 
@@ -93,7 +107,15 @@ class PoolEndpoint:
                  lease['plan_sha256']==digest(plan) and cid in self.transports,'POOL_ATTEMPT_IDENTITY')
             adapter=self.adapter(self.home,self.pid,model=self.model,transport=self.transports[cid],
                                  policy=self.policy['mode'],enabled_providers=self.policy['enabled_providers'])
-            self.pool.transition(lid,'SEND_CLAIMED')
+            # Vault/config edits cannot race the durable send claim. Release
+            # only an unclaimed reservation on a pre-send guard failure.
+            try:
+                with self.guard():
+                    self.pool.transition(lid,'SEND_CLAIMED')
+            except Exception:
+                try:self.pool.transition(lid,'CANCELLED')
+                except Exception:pass
+                raise
             try:
                 value=adapter.generate_json(plan['task'],payload,request_id=task_id,attempt_id=lid,connection_id=cid)
             except ConfirmedApiRejection as ex:
@@ -101,7 +123,8 @@ class PoolEndpoint:
                 # receipt. Only that exact transport exception permits retry.
                 self.pool.reject(lid,ex.evidence)
                 if attempt+1==MAX_ATTEMPTS:raise RouteError('POOL_RETRY_LIMIT') from None
-                lease=self.pool.retry_rejected(lid)
+                with self.guard():
+                    lease=self.pool.retry_rejected(lid)
                 if lease is None:raise RouteError('POOL_NO_ALTERNATE_AFTER_REJECTION') from None
                 continue
             except BaseException:
