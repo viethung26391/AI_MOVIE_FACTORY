@@ -1,0 +1,176 @@
+"""CP07 FIX02 P1: provider-neutral text routing core (not wired into Studio yet).
+
+Readiness callbacks are strictly pre-send and must not submit paid jobs.
+Once a provider is invoked, only an intact completed result can be reused.
+Production adapters, cross-mode legacy reconciliation and UI wiring are later gates.
+"""
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+import hashlib
+import json
+
+from filelock import FileLock
+
+from . import gpt_gateway_link as link
+from .hf16_ai_router import (
+    TASK_CAPABILITIES, authorize_task, production_allowlist, MULTI_MODES, MuseRefused,
+)
+
+
+class RouteError(ValueError):
+    pass
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+
+
+def require_id(value):
+    if not isinstance(value, str) or not link.ID.fullmatch(value):
+        raise RouteError('INVALID_ROUTE_ID')
+    return value
+
+
+def plan_route(mode, task, *, enabled_providers=None, priority=None):
+    """No I/O. An explicit priority is required when multiple text specialists exist."""
+    if mode not in MULTI_MODES:
+        raise RouteError('INVALID_PRODUCTION_MODE')
+    allowed = production_allowlist(mode, enabled_providers)
+    task = str(task).upper()
+    cap = TASK_CAPABILITIES.get(task)
+    if cap is None and task in ('SCRIPT', 'TEXT', 'REVIEW'):
+        cap = {'kind': 'TEXT', 'providers': {'GPT', 'CLAUDE', 'GEMINI', 'MUSE'}}
+    if cap is None:
+        raise RouteError('UNKNOWN_TASK_CAPABILITY')
+    selected = tuple(sorted(allowed))
+    if cap['kind'] == 'LOCAL':
+        order = ('LOCAL',)
+    elif cap['kind'] == 'MUSE_MEDIA':
+        order = ('MUSE',)
+    else:
+        candidates = allowed & cap['providers']
+        if priority is None:
+            primary = sorted(candidates - {'MUSE'})
+            if len(primary) > 1:
+                raise RouteError('EXPLICIT_TEXT_PRIORITY_REQUIRED')
+            order = tuple(primary + (['MUSE'] if 'MUSE' in candidates else []))
+        else:
+            if isinstance(priority, (str, bytes)):
+                raise RouteError('INVALID_TEXT_PRIORITY')
+            order = tuple(priority)
+            if len(order) != len(candidates) or set(order) != candidates:
+                raise RouteError('INVALID_TEXT_PRIORITY')
+    for provider in order:
+        authorize_task(mode, task, provider, media=cap['kind']=='MUSE_MEDIA',
+                       enabled_providers=selected)
+    if not order:
+        raise RouteError('NO_CAPABLE_PROVIDER')
+    return {'schema': 'CP07_ROUTE_PLAN_V1', 'mode': mode, 'task': task,
+            'kind': cap['kind'], 'selected': list(selected), 'order': list(order)}
+
+
+@dataclass(frozen=True)
+class TextEndpoint:
+    provider: str
+    connection_id: str
+    model_id: str
+    ready: Callable[[], bool]
+    run: Callable[[str, dict, str], dict]
+
+
+class UnifiedTextRouter:
+    """Persistent, project-scoped logical task claim. Local project data only.
+
+    A task ID must include the caller's revision/attempt identity. It is not
+    derived from mode or provider. Never use a new task ID to retry UNKNOWN.
+    Receipts contain no prompt, answer, credential or raw exception message.
+    Exact creative result is stored separately as local business data.
+    """
+    def __init__(self, home, project_id, endpoints):
+        self.project_id = require_id(project_id)
+        self.root = Path(home) / 'hf16' / project_id / 'unified_text_v1'
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.endpoints = dict(endpoints)
+        for provider, endpoint in self.endpoints.items():
+            if provider not in ('GPT', 'CLAUDE', 'GEMINI', 'MUSE') or endpoint.provider != provider:
+                raise RouteError('ENDPOINT_PROVIDER_MISMATCH')
+            require_id(endpoint.connection_id)
+            if not isinstance(endpoint.model_id, str) or not endpoint.model_id or len(endpoint.model_id)>200:
+                raise RouteError('INVALID_MODEL_ID')
+
+    def run(self, task_id, task, context, instruction, *, mode,
+            enabled_providers=None, priority=None):
+        task_id = require_id(task_id)
+        if not isinstance(context, dict) or not isinstance(instruction, str):
+            raise RouteError('INVALID_TEXT_INPUT')
+        plan = plan_route(mode, task, enabled_providers=enabled_providers, priority=priority)
+        if plan['kind'] != 'TEXT':
+            raise RouteError('TEXT_ROUTER_ONLY')
+        identity = digest({'project': self.project_id, 'task_id': task_id,
+                           'task': plan['task'], 'context': context, 'instruction': instruction})
+        receipt = self.root / (task_id + '.json')
+        result_path = self.root / (task_id + '.result.json')
+        with FileLock(str(receipt)+'.lock', timeout=0):
+            prior = link.load(receipt) if receipt.exists() else None
+            if prior is not None:
+                if prior.get('identity') != identity:
+                    raise RouteError('TASK_ID_PAYLOAD_MISMATCH')
+                state = prior.get('state')
+                if state == 'COMPLETED':
+                    if prior.get('provider') not in plan['order']:
+                        raise RouteError('CACHED_PROVIDER_NOT_ALLOWED')
+                    if not result_path.is_file():
+                        raise RouteError('RESULT_MISSING_NO_RESEND')
+                    value = link.load(result_path)
+                    if not isinstance(value, dict) or digest(value) != prior.get('result_sha256'):
+                        raise RouteError('RESULT_HASH_MISMATCH_NO_RESEND')
+                    return value
+                if state != 'WAITING_PROVIDER':
+                    raise RouteError('TASK_UNRESOLVED_OR_TERMINAL_NO_RESEND')
+            elif result_path.exists():
+                raise RouteError('ORPHAN_RESULT_NO_RESEND')
+            rec = {'schema': 'CP07_UNIFIED_TEXT_V1', 'identity': identity,
+                   'task_id': task_id, 'plan': plan, 'state': 'WAITING_PROVIDER',
+                   'decisions': []}
+            link.save(receipt, rec)
+            for provider in plan['order']:
+                endpoint = self.endpoints.get(provider)
+                if endpoint is None:
+                    rec['decisions'].append({'provider': provider, 'reason': 'NOT_CONFIGURED'})
+                    link.save(receipt, rec)
+                    continue
+                # Gemini must remain text-only; the adapter still performs its own gate.
+                if provider == 'GEMINI':
+                    from .ai_provider_adapters import GeminiTextAdapter
+                    GeminiTextAdapter._text_only(context)
+                # No paid calls in readiness. Exceptions do not authorize fallback.
+                ready = endpoint.ready()
+                if type(ready) is not bool:
+                    raise RouteError('INVALID_READINESS_RESULT')
+                if not ready:
+                    rec['decisions'].append({'provider': provider, 'reason': 'NOT_READY_PRE_SEND'})
+                    link.save(receipt, rec)
+                    continue
+                rec.update(state='SEND_CLAIMED', provider=provider,
+                           connection_id=endpoint.connection_id, model_id=endpoint.model_id)
+                link.save(receipt, rec)
+                try:
+                    value = endpoint.run(plan['task'], context, instruction)
+                    if not isinstance(value, dict):
+                        raise RouteError('INVALID_JSON_RESULT')
+                    checksum = digest(value)
+                    link.save(result_path, value)
+                    rec.update(state='COMPLETED', result_sha256=checksum)
+                    link.save(receipt, rec)
+                    return value
+                except MuseRefused:
+                    rec.update(state='REFUSED')
+                    link.save(receipt, rec)
+                    raise
+                except Exception:
+                    rec.update(state='UNKNOWN')
+                    link.save(receipt, rec)
+                    raise
+            raise RouteError('NO_READY_PROVIDER_PRE_SEND')

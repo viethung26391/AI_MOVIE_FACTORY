@@ -1,0 +1,6 @@
+# CP07 FIX02 Unified AI Router PRO — P1
+Parent: 7578f07010ab257474d079947491660e28f19e69. Owner Windows offline regression: 628 passed in 167.42s, Python 3.12.10; no live acceptance or deployment.
+New additive core: plan all nine modes, explicit priority where multiple text specialists exist, fixed Muse media/EDL, local technical tasks, injected text endpoints, pre-send readiness fallback only, per-project logical task lock, durable claim, unknown/refused no resend, independent full business result and hash-only receipt. Existing runtime, UI and production configuration unchanged. Business results are local project data, not encrypted by this P1; do not export to GitHub. Do not supply credentials as task data.
+P1 uses synthetic endpoints, no actual provider transport registration. All nine-mode live call-site wiring, legacy receipt reconciliation, direct adapter integration, stable account identity, provider capability, policy migration, key pool and budget checks still pending. Never use P1 alongside legacy routing for same task until migration/reconciliation is implemented. No claim of real nine-mode production support.
+Test: python -m pytest -q tests/test_cp07_unified_router.py
+Tests added; Windows run pending. Main remains unchanged; retain FIX01 as tested baseline.
