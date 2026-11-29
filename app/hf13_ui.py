@@ -89,7 +89,7 @@ class Editor(OldEditor):
         self.preview=Player();sp.addWidget(self.preview)
         w=QWidget();l=QVBoxLayout(w);l.addWidget(label('AI DIRECTOR','hf13Section'));self.inspector=label('Nạp Shot để bắt đầu.');l.addWidget(self.inspector);button(l,'AUTO HẬU KỲ · GPT + Muse',self.auto_edit,True);button(l,'Test Muse · 1 MP4',self.test_media);button(l,'FIX01J · MUSE CẮT NHIỀU ĐOẠN',self.fix01j_edit);button(l,'MỞ BẢN DỰNG FIX01J / P1',self.open_fix01j_draft);button(l,'MỞ BẢN DỰNG SHOT ĐÃ CHỌN',self.open_scoped_preview);button(l,'P1 · SHOT CÓ NOTE / ĐỒNG BỘ',self.p1_notes);button(l,'P1 · MỞ PHIM ĐÃ ĐỒNG BỘ',self.p1_open_sync);button(l,'FIX01J · CẤU HÌNH QC',lambda:self.st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(self.st)));button(l,'Nhập báo cáo Muse',self.import_report);button(l,'Xuất yêu cầu GPT (EN)',self.export);button(l,'Nhập quyết định GPT',self.import_plan);button(l,'Lưu điểm cắt',self.save_plan);button(l,'Dựng nháp cục bộ',self.render,True);button(l,'Xem bản dựng',self.play);l.addStretch();sp.addWidget(w);sp.setSizes([320,720,300])
         bottom=QTabWidget();v.addWidget(bottom,2);w=QWidget();l=QVBoxLayout(w);self.timeline=Timeline();l.addWidget(self.timeline);self.edit=QTableWidget(0,4);self.edit.setHorizontalHeaderLabels(['Shot','In (giây)','Out (giây)','Lý do']);self.edit.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);l.addWidget(self.edit,1);bottom.addTab(w,'Timeline / Điểm cắt')
-        w=QWidget();l=QVBoxLayout(w);l.addWidget(label('Music cues theo bản dựng · Audio gốc trộn chung, không giả lập stem riêng'));self.cue_table=QTableWidget(0,4);self.cue_table.setHorizontalHeaderLabels(['File nhạc','Bắt đầu','Kết thúc','Gain']);self.cue_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cue_table.setEditTriggers(QTableWidget.NoEditTriggers);l.addWidget(self.cue_table);h=QHBoxLayout();l.addLayout(h);button(h,'AUTO: GPT → Muse → nhạc',self.auto_music,True);button(h,'Yêu cầu nhạc Muse (EN)',self.music);button(h,'Thêm cue',self.add_cue);button(h,'Xóa cue',self.remove_cue);button(h,'Phối và xem nháp',self.mix,True);bottom.addTab(w,'Music & Audio')
+        w=QWidget();l=QVBoxLayout(w);l.addWidget(label('Music cues theo bản dựng · Audio gốc trộn chung, không giả lập stem riêng'));self.cue_table=QTableWidget(0,4);self.cue_table.setHorizontalHeaderLabels(['File nhạc','Bắt đầu','Kết thúc','Gain']);self.cue_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cue_table.setEditTriggers(QTableWidget.NoEditTriggers);l.addWidget(self.cue_table);h=QHBoxLayout();l.addLayout(h);button(h,'AUTO: AI dự án → Muse → nhạc',self.auto_music,True);button(h,'Yêu cầu nhạc Muse (EN)',self.music);button(h,'Thêm cue',self.add_cue);button(h,'Xóa cue',self.remove_cue);button(h,'Phối và xem nháp',self.mix,True);bottom.addTab(w,'Music & Audio')
         w=QWidget();l=QVBoxLayout(w);self.plan=QPlainTextEdit();self.plan.setPlaceholderText('JSON nội bộ');l.addWidget(self.plan);bottom.addTab(w,'Kỹ thuật / JSON');self.status=label('Chưa có phiên dựng.','hf13Muted');v.addWidget(self.status);self.ep.currentIndexChanged.connect(self.reset);self.plan.textChanged.connect(self.sync_plan);self.edit.itemChanged.connect(self.change_clip)
     def copy_picture(self):
         from PySide6.QtWidgets import QApplication
@@ -257,6 +257,8 @@ class Editor(OldEditor):
             from . import hf16_fix01j as j,hf15_auto as a
             st=self.st;pid=st.require_pid();ep=self.ep.currentText()
             if not ep:raise ValueError('Chọn tập')
+            from .cp07_studio_candidate import assert_legacy_allowed
+            assert_legacy_allowed(st.store.path.parent,pid)
             if not st.muse_browser_confirm.isChecked() or not st.muse_video_ref_experiment.isChecked():raise ValueError('Xác nhận quyền gửi media Muse trong Cài đặt')
             if not st.confirm('Muse phân tích toàn bộ từng Shot đã QC, cắt nhiều đoạn, dựng bản nháp, đồng bộ phụ đề, kiểm định video thật. Không gọi GPT; không ghi đè nguồn. Tiếp tục?'):return
             muse=a.MuseTransport(st.muse_client(),scope=pid+'/'+ep+'/FIX01J_EDIT')
@@ -285,10 +287,19 @@ class Editor(OldEditor):
         def act():
             from . import hf15_auto as a
             if not self.draft:raise ValueError('Cần bản dựng đã nạp')
-            rec=dict(self.draft);muse,gpt,root,_=self.auto_clients()
+            rec=dict(self.draft)
+            from .cp07_studio_candidate import owner_path,authorize_production
+            st=self.st;pid=st.require_pid();rt=None
+            if owner_path(st.store.path.parent,pid).exists():
+                if not st.muse_browser_confirm.isChecked() or not st.muse_video_ref_experiment.isChecked():raise ValueError('Xác nhận quyền gửi media Muse trong Cài đặt')
+                rt=authorize_production(st.store,pid,st.gpt_panel.cp07_sessions.get(pid),'film')
+            else:muse,gpt,root,_=self.auto_clients()
             if not self.st.confirm('Gửi bản dựng thật tới Muse sáng tác nhạc. Tool tự tải file. Xác nhận bạn có quyền dùng bản nhạc cho bản phối thử nội bộ? Chưa xác nhận phát hành thương mại.'):return
             def work(s,p,e,notify):
                 if s.project(p)['revision']!=rec['revision']:raise ValueError('Revision đã đổi')
+                if rt is not None:
+                    from .cp07_studio_remaining import mix_current
+                    return mix_current(s,p,e,rt,rec,notify,permission=True)
                 return a.mix_auto(rec,muse,gpt,root/'music'/rec['sha256'],notify)
             def done(value):
                 r,entry=value;self.cues=[entry];self.update_cues();self.last_auto_output=r['path'];self.preview.load(r['path']);self.status.setText('Đã phối nháp, chưa Final QC: '+r['path'])

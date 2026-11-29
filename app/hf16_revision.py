@@ -111,6 +111,10 @@ def create(store,snap,report,indices,note,gpt,collaboration=None):
     from .cp07_revision_bridge import revision_scope
     # Validate the current project before claiming any owner or starting work.
     pid=ensure_available(store,snap)
+    from .cp07_studio_candidate import owner_path
+    from .cp07_revision_bridge import RevisionEndpoint
+    if owner_path(store.path.parent,pid).exists() and not isinstance(gpt,RevisionEndpoint):
+        raise ValueError('CP07_REVISION_REQUIRES_UNIFIED_RUNTIME')
     with revision_scope(store.path.parent,pid,snap,report,indices,note,gpt,collaboration) as client:
         return _create_locked(store,snap,report,indices,note,client,collaboration)
 
@@ -154,8 +158,8 @@ def persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra=
     if e.get('status')=='NOT_REQUIRED':audit={'state':'NOT_REQUIRED'}
     elif e.get('status')=='EVIDENCE_READY':
         # Use stored evidence only; no research fetch. Scope all modified viewer content to avoid silent factual changes.
-        source_root=store.path.parent/'gpt2api_link'/pid
-        packs=[link.load(f) for f in source_root.glob('*/research_pack.json') if f.is_file() and not f.is_symlink() and source_root.resolve() in f.resolve().parents]
+        from .cp07_studio_remaining import evidence_paths
+        packs=[link.load(f) for f in evidence_paths(store.path.parent,pid,snap['identity']['request_id']) if f.is_file() and not f.is_symlink() and store.path.parent.resolve() in f.resolve().parents]
         pack=next((x for x in packs if research.hash_obj(x)==e['pack_sha256']),None);require(pack,'Stored evidence changed')
         audit=research.audit(raw,pack,gpt,root) if audited is None else audited(raw,pack,root)
     receipt={'schema':SCHEMA,'identity':snap['identity'],'parent_sha256':review.digest(snap),'parent_documents_sha256':digest(docs),'response':response,'scope_scenes':scope,'selected_findings':indices,'target_ms':target,'candidate_sha256':link.sha(raw),'audit':audit,'budget':budget,'diff':diff(snap,docs,p,newdocs),'status':'CANDIDATE_NOT_APPROVED'}
@@ -166,6 +170,8 @@ def persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra=
 def apply(store,path):
     path=Path(path).resolve();rec=link.load(path);ident=rec['identity'];pid=ident['project_id'];root=(store.path.parent/'hf16'/pid/'revisions').resolve()
     require(root in path.parents and path.name=='candidate.json' and path.parent.name==digest(rec['response']),'Wrong candidate path')
+    from .cp07_studio_candidate import assert_legacy_allowed
+    assert_legacy_allowed(store.path.parent,pid)
     snap=review.snapshot(store,pid,ident['proposal_id']);ensure_available(store,snap);require(review.digest(snap)==rec['parent_sha256'] and snap['identity']==ident,'Stale candidate')
     old_docs=original_docs(store,pid,ident['proposal_id']);require(digest(old_docs)==rec['parent_documents_sha256'],'Source documents changed')
     p,docs,_=validate_candidate(snap,old_docs,rec['scope_scenes'],rec['response'],rec['target_ms']);raw=(path.parent/'candidate.zip').read_bytes();require(link.sha(raw)==rec['candidate_sha256'],'Candidate package changed')
@@ -217,6 +223,8 @@ def commit(store,snap,p,docs,package_hash,receipt_path):
     return prop
 
 def rollback(store,pid,prop):
+    from .cp07_studio_candidate import assert_legacy_allowed
+    assert_legacy_allowed(store.path.parent,pid)
     current=review.snapshot(store,pid,prop);ensure_available(store,current)
     row=store.one('SELECT data FROM proposals WHERE project_id=? AND id=?',(pid,prop));data=json.loads(row['data'])
     oldprop=data.get('_hf16_revision_parent');path=Path(data.get('_hf16_revision_receipt','')).resolve();root=(store.path.parent/'hf16'/pid/'revisions').resolve()

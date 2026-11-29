@@ -98,7 +98,14 @@ class Screenplay(QWidget):
             if not dialog.exec():return
             ids=[i for i,c in enumerate(checks) if c.isChecked()]
             if not ids:raise ValueError('Chưa chọn góp ý')
-            if not self.st.confirm('Tạo bản sửa riêng từ các cảnh được chọn? Chế độ '+self.st.gpt_panel.cinema_mode.currentText()+' · nếu PRO/MAX, GPT và Muse tham vấn văn bản trước khi GPT tạo bản sửa; sau đó Fact Audit nếu có nguồn và tối đa một lượt sửa Fact + một lượt kiểm định lại khi có lỗi chuyên môn. Không nghiên cứu lại, không áp dụng, không render Muse.'):return
+            from .cp07_studio_candidate import owner_path,read_owner
+            pid=self.st.require_pid();candidate=owner_path(self.st.store.path.parent,pid).exists()
+            if candidate:
+                level=read_owner(self.st.store.path.parent,pid)['policy']['creativity']
+                if level!='FAST':raise ValueError('CP07 sửa kịch bản PRO/MAX chưa tích hợp; không tự hạ FAST.')
+                message='CP07 · Tạo bản sửa riêng qua AI đã chọn, Fact Audit nếu có nguồn; chưa cho áp dụng hoặc render.'
+            else:message='Tạo bản sửa riêng từ các cảnh được chọn? Chế độ '+self.st.gpt_panel.cinema_mode.currentText()+' · tham vấn và kiểm định theo cấu hình hiện có. Không áp dụng hoặc render.'
+            if not self.st.confirm(message):return
             self._save_revision_note();self.st.gpt_panel.revise_screenplay(self.snapshot,self.doctor_report,ids,self.note.toPlainText().strip())
         self.st.safe(act)
     def release_subtitles(self):

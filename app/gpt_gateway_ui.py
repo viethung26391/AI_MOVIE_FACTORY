@@ -308,7 +308,24 @@ class GatewayPanel(QWidget):
         self.ready();pid=self.st.require_pid();from . import hf16_revision as rev
         link.require(snap['identity']['project_id']==pid,'PROJECT_CHANGED');rev.ensure_available(self.st.store,snap)
         from .hf16_ai_router import from_studio
-        db=self.st.store.path;folder=self.home/'hf16'/pid;ai=from_studio(self.st,pid,folder)
+        db=self.st.store.path;folder=self.home/'hf16'/pid
+        from .cp07_studio_candidate import owner_path,bound_runtime
+        if owner_path(self.home,pid).exists():
+            rt=bound_runtime(self.home,pid,self.cp07_sessions.get(pid))
+            if rt.policy['creativity']!='FAST':raise ValueError('CP07 sửa kịch bản PRO/MAX chưa tích hợp; không tự hạ FAST.')
+            def work(notify):
+                from filelock import FileLock
+                from .cp07_studio_remaining import revision_preview
+                with FileLock(str(self.home/'r8_production.lock'),timeout=0):
+                    local=Store(db,recover_progress=False)
+                    try:return revision_preview(local,pid,rt,snap,report,indices,note)
+                    finally:local.close()
+            def done(value):
+                path,result=value;self.status.setText('CP07 · Bản sửa riêng '+result['audit']['state']+' · chưa cho áp dụng')
+                if self.st.pid==pid:self.st.hf14_screenplay.show_candidate(path,result)
+            self.run(pid,'CP07 · Tạo bản sửa riêng',work,done)
+            return
+        ai=from_studio(self.st,pid,folder)
         mode=self.cinema_mode.currentText();consultant=ai.muse if mode!='FAST' else None
         def work(notify):
             from .hf16_collaboration import consult

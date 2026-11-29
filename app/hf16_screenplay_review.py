@@ -35,9 +35,10 @@ def report_path(home,snap):
 
 def evidence_context(home,snap):
     from . import hf16_research as research
-    identity=snap['identity'];root=Path(home)/'gpt2api_link'/identity['project_id'];matches=[]
-    for p in root.glob('*/research_pack.json'):
-        if p.is_symlink() or root.resolve() not in p.resolve().parents or p.stat().st_size>12_000_000:continue
+    identity=snap['identity'];root=Path(home).resolve();matches=[]
+    from .cp07_studio_remaining import evidence_paths
+    for p in evidence_paths(home,identity['project_id'],identity['request_id']):
+        if p.is_symlink() or root not in p.resolve().parents or p.stat().st_size>12_000_000:continue
         try:
             pack=link.load(p)
             if any(pack.get(k)!=identity[k] for k in ('project_id','request_id','base_revision')):continue

@@ -48,7 +48,7 @@ def ensure_fresh(store,pid):
         raise RouteError('CP07_EXISTING_CHECKPOINT_RECONCILE')
     # Reject old AI execution folders even if SQLite no longer has their jobs.
     for root in (home/'hf15'/pid,home/'fix01j'/pid,home/'ai_exchanges'/pid,home/'gpt2api_link'/pid):
-        if root.exists() and any(root.iterdir()):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+        if root.exists() and any(x.is_file() or x.is_symlink() for x in root.rglob('*')):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
     root=home/'hf16'/pid
     if root.exists():
         for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio'):
