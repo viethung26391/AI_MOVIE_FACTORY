@@ -94,8 +94,12 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
     return r
 
 class Engine:
-    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False):
+    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None):
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
+        self.post_endpoint=post_endpoint
+        if post_endpoint is not None:
+            from .cp07_cp06_review import check_endpoint
+            check_endpoint(post_endpoint,home,pid)
         self.direction_gpt=direction_gpt;self.direction_cache={};self.direction_errors={};self.direction_contexts={};self.shot_ids=None if shot_ids is None else list(shot_ids);self.smart=mode=='film' and direction_gpt is not None
         if self.shot_ids is not None and not self.smart:raise ValueError('Shot scope requires HF16 direction and film mode')
         self.store=store;self.home=Path(home);self.pid=pid;self.ep=ep;self.mode=mode;self.client=client;self.model=model;self.capacity=max(1,int(capacity));self.stop=stop or threading.Event();self.notify=notify or (lambda x:None);self.allow_refs=allow_refs;self.regen_owner=regen_owner
@@ -1001,7 +1005,11 @@ class Engine:
                         self.state.setdefault('shot_editor_reviews',{}).update(reviews)
                         from .hf16_cp07 import voice_summary
                         self.state.setdefault('voice_evidence_by_episode',{})[ep]=voice_summary(self.store,self.pid,[sh['id'] for sh in shots if self.store.scene(self.pid,sh['scene_id'])['episode_id']==ep])
-                    rec=auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x),unified=True,shot_reviews=reviews) if unified else auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x))
+                    if self.post_endpoint is not None and unified and self.allow_refs:
+                        rec=auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x),unified=True,shot_reviews=reviews,post_endpoint=self.post_endpoint)
+                    else:
+                        rec=auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x),unified=True,shot_reviews=reviews) if unified else auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x))
+                    if 'cp07_post_review' in rec:self.state.setdefault('cp07_post_reviews',{})[ep]=rec['cp07_post_review']
                     drafts[ep]={'path':rec['picture'],'sha256':rec['sha256'],'review':rec['muse_review']['status'],'completion':rec.get('completion'),'notes':len(rec.get('p1_notes',[])),'warnings':rec.get('warnings',[]),'burned_subtitles':rec.get('burned_subtitles',{})}
                     if rec['muse_review']['status']!='PASS' and rec.get('completion')!='COMPLETE_WITH_NOTES':problems.append(ep+' — Muse yêu cầu sửa bản dựng')
                 except Exception as ex:problems.append(ep+' — '+clean_progress_detail(ex)[:250])

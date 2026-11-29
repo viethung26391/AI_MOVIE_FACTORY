@@ -262,8 +262,12 @@ def validate_edit(inv,plan,frame_offsets=None):
     if inv.get('part_targets'):raise ValueError('Legacy locked part budgets require existing editor')
     return result,subs,total
 
-def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_reviews=None):
+def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_reviews=None,post_endpoint=None):
     from . import hf12_director as d,hf15_auto as a,hf15_render as fr
+    if post_endpoint is not None:
+        from .cp07_cp06_review import check_endpoint
+        check_endpoint(post_endpoint,store.path.parent,pid)
+        if not unified:raise ValueError('CP07_POST_REQUIRES_SCRIPT_FIRST')
     inv=d.inventory(store,pid,ep,editorial=unified);cfg=settings(store.path.parent,pid);best=cfg['enabled'] and cfg['unattended'];warnings=[];folder=root(store.path.parent,pid)/'edit'/ep/str(inv['revision']);folder.mkdir(parents=True,exist_ok=True);muse.notify=notify;clips=[]
     from .providers import ProviderError
     qc_available=True
@@ -346,6 +350,11 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
     for x in obj['issues']:
         if type(x.get('start_ms')) is not int or type(x.get('end_ms')) is not int or not 0<=x['start_ms']<x['end_ms']<=att['duration_ms'] or not isinstance(x.get('observation'),str):raise ValueError('Invalid final issue')
     save(folder/'final_review.json',obj);rec['muse_review']=obj
+    if post_endpoint is not None:
+        from .cp07_cp06_review import review_existing
+        rec['cp07_post_review']=review_existing(post_endpoint,rec,obj,inv,notify,stop=getattr(muse,'stop',None))
+        if rec['cp07_post_review']['status']!='REVIEW_PASS':
+            warnings.append('CP07 POST QC: '+rec['cp07_post_review']['status']+'; xem NOTE theo Shot/timecode.')
     if unified:
         rec['editorial_engine']='SCRIPT_FIRST_FINAL_EDITOR_V1';rec['shot_editor_reviews']=dict(shot_reviews or {})
         for sh in inv['shots']:
