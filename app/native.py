@@ -217,7 +217,6 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
     from .cp07_studio_candidate import owner_path,verified_draft
     if owner_path(store.path.parent,pid).exists():
         from .gpt_gateway_link import sha
-        from .contracts import ContractError
         try:_,candidate=verified_draft(store.path.parent,pid)
         except (ValueError,OSError,KeyError,TypeError) as ex:raise ContractError('CP07 draft verification failed') from ex
         require(source=={'GPT':'GPT2API','MUSE':'MUSE2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}[candidate['creative_provider']] and

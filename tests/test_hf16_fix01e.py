@@ -4,14 +4,16 @@ from app.hf16_ai_router import MuseText
 from app import gpt_gateway_link as link
 class PoolClient:
     def _request(self,method,path,**kw):
-        assert method=='GET' and path=='/v1/hf16/pool/health'
+        assert method=='GET' and path=='/v1/hf16/pool/health' and kw=={'timeout':5}
         return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[{'account_id':'A','state':'PROXY_COOLDOWN','cooldown_remaining_sec':299,'proxy_error_count':1,'busy':False,'password':'PRIVATE'}],'persistence_error':False,'secret':'PRIVATE'}
 def test_pool_read_only_allowlist():
     r=pool_snapshot(PoolClient());assert r['accounts'][0]['state']=='PROXY_COOLDOWN' and 'PRIVATE' not in str(r)
 
 def test_bad_pool_schema():
     class Bad:
-        def _request(self,*a):return {'protocol':'old'}
+        def _request(self,method,path,**kw):
+            assert method=='GET' and path=='/v1/hf16/pool/health' and kw=={'timeout':5}
+            return {'protocol':'old'}
     with pytest.raises(ValueError,match='POOL_PROTOCOL'):pool_snapshot(Bad())
 
 def test_studio_existing_proxy_retry_same_payload(tmp_path):

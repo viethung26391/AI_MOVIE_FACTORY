@@ -1,0 +1,5 @@
+# P6C FIX01 — Full Windows regression remediation
+Baseline aec0f74dcdde1a7c9763954fdf5e8404a5ca4f8b. Owner Windows full suite: 832 passed, 5 failed, 261.29 seconds, no reported skips/errors.
+- Four HF09 negative imports failed because P6B2 introduced a conditional function-local import of ContractError in native.stage_native, shadowing the existing module import for legacy projects. Remove redundant local import; all validation and CP07 ownership/hash checks remain unchanged.
+- HF16 FIX01E malformed pool schema test used a mock _request(*args) incompatible with the intentional five-second timeout added in P5B. Update the test double to accept keyword arguments and assert exact GET/path/timeout, preserving the original POOL_PROTOCOL rejection assertion. Also assert the timeout in the successful pool test. No production timeout change and no weakened validation.
+- Existing test count unchanged. Expected full suite 837 passed; Windows rerun pending. No real API, no deployment, no merge or changes to main/auto-update branch. Gateway regression, full Studio GUI smoke and real production acceptance remain separate gates.
