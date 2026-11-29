@@ -48,6 +48,7 @@ class ClaudeHttpTransport:
             try:parsed=json.loads(text)
             except ValueError as ex:raise AdapterError('Claude response is not JSON') from ex
             if not isinstance(parsed,dict):raise AdapterError('Claude response must be JSON object')
+            parsed.pop('_usage',None)
             if isinstance(obj.get('usage'),dict):parsed['_usage']={k:v for k,v in obj['usage'].items() if isinstance(v,int) and v>=0}
             return parsed
         except requests.RequestException as ex:raise UncertainAdapterError('Claude exchange unresolved; no automatic resend') from ex
@@ -58,7 +59,7 @@ class ClaudeTextAdapter:
         self.ledger=Ledger(home,project_id);self.project_id=project_id;self.model=model;self.transport=transport;self.policy=policy
         if isinstance(enabled_providers,(str,bytes)):raise ValueError('INVALID_AUTO_PROVIDER_SELECTION')
         self.enabled_providers=None if enabled_providers is None else tuple(enabled_providers)
-    def generate_json(self,task,context,request_id=''):
+    def generate_json(self,task,context,request_id='',*,attempt_id='',connection_id=''):
         from .hf16_ai_router import authorize_task
         authorize_task(self.policy,task,'CLAUDE',enabled_providers=self.enabled_providers)
         if self.transport is None:raise AdapterError('Claude transport is disabled until capability gate')
@@ -67,6 +68,11 @@ class ClaudeTextAdapter:
             from .cp07_unified_router import digest,require_id
             request['logical_request_id']=require_id(request_id)
             request['exact_payload_sha256']=digest({'task':task,'context':context})
+        if attempt_id or connection_id:
+            from .cp07_unified_router import require_id
+            require_id(request_id)
+            request['pool_attempt_id']=require_id(attempt_id)
+            request['connection_id']=require_id(connection_id)
         rec=self.ledger.begin(self.provider,task,self.model,request,request_id=request_id,policy=self.policy)
         if rec['state']=='RECEIVED':
             return self.ledger.cached_result(rec)
@@ -77,6 +83,9 @@ class ClaudeTextAdapter:
             if not isinstance(result,dict):raise AdapterError('Claude response must be JSON object')
             self.ledger.transition(rec['exchange_id'],'RECEIVED',response=result,usage=result.get('_usage',{}) if isinstance(result,dict) else {})
             return result
+        except ConfirmedApiRejection as ex:
+            from dataclasses import asdict
+            self.ledger.transition(rec['exchange_id'],'FAILED',error_code=ex.evidence.code,rejection=asdict(ex.evidence));raise
         except UncertainAdapterError:
             self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code='UNCERTAIN_TRANSPORT');raise
         except AdapterError:
@@ -107,7 +116,7 @@ class GeminiTextAdapter:
                 raise AdapterError('Gemini TEXT ONLY violation')
         elif value is not None and not isinstance(value,(bool,int,float)):
             raise AdapterError('Gemini TEXT ONLY violation')
-    def generate_json(self,task,context,request_id=''):
+    def generate_json(self,task,context,request_id='',*,attempt_id='',connection_id=''):
         from .hf16_ai_router import authorize_task
         authorize_task(self.policy,task,'GEMINI',enabled_providers=self.enabled_providers)
         self._text_only(context)
@@ -117,6 +126,11 @@ class GeminiTextAdapter:
             from .cp07_unified_router import digest,require_id
             request['logical_request_id']=require_id(request_id)
             request['exact_payload_sha256']=digest({'task':task,'context':context})
+        if attempt_id or connection_id:
+            from .cp07_unified_router import require_id
+            require_id(request_id)
+            request['pool_attempt_id']=require_id(attempt_id)
+            request['connection_id']=require_id(connection_id)
         rec=self.ledger.begin(self.provider,task,self.model,request,request_id=request_id,policy=self.policy)
         if rec['state']=='RECEIVED':
             return self.ledger.cached_result(rec)
@@ -126,6 +140,9 @@ class GeminiTextAdapter:
             if not isinstance(result,dict):raise AdapterError('Gemini response must be JSON object')
             self.ledger.transition(rec['exchange_id'],'RECEIVED',response=result,usage=result.get('_usage',{}) if isinstance(result,dict) else {})
             return result
+        except ConfirmedApiRejection as ex:
+            from dataclasses import asdict
+            self.ledger.transition(rec['exchange_id'],'FAILED',error_code=ex.evidence.code,rejection=asdict(ex.evidence));raise
         except UncertainAdapterError:
             self.ledger.transition(rec['exchange_id'],'UNKNOWN',error_code='UNCERTAIN_TRANSPORT');raise
         except AdapterError:
@@ -166,6 +183,7 @@ class GeminiHttpTransport:
                 raise AdapterError('Gemini non-text response')
             parsed=json.loads(''.join(p['text'] for p in parts if not p.get('thought')))
             if not isinstance(parsed,dict):raise AdapterError('Gemini response must be JSON object')
+            parsed.pop('_usage',None)
             usage=data.get('usageMetadata',{})
             if isinstance(usage,dict):parsed['_usage']={k:v for k,v in usage.items() if type(v) is int and v>=0}
             return parsed

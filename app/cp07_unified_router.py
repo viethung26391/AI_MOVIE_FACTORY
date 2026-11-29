@@ -80,6 +80,7 @@ class TextEndpoint:
     run: Callable[[str, dict, str], dict]
     validate_plan: Callable[[dict], None] | None = None
     run_with_id: Callable[[str, str, dict, str], dict] | None = None
+    prepare_with_id: Callable[[str, dict, dict, str], Callable[[], dict] | None] | None = None
 
 
 class UnifiedTextRouter:
@@ -157,11 +158,22 @@ class UnifiedTextRouter:
                     rec['decisions'].append({'provider': provider, 'reason': 'NOT_READY_PRE_SEND'})
                     link.save(receipt, rec)
                     continue
+                # A pooled endpoint can reserve exact capacity before the send
+                # claim. No HTTP or other dispatch is allowed in prepare.
+                prepared=None
+                if endpoint.prepare_with_id is not None:
+                    prepared=endpoint.prepare_with_id(task_id,plan,context,instruction)
+                    if prepared is None:
+                        rec['decisions'].append({'provider':provider,'reason':'POOL_NO_CAPACITY_PRE_SEND'})
+                        link.save(receipt,rec)
+                        continue
+                    if not callable(prepared):raise RouteError('INVALID_PREPARED_ENDPOINT')
                 rec.update(state='SEND_CLAIMED', provider=provider,
                            connection_id=endpoint.connection_id, model_id=endpoint.model_id)
                 link.save(receipt, rec)
                 try:
-                    value = (endpoint.run_with_id(task_id,plan['task'],context,instruction)
+                    value = (prepared() if prepared is not None else
+                             endpoint.run_with_id(task_id,plan['task'],context,instruction)
                              if endpoint.run_with_id is not None else endpoint.run(plan['task'], context, instruction))
                     if not isinstance(value, dict):
                         raise RouteError('INVALID_JSON_RESULT')
