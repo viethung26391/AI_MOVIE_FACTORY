@@ -42,11 +42,14 @@ RESULT_EXAMPLE={
     'shots':[{'key':'shot_1','scene_key':'first_scene','prompt':'Cinematic wide shot, village morning, CHAR_001 from approved character master, gentle camera pan','estimated_seconds':10,'character_keys':['boy'],'environment_key':'village'}]
 }
 
-def request_payload(store,pid,task_type,target_scene_id='',user_note=''):
+def request_payload(store,pid,task_type,target_scene_id='',user_note='',*,request_id=None):
     if task_type not in TASK_TYPES:raise ValueError('Sai task_type')
     proj=store.project(pid)
     if not proj:raise ValueError('Chưa chọn dự án')
-    req_id='REQ_'+uuid.uuid4().hex[:14].upper()
+    req_id='REQ_'+uuid.uuid4().hex[:14].upper() if request_id is None else request_id
+    if request_id is not None:
+        import re
+        if not isinstance(req_id,str) or not re.fullmatch(r'REQ_[0-9A-F]{14}',req_id):raise ValueError('INVALID_EXPLICIT_REQUEST_ID')
     context={
         'project':proj,
         'characters':store.characters(pid),

@@ -206,7 +206,10 @@ class Router:
 
 def from_studio(st,pid,folder):
     from .hf15_auto import GPTTransport
-    home=st.store.path.parent;mode=policy(home,pid);panel=st.gpt_panel
+    home=st.store.path.parent
+    from .cp07_studio_candidate import assert_legacy_allowed
+    assert_legacy_allowed(home,pid)
+    mode=policy(home,pid);panel=st.gpt_panel
     gpt=None
     if mode=='MUSE ONLY':
         for p in (Path(folder)/'gpt').glob('hf15_*.json'):

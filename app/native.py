@@ -119,11 +119,11 @@ def validate(plan, members, jobs_doc, board):
         require([x.get('shot_key') for x in b.get('panels',[])]==[x['key'] for x in plan['shots'] if x['scene_key']==b['scene_key']],'Panel thiếu hoặc sai thứ tự')
     return plan
 
-def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False):
+def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None):
     from .bridge import request_payload
     from .asset_reuse import sync,reviewed_master,inventory as reuse_inventory
     sync(store,pid)
-    task,context=request_payload(store,pid,'PRODUCTION_PACKAGE',user_note=user_note)
+    task,context=request_payload(store,pid,'PRODUCTION_PACKAGE',user_note=user_note,request_id=request_id)
     task['requirements'].update(package_schema_version='3.0',production_package_must_include_real_images=False,production_modes=MODES)
     task['operation']='CONTINUE_EPISODE' if context['scenes'] else 'CREATE_PROJECT'
     task['operation_note']='Chỉ tạo Scene/Shot mới; không ghi đè. Nếu đã có Scene thì làm phần kế tiếp chưa có; nếu yêu cầu sửa, trả cảnh báo giới hạn preview.'

@@ -1,0 +1,103 @@
+"""P6B1: Studio screenplay candidate for new, history-free projects only.
+
+Uses the same GatewayPanel current checkpoint and import gate. Deliberately
+does not enable media production, revision, legacy provider switching, or
+migrate old jobs. No secret persistence. A crash before a complete export
+requires reconciliation; never make a substitute REQUEST.
+"""
+from pathlib import Path
+import uuid
+from filelock import FileLock
+from . import gpt_gateway_link as link,native
+from .cp07_unified_router import RouteError,digest,require_id
+from .cp07_production_policy import normalize,legacy_snapshot
+
+
+def owner_path(home,pid):
+    return Path(home)/'hf16'/require_id(pid)/'cp07_studio_candidate.json'
+
+
+def current_path(home,pid):
+    return Path(home)/'gpt2api_link'/require_id(pid)/'current.json'
+
+
+def assert_legacy_allowed(home,pid):
+    if owner_path(home,pid).exists():
+        raise RouteError('CP07_CANDIDATE_OWNS_PROJECT · Dùng CP07 / Theo dõi Job; chưa kích hoạt sản xuất media.')
+
+
+def read_owner(home,pid):
+    path=owner_path(home,pid)
+    rec=link.load(path)
+    body={k:v for k,v in rec.items() if k!='sha256'}
+    if rec.get('schema')!='CP07_STUDIO_CANDIDATE_V1' or rec.get('project_id')!=pid or digest(body)!=rec.get('sha256'):
+        raise RouteError('CP07_CANDIDATE_OWNER_INTEGRITY')
+    if normalize(**rec['policy'])!=rec['policy']:raise RouteError('CP07_CANDIDATE_POLICY_INVALID')
+    if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
+    return rec
+
+
+def ensure_fresh(store,pid):
+    home=Path(store.path.parent)
+    project=store.project(pid)
+    if not project or project['revision']!=0 or store.scenes(pid) or store.shots(pid) or store.jobs(pid) or store.proposals(pid):
+        raise RouteError('CP07_NEW_PROJECT_ONLY')
+    if store.one('SELECT request_id FROM package_requests WHERE project_id=?',(pid,)):
+        raise RouteError('CP07_EXISTING_REQUEST_RECONCILE')
+    if current_path(home,pid).exists() or owner_path(home,pid).exists():
+        raise RouteError('CP07_EXISTING_CHECKPOINT_RECONCILE')
+    # Reject old AI execution folders even if SQLite no longer has their jobs.
+    for root in (home/'hf15'/pid,home/'fix01j'/pid,home/'ai_exchanges'/pid,home/'gpt2api_link'/pid):
+        if root.exists() and any(root.iterdir()):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+    root=home/'hf16'/pid
+    if root.exists():
+        for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio'):
+            p=root/name
+            if p.exists() and any(x.is_file() or x.is_symlink() for x in p.rglob('*')):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+
+
+def connection_snapshot(runtime):
+    return {p:{'connection_id':e.connection_id,'model_id':e.model_id} for p,e in runtime.endpoints.items()}
+
+
+def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True):
+    home=Path(store.path.parent).resolve();require_id(pid)
+    if runtime.home!=home or runtime.pid!=pid:raise RouteError('CP07_STUDIO_SCOPE_MISMATCH')
+    path=owner_path(home,pid);path.parent.mkdir(parents=True,exist_ok=True)
+    current=current_path(home,pid)
+    with FileLock(str(home/'r8_production.lock'),timeout=0), FileLock(str(path)+'.lock',timeout=0):
+        if resume:
+            owner=read_owner(home,pid)
+            if owner['policy']!=runtime.policy or owner['connections']!=connection_snapshot(runtime):
+                raise RouteError('CP07_CANDIDATE_CONNECTION_OR_POLICY_CHANGED')
+            if not current.is_file():raise RouteError('CP07_CANDIDATE_EXPORT_INCOMPLETE_NO_RESEND')
+            rec=link.load(current)
+            if (rec.get('cp07_candidate')!=owner['sha256'] or rec.get('request_id')!=owner['request_id'] or
+                rec.get('project_id')!=pid or rec.get('cinema_mode')!=owner['policy']['creativity']):
+                raise RouteError('CP07_CANDIDATE_CHECKPOINT_IDENTITY')
+            if rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):return rec
+            if rec.get('state') not in ('CP07_PENDING','REVIEW_REQUIRED'):
+                raise RouteError('CP07_CANDIDATE_STATE_INVALID')
+            if rec.get('result_path'):return rec  # retain failed reviewed draft; no implicit repair/rewrite
+        else:
+            ensure_fresh(store,pid)
+            rid='REQ_'+uuid.uuid4().hex[:14].upper()
+            body={'schema':'CP07_STUDIO_CANDIDATE_V1','project_id':pid,'request_id':rid,
+                  'policy':runtime.policy,'connections':connection_snapshot(runtime),'legacy':legacy_snapshot(home,pid),
+                  'auto_fact_repair':auto_fact_repair is True}
+            owner=dict(body,sha256=digest(body));link.save(path,owner)
+            folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
+            folder.mkdir(parents=True,exist_ok=False)
+            req=folder/'REQUEST.zip'
+            native.export_request(store,pid,req,note,workflow='V7',skill_v8=True,request_id=rid)
+            raw=req.read_bytes();m=link.inspect(raw,'REQUEST')
+            rec={k:m[k] for k in ('project_id','request_id','base_revision')}
+            rec.update(cp07_candidate=owner['sha256'],provider='CP07',state='CP07_PENDING',
+                       request_path=str(req),request_sha256=link.sha(raw),cinema_mode=runtime.policy['creativity'])
+            link.save(current,rec)
+        from .hf16_muse_screenplay import finish
+        # Keep pending checkpoint before any network call. Exact task owners
+        # in finish() decide whether a prior completed result can be reused.
+        endpoint=runtime.screenplay(acquire_research=True,auto_fact_repair=owner['auto_fact_repair'])
+        out=finish(store,rec,endpoint,notify);link.save(current,out)
+        return out

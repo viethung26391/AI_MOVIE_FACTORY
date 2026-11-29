@@ -28,6 +28,7 @@ class GatewayPanel(QWidget):
         self.last_error=QLabel('');self.last_error.setWordWrap(True);v.addWidget(self.last_error)
         self.btn(v,'CHỌN AI DỰ ÁN · GPT + MUSE / MUSE ONLY',self.engine_policy)
         self.btn(v,'TẠO KỊCH BẢN',self.send).setProperty('primary',True)
+        self.btn(v,'CP07 · Tạo kịch bản Multi-AI (dự án mới)',self.send_cp07)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Theo dõi / nhận lại Job',self.resume);self.btn(r,'Nhập ZIP đã nhận',self.import_saved)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Mở thư mục Job',self.open_folder);self.btn(r,'Đóng Job đã xử lý',self.archive)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Phục hồi / kiểm định lại bằng chứng (P3.1)',lambda:self.send(recover=True))
@@ -87,6 +88,8 @@ class GatewayPanel(QWidget):
         self.prefs['auto_reasoning']=self.auto_reasoning.isChecked();self.prefs['text_skill_budget']=[68000,128000,256000,512000][self.text_skill_budget.currentIndex()]
         self.st.safe(lambda:hp.write(self.pref_path,self.prefs))
     def send_muse(self,resume=False):
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,self.st.require_pid())
         from .hf16_muse_screenplay import run
         from .hf16_ai_router import MuseText
         self.ready();pid=self.st.require_pid();prev=self.record(pid)
@@ -115,9 +118,17 @@ class GatewayPanel(QWidget):
     def engine_policy(self):
         from PySide6.QtWidgets import QInputDialog
         from .hf16_ai_router import MODES,policy,set_policy
-        self.ready();pid=self.st.require_pid();mode,ok=QInputDialog.getItem(self,'AI dự án','Chọn nhà cung cấp AI cho '+pid,list(MODES),MODES.index(policy(self.home,pid)),False)
+        self.ready();pid=self.st.require_pid()
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,pid)
+        mode,ok=QInputDialog.getItem(self,'AI dự án','Chọn nhà cung cấp AI cho '+pid,list(MODES),MODES.index(policy(self.home,pid)),False)
         if ok:set_policy(self.home,pid,mode);self.status.setText('AI dự án: '+mode)
+    def send_cp07(self,resume=False):
+        from .cp07_studio_ui import launch
+        return launch(self,resume=resume)
     def send(self,recover=False):
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,self.st.require_pid())
         from .hf16_ai_router import policy
         if policy(self.home,self.st.require_pid())=='MUSE ONLY':
             if recover:raise ValueError('Dùng Theo dõi / nhận lại Job Muse để phục hồi')
@@ -226,6 +237,8 @@ class GatewayPanel(QWidget):
         self.write(new);report('GPT_INCOMPLETE · nghiên cứu bổ sung và tạo REQUEST mới (1 lần)')
         return self.research_submit(new,c,db,report)
     def context_probe(self):
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,self.st.require_pid())
         from PySide6.QtWidgets import QInputDialog
         self.ready();pid=self.st.require_pid();size,ok=QInputDialog.getItem(self,'GPT context probe','Dữ liệu giả lập, có tốn hạn mức GPT. Chỉ kiểm tra 3 marker, không phải năng lực toàn bộ model.',['256000','512000','1000000'],0,False)
         if not ok:return
@@ -245,6 +258,8 @@ class GatewayPanel(QWidget):
         if ok:link.save(p,list(thresholds([int(x.strip()) for x in value.split(',')])))
     def recover_draft(self):
         self.ready();pid=self.st.require_pid();rec=self.record(pid)
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,pid)
         from .hf16_ai_router import policy
         if policy(self.home,pid)=='MUSE ONLY':raise ValueError('Phục hồi ZIP GPT cũ cần đối soát GPT; không gọi GPT trong Muse Only.')
         link.require(rec and rec.get('state') in ('REVIEW_REQUIRED','DRAFT_READY'),'NO_RECOVERABLE_DRAFT')
@@ -319,6 +334,11 @@ class GatewayPanel(QWidget):
         self.run(pid,'Sửa fact cục bộ bản sửa đã lưu',work,done)
     def resume(self):
         self.ready();pid=self.st.require_pid();rec=self.record(pid)
+        from .cp07_studio_candidate import owner_path
+        if owner_path(self.home,pid).exists():
+            if rec and rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
+                self.status.setText('CP07 · '+rec['state']+' — không tạo lại kịch bản.');return
+            return self.send_cp07(resume=True)
         if rec and rec.get('provider')=='MUSE' and rec.get('state') in ('MUSE_PENDING','MUSE_FINAL_PENDING'):return self.send_muse(resume=True)
         if not rec:raise ValueError('Chưa có Job GPT cho dự án này.')
         if rec['state']=='RESEARCH_PENDING':
@@ -456,7 +476,7 @@ class GatewayPanel(QWidget):
     def import_saved(self):
         self.ready();rec=self.record(self.st.require_pid())
         if not rec or rec['state'] not in ('DRAFT_READY','IMPORT_PENDING'):raise ValueError('Chưa có ZIP nháp đã nhận.')
-        self.apply(rec,False if rec.get('recovery_parent') else self.st.r8_auto_import.isChecked(),False)
+        self.apply(rec,False if rec.get('recovery_parent') or rec.get('cp07_candidate') else self.st.r8_auto_import.isChecked(),False)
     def apply(self,rec,muse,authorized):
         pid=self.st.require_pid();link.require(pid==rec['project_id'],'PROJECT_CHANGED')
         existing=self.st.store.one('SELECT status FROM proposals WHERE project_id=? AND request_id=?',(pid,rec['request_id']))
@@ -476,9 +496,11 @@ class GatewayPanel(QWidget):
             self.status.setText('Đã nhập qua validator Studio.')
         def rejected(err):
             self.last_error.setText('IMPORT chưa đạt: '+str(err));self.status.setText('IMPORT chưa đạt — giữ nguyên Job, xem báo cáo.');self.st.error(err)
-        self.st.r8_import(path=rec['result_path'],auto_override=muse,authorized=authorized,on_applied=success,source='MUSE2API' if rec.get('provider')=='MUSE' else 'GPT2API',on_rejected=rejected)
+        self.st.r8_import(path=rec['result_path'],auto_override=muse,authorized=authorized,on_applied=success,source=({'MUSE':'MUSE2API','GPT':'GPT2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}.get(rec.get('creative_provider'),'CP07') if rec.get('cp07_candidate') else ('MUSE2API' if rec.get('provider')=='MUSE' else 'GPT2API')),on_rejected=rejected)
     def archive(self):
         self.ready();pid=self.st.require_pid();rec=self.record(pid)
+        from .cp07_studio_candidate import assert_legacy_allowed
+        assert_legacy_allowed(self.home,pid)
         if not rec:raise ValueError('Không có checkpoint.')
         if rec['state'] not in ('IMPORTED','FAILED','CANCELLED','REVIEW_REQUIRED','RESEARCH_BLOCKED','DRAFT_READY','UNKNOWN','SUBMIT_PENDING'):
             raise ValueError('Job có thể đang chạy. Không đóng checkpoint khi chưa xác minh.')
