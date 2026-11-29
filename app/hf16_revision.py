@@ -108,6 +108,13 @@ def diff(snap,old_docs,p,docs):
     return text
 
 def create(store,snap,report,indices,note,gpt,collaboration=None):
+    from .cp07_revision_bridge import revision_scope
+    # Validate the current project before claiming any owner or starting work.
+    pid=ensure_available(store,snap)
+    with revision_scope(store.path.parent,pid,snap,report,indices,note,gpt,collaboration) as client:
+        return _create_locked(store,snap,report,indices,note,client,collaboration)
+
+def _create_locked(store,snap,report,indices,note,gpt,collaboration=None):
     pid=ensure_available(store,snap);require(report.get('snapshot_sha256')==review.digest(snap) and report.get('identity')==snap['identity'],'Report is for a different snapshot')
     review.validate_review(report['review'],snap['plan']);findings=report['review']['findings']
     require(isinstance(indices,list) and indices and len(set(indices))==len(indices) and all(type(i) is int and 0<=i<len(findings) for i in indices),'Select valid findings')
@@ -123,11 +130,18 @@ def create(store,snap,report,indices,note,gpt,collaboration=None):
     instruction=AUTHORITY+'\n'+instruction+'\nAlso return optional top-level skill_usage array with reference_id, technique, applied_to and optional exact source_excerpt. Do not claim that any skill was applied if not used. In the selected scenes the unapproved old wording may be replaced, deleted or added; if old speaker changes use a new ID. Respect explicit user locks. User note overrides advisory findings.'
     if collaboration is not None:
         ctx['collaboration']=collaboration({'identity':snap['identity'],'scope_scenes':scope,'user_note':note,'selected_findings':selected,'screenplay':snap['screenplay'],'plan':snap['plan'],'facts':e.get('facts',[])})
+    from .cp07_revision_bridge import BoundRevisionClient
+    if isinstance(gpt,BoundRevisionClient):
+        instruction=instruction.replace('GPT is final creative authority, Muse advice is not approval or capability evidence.',
+            'The selected creative specialist is responsible for this candidate; advisory input is not approval or capability evidence.')
     response=gpt.run('SCREENPLAY_REVISION',ctx,instruction)
     return persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra={'skill_delivery':getattr(gpt,'last_skill_delivery',{}),'skill_audit':getattr(gpt,'last_skill_audit',[]),'collaboration':ctx.get('collaboration',{'mode':'FAST'})})
 
 def persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra=None,audited=None):
-    provider='MUSE2API' if getattr(gpt,'last_provider',None)=='MUSE' else 'GPT2API'
+    from .cp07_revision_bridge import BoundRevisionClient
+    if isinstance(gpt,BoundRevisionClient):
+        provider={'MUSE':'MUSE2API','GPT':'GPT2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}[gpt.last_provider]
+    else:provider='MUSE2API' if getattr(gpt,'last_provider',None)=='MUSE' else 'GPT2API'
     pid=ensure_available(store,snap)
     p,newdocs,budget=validate_candidate(snap,docs,scope,response,target)
     root=store.path.parent/'hf16'/pid/'revisions'/digest(response);root.mkdir(parents=True,exist_ok=True)

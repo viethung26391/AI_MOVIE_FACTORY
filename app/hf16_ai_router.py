@@ -12,6 +12,8 @@ TASK_KINDS={'TEXT','MUSE_MEDIA','LOCAL'}
 TASK_CAPABILITIES={
     'SCREENPLAY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCRIPT_DOCTOR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'SCREENPLAY_REVISION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'FACT_AUDIT':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SHOT_DIRECTION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'DIRECTION_FIX':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     # Text planning/advice, not a claim of media inspection or final artistic EDL.
