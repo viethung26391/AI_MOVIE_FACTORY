@@ -19,7 +19,7 @@ REPO = 'viethung26391/AI_MOVIE_FACTORY'
 OWNER_ID = 362676333
 REPO_ID = 1476590570
 TASK_ISSUE, REPORT_ISSUE = 5, 3
-KINDS = frozenset({'STATUS','CHECK_PYTHON','CHECK_FFMPEG','GIT_STATUS'})
+KINDS = frozenset({'STATUS','CHECK_PYTHON','CHECK_FFMPEG','GIT_STATUS','SOURCE_SYNC_STATUS'})
 BASE = 'repos/' + REPO
 MAX_BODY = 4096
 MAX_PAGES = 20
@@ -169,7 +169,26 @@ class GitHub:
     def send(self,payload):
         return self.api(f'{BASE}/issues/{REPORT_ISSUE}/comments',{'body':payload})
 
-def diagnostics(kind,root):
+def source_status(root,remote):
+    from tools.source_sync import SyncError,sync_status
+    try:
+        return sync_status(root,remote)
+    except SyncError as exc:
+        return {'code':'SOURCE_SYNC_BLOCKED','reason':str(exc)}
+
+def record_source_status(journal,detail):
+    value=json.dumps(detail,sort_keys=True,separators=(',',':'))
+    with journal.db:
+        row=journal.db.execute("SELECT value FROM config WHERE key='last_source_status'").fetchone()
+        if row and row[0]==value: return False
+        journal.db.execute("INSERT OR REPLACE INTO config VALUES('last_source_status',?)",(value,))
+        journal.event('SOURCE_SYNC_STATUS',detail=detail)
+    return True
+
+def diagnostics(kind,root,remote=None):
+    if kind=='SOURCE_SYNC_STATUS':
+        if remote is None: raise AgentError('GITHUB_REQUIRED')
+        return source_status(root,remote)
     if kind=='STATUS':
         return {'code':'AGENT_RESPONSIVE','windows':os.name=='nt','source_present':(root/'app'/'main.py').is_file()}
     if kind=='CHECK_PYTHON':
@@ -225,14 +244,15 @@ def serve(root,home,interval,once):
                     if time.monotonic()-heartbeat>=300 or heartbeat==0:
                         with journal.db: journal.event('HEARTBEAT')
                         heartbeat=time.monotonic()
+                    record_source_status(journal,source_status(root,remote))
                     flush(journal,remote)
                     for comment in remote.comments(TASK_ISSUE):
                         task=journal.claim(comment)
                         if not task: continue
                         journal.transition(task,'RUNNING')
                         try:
-                            detail=diagnostics(task['kind'],root)
-                            journal.transition(task,'FAIL' if detail['code']=='PYTHON_MISMATCH' else 'PASS',detail)
+                            detail=diagnostics(task['kind'],root,remote)
+                            journal.transition(task,'FAIL' if detail['code'] in ('PYTHON_MISMATCH','SOURCE_SYNC_BLOCKED') else 'PASS',detail)
                         except (AgentError,OSError,ValueError,IndexError,subprocess.SubprocessError):
                             journal.transition(task,'FAIL',{'code':'DIAGNOSTIC_FAILED'})
                         flush(journal,remote)
