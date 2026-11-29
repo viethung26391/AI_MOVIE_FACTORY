@@ -63,15 +63,28 @@ def v86_report_path(home,snap):
 
 
 def doctor(snap,gpt,home,refresh=False):
+    # All current-version legacy and unified reviewers share one snapshot lock.
+    from filelock import FileLock
+    path=report_path(home,snap)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with FileLock(str(path)+'.review.lock',timeout=0):
+        return _doctor_locked(snap,gpt,home,refresh)
+
+def _doctor_locked(snap,gpt,home,refresh=False):
     key=digest(snap);plan=snap['plan'];old=report_path(home,snap);new=v86_report_path(home,snap)
     path=new if refresh or new.is_file() or not old.is_file() else old
     if path.is_file():
         out=link.load(path);link.require(out.get('snapshot_sha256')==key and out.get('identity')==snap['identity'] and out.get('status')=='ADVISORY_NOT_APPROVAL','SCRIPT_DOCTOR_CACHE_MISMATCH');validate_review(out['review'],plan);return out
+    from .cp07_script_doctor_bridge import ScriptDoctorEndpoint, claim_review
+    claim_review(home,snap,gpt)
     from .hf16_rules import capabilities,capability_registry
     evidence=evidence_context(home,snap)
     review=gpt.run('SCRIPT_DOCTOR',dict(snap,snapshot_sha256=key,research_evidence=evidence,capability_snapshot=capabilities(home),muse_model_capability=capability_registry(home)),'''Act as independent screenplay critic. Review only the supplied screenplay snapshot, not rendered media. Do not modify any script or locked dialogue. Evaluate hook, causality, dramatic stakes, emotional beats, dialogue, visual storytelling, pacing, production feasibility for Muse, and actual supplied skill references. Distinguish creative suggestions from factual issues requiring independent evidence. Review only stored evidence delivered here; identify unverifiable issues. Evaluate alternating speakers, expressive silence and variable planned edit intervals, without asserting untested Muse capability. Return one JSON object {"schema":"HF16_SCRIPT_DOCTOR_V1","summary_vi":"...","findings":[{"scene_key":"...","shot_key":"... or empty","severity":"NOTE or MAJOR","reason_vi":"...","suggestion_en":"..."}],"skill_usage":[{"reference_id":"...","technique":"...","applied_to":"..."}]}. Use exact plan keys. No media QC or approval claims.''')
     validate_review(review,plan)
     out={'schema':'HF16_SCRIPT_DOCTOR_SNAPSHOT_V1','snapshot_sha256':key,'identity':snap['identity'],'status':'ADVISORY_NOT_APPROVAL','review':review,'evidence':evidence,'skill_delivery':getattr(gpt,'last_skill_delivery',{}),'skill_audit':getattr(gpt,'last_skill_audit',[])}
+    if isinstance(gpt,ScriptDoctorEndpoint):
+        out['review_provider']=gpt.last_provider
+        out['routing']='CP07_FIX02_P4C1'
     link.save(path,out);return out
 
 
