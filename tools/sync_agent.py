@@ -60,7 +60,7 @@ def exclusive(path):
 
 def parse_comment(comment, agent, clock):
     """Ignore all natural language; only owner-authored targeted envelopes."""
-    if not isinstance(comment,dict) or (comment.get('user') or {}).get('id')!=OWNER_ID:
+    if not isinstance(comment,dict) or not isinstance(comment.get('user'),dict) or comment['user'].get('id')!=OWNER_ID:
         return None
     body=comment.get('body')
     if not isinstance(body,str) or len(body)>MAX_BODY: return None
@@ -186,7 +186,7 @@ def diagnostics(kind,root):
             raise AgentError('WRONG_SOURCE_REMOTE')
         head=git('rev-parse','HEAD').decode().strip()
         if not re.fullmatch(r'[0-9a-f]{40}',head): raise AgentError('BAD_HEAD')
-        return {'code':'GIT_STATUS_OK','head':head,'dirty':bool(git('status','--porcelain=v1','--untracked-files=normal'))}
+        return {'code':'GIT_STATUS_OK','head':head,'dirty':bool(git('status','--porcelain=v1','--untracked-files=normal','--ignore-submodules=all'))}
     raise AgentError('TASK_NOT_ALLOWED')
 
 def flush(journal,remote,limit=20):
@@ -211,7 +211,7 @@ def flush(journal,remote,limit=20):
 def serve(root,home,interval,once):
     with exclusive(home/'agent.lock'):
         journal=Journal(home/'journal.sqlite3')
-        remote=GitHub(root); online=False; verified=False; heartbeat=0.0
+        remote=GitHub(root); online=False; verified=False; heartbeat=0.0; waiting=False; success=False
         try:
             journal.recover()
             with journal.db: journal.event('AGENT_STARTED')
@@ -221,7 +221,7 @@ def serve(root,home,interval,once):
                     if not verified: remote.verify(); verified=True
                     if not online:
                         with journal.db: journal.event('CONNECTED')
-                        online=True
+                        online=True; waiting=False
                     if time.monotonic()-heartbeat>=300 or heartbeat==0:
                         with journal.db: journal.event('HEARTBEAT')
                         heartbeat=time.monotonic()
@@ -237,12 +237,14 @@ def serve(root,home,interval,once):
                             journal.transition(task,'FAIL',{'code':'DIAGNOSTIC_FAILED'})
                         flush(journal,remote)
                     flush(journal,remote)
+                    success=True
                 except (AgentError,OSError,ValueError,subprocess.SubprocessError):
+                    success=False
                     if online or verified:
                         with journal.db: journal.event('DISCONNECTED',detail={'code':'GITHUB_UNAVAILABLE'})
-                    elif heartbeat==0:
+                    elif not waiting:
                         with journal.db: journal.event('WAITING_CONNECTION',detail={'code':'GITHUB_AUTH_OR_NETWORK'})
-                        heartbeat=time.monotonic()
+                    waiting=True
                     online=False;verified=False
                 if once: break
                 time.sleep(interval if online else max(interval,60))
@@ -254,6 +256,7 @@ def serve(root,home,interval,once):
                 try: flush(journal,remote)
                 except (AgentError,OSError,ValueError,subprocess.SubprocessError): pass
             journal.close()
+        return success
 
 def monitor(home,watch):
     path=home/'journal.sqlite3'
@@ -279,7 +282,7 @@ def main():
             if os.name!='nt' or sys.version_info[:2]!=(3,12) or struct.calcsize('P')!=8:
                 raise AgentError('WINDOWS_PYTHON_312_X64_REQUIRED')
             if not 15<=args.interval<=300: raise AgentError('INTERVAL_OUT_OF_RANGE')
-            serve(args.root.resolve(),home,args.interval,args.mode=='once')
+            if not serve(args.root.resolve(),home,args.interval,args.mode=='once'): return 1
     except KeyboardInterrupt: pass
     except AgentError as exc: print('SYNC_BLOCKED',str(exc));return 1
     return 0
