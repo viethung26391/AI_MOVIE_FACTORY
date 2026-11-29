@@ -13,6 +13,10 @@ TASK_CAPABILITIES={
     'SCREENPLAY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCRIPT_DOCTOR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SHOT_DIRECTION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    # Text planning/advice, not a claim of media inspection or final artistic EDL.
+    'FACT_REPAIR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'MUSIC_SPOTTING':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'MIX_GAIN':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'VIDEO_GENERATION':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},
     'MEDIA_QC':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},
     'FINAL_EDL':{'kind':'MUSE_MEDIA','providers':{'MUSE'}},

@@ -77,13 +77,19 @@ class GeminiTextAdapter:
     def _text_only(value,key=''):
         if isinstance(value,dict):
             for k,v in value.items():
-                name=str(k).lower()
-                if name in ('image','video','audio','media','data','inline_data','file_data','parts','attachments','contents'):
+                if not isinstance(k,str):raise AdapterError('Gemini TEXT ONLY violation')
+                name=k.lower().replace('-','_')
+                if name in ('image','video','audio','media','data','inline_data','inlinedata','file_data','filedata','file_uri','fileuri','parts','attachments','contents'):
                     raise AdapterError('Gemini TEXT ONLY violation')
                 GeminiTextAdapter._text_only(v,name)
-        elif isinstance(value,list):
+        elif isinstance(value,(list,tuple)):
             for v in value:GeminiTextAdapter._text_only(v,key)
-        elif isinstance(value,(bytes,bytearray)):raise AdapterError('Gemini TEXT ONLY violation')
+        elif isinstance(value,str):
+            import re
+            if re.search(r'(?i)data:\s*(?:image|video|audio)/|data:\s*application/octet-stream',value):
+                raise AdapterError('Gemini TEXT ONLY violation')
+        elif value is not None and not isinstance(value,(bool,int,float)):
+            raise AdapterError('Gemini TEXT ONLY violation')
     def generate_json(self,task,context,request_id=''):
         from .hf16_ai_router import authorize_task
         authorize_task(self.policy,task,'GEMINI',enabled_providers=self.enabled_providers)

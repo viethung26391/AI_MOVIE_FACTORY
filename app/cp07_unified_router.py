@@ -78,6 +78,7 @@ class TextEndpoint:
     model_id: str
     ready: Callable[[], bool]
     run: Callable[[str, dict, str], dict]
+    validate_plan: Callable[[dict], None] | None = None
 
 
 class UnifiedTextRouter:
@@ -141,6 +142,8 @@ class UnifiedTextRouter:
                     rec['decisions'].append({'provider': provider, 'reason': 'NOT_CONFIGURED'})
                     link.save(receipt, rec)
                     continue
+                if endpoint.validate_plan is not None:
+                    endpoint.validate_plan(plan)
                 # Gemini must remain text-only; the adapter still performs its own gate.
                 if provider == 'GEMINI':
                     from .ai_provider_adapters import GeminiTextAdapter
