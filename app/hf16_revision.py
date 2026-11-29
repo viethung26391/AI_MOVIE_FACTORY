@@ -136,7 +136,7 @@ def _create_locked(store,snap,report,indices,note,gpt,collaboration=None):
         ctx['collaboration']=collaboration({'identity':snap['identity'],'scope_scenes':scope,'user_note':note,'selected_findings':selected,'screenplay':snap['screenplay'],'plan':snap['plan'],'facts':e.get('facts',[])})
     from .cp07_revision_bridge import BoundRevisionClient
     if isinstance(gpt,BoundRevisionClient):
-        instruction=instruction.replace('GPT is final creative authority, Muse advice is not approval or capability evidence.',
+        instruction=instruction.replace('Use only Muse.','Use only the selected creative specialist.').replace('GPT is final creative authority, Muse advice is not approval or capability evidence.',
             'The selected creative specialist is responsible for this candidate; advisory input is not approval or capability evidence.')
     response=gpt.run('SCREENPLAY_REVISION',ctx,instruction)
     return persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra={'skill_delivery':getattr(gpt,'last_skill_delivery',{}),'skill_audit':getattr(gpt,'last_skill_audit',[]),'collaboration':ctx.get('collaboration',{'mode':'FAST'})})
@@ -164,14 +164,24 @@ def persist_candidate(store,snap,docs,scope,indices,target,response,e,gpt,extra=
         audit=research.audit(raw,pack,gpt,root) if audited is None else audited(raw,pack,root)
     receipt={'schema':SCHEMA,'identity':snap['identity'],'parent_sha256':review.digest(snap),'parent_documents_sha256':digest(docs),'response':response,'scope_scenes':scope,'selected_findings':indices,'target_ms':target,'candidate_sha256':link.sha(raw),'audit':audit,'budget':budget,'diff':diff(snap,docs,p,newdocs),'status':'CANDIDATE_NOT_APPROVED'}
     receipt['creative_provider']=provider
+    if isinstance(gpt,BoundRevisionClient):
+        receipt['unified_task_id']='REV_'+gpt.key+'_CREATE'
+        receipt['unified_policy']=gpt.endpoint.policy
     if extra:receipt.update(extra)
     link.save(root/'candidate.json',receipt);return root/'candidate.json',receipt
 
-def apply(store,path):
+def apply(store,path,*,runtime=None):
     path=Path(path).resolve();rec=link.load(path);ident=rec['identity'];pid=ident['project_id'];root=(store.path.parent/'hf16'/pid/'revisions').resolve()
     require(root in path.parents and path.name=='candidate.json' and path.parent.name==digest(rec['response']),'Wrong candidate path')
-    from .cp07_studio_candidate import assert_legacy_allowed
-    assert_legacy_allowed(store.path.parent,pid)
+    from .cp07_studio_candidate import owner_path,bound_runtime
+    transition=None
+    if owner_path(store.path.parent,pid).exists():
+        from .cp07_revision_chain import verify_chain,verify_receipt,transition_for
+        rt=bound_runtime(store.path.parent,pid,runtime)
+        verify_chain(store,pid)
+        verify_receipt(store,pid,path,rec)
+        transition=transition_for(store,pid,'APPLY',path,ident['current_revision'])
+    elif runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
     snap=review.snapshot(store,pid,ident['proposal_id']);ensure_available(store,snap);require(review.digest(snap)==rec['parent_sha256'] and snap['identity']==ident,'Stale candidate')
     old_docs=original_docs(store,pid,ident['proposal_id']);require(digest(old_docs)==rec['parent_documents_sha256'],'Source documents changed')
     p,docs,_=validate_candidate(snap,old_docs,rec['scope_scenes'],rec['response'],rec['target_ms']);raw=(path.parent/'candidate.zip').read_bytes();require(link.sha(raw)==rec['candidate_sha256'],'Candidate package changed')
@@ -181,9 +191,9 @@ def apply(store,path):
     if e.get('status')=='EVIDENCE_READY':
         require(audit.get('state')=='AI_REVIEWED_PASS' and audit.get('result_sha256')==rec['candidate_sha256'] and audit.get('evidence_sha256')==e['pack_sha256'] and audit.get('review',{}).get('pass') is True and audit['review'].get('coverage_complete') is True and audit['review'].get('unsupported')==[],'Candidate needs matching Fact Audit')
     else:require(e.get('status')=='NOT_REQUIRED' and audit.get('state')=='NOT_REQUIRED','Missing verified evidence; cannot apply')
-    return commit(store,snap,p,docs,rec['candidate_sha256'],path)
+    return commit(store,snap,p,docs,rec['candidate_sha256'],path,transition=transition)
 
-def commit(store,snap,p,docs,package_hash,receipt_path):
+def commit(store,snap,p,docs,package_hash,receipt_path,*,transition=None):
     pid=ensure_available(store,snap);old=snap['plan'];slot_by={s['asset_key']:s for s in native.rows(store,pid)};owners={}
     for x in old['asset_slots']:
         s=slot_by[x['asset_key']];require(s['owner_type']==x['owner_type'] and s['role']==x['role'],'Slot identity changed');key=x['owner_key'];require(key not in owners or owners[key]==s['owner_id'],'Owner mapping conflict');owners[key]=s['owner_id']
@@ -198,6 +208,7 @@ def commit(store,snap,p,docs,package_hash,receipt_path):
     prop='PROP_'+uuid.uuid4().hex[:12].upper();dest=store.path.parent/'packages'/'incoming'/pid/('REV_'+prop);dest.mkdir(parents=True,exist_ok=False)
     for n,v in docs.items():f=dest/n;f.parent.mkdir(parents=True,exist_ok=True);f.write_text(v,encoding='utf-8',newline='')
     plan=copy.deepcopy(p);jobs=json.loads(docs['production/image_jobs.json'])['jobs'];plan['_native_jobs']=jobs;plan['_production_source']={'staging_dir':str(dest),'version':'3.0','package_file_sha256':package_hash};plan['_hf16_revision_parent']=snap['identity']['proposal_id'];plan['_hf16_revision_receipt']=str(receipt_path)
+    if transition is not None:plan['_cp07_revision_transition']=transition
     try:
         with store.transaction():
             store.db.execute('BEGIN IMMEDIATE');ensure_available(store,snap)
@@ -222,9 +233,13 @@ def commit(store,snap,p,docs,package_hash,receipt_path):
         raise
     return prop
 
-def rollback(store,pid,prop):
-    from .cp07_studio_candidate import assert_legacy_allowed
-    assert_legacy_allowed(store.path.parent,pid)
+def rollback(store,pid,prop,*,runtime=None):
+    from .cp07_studio_candidate import owner_path,bound_runtime
+    candidate=owner_path(store.path.parent,pid).exists()
+    if candidate:
+        from .cp07_revision_chain import verify_chain,transition_for
+        bound_runtime(store.path.parent,pid,runtime);verify_chain(store,pid)
+    elif runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
     current=review.snapshot(store,pid,prop);ensure_available(store,current)
     row=store.one('SELECT data FROM proposals WHERE project_id=? AND id=?',(pid,prop));data=json.loads(row['data'])
     oldprop=data.get('_hf16_revision_parent');path=Path(data.get('_hf16_revision_receipt','')).resolve();root=(store.path.parent/'hf16'/pid/'revisions').resolve()
@@ -234,7 +249,8 @@ def rollback(store,pid,prop):
     docs=original_docs(store,pid,oldprop);require(digest(docs)==rec['parent_documents_sha256'],'Historical documents changed')
     checked,newdocs,_=validate_candidate(prior,docs,rec['scope_scenes'],rec['response'],rec['target_ms']);require(checked==current['plan'] and newdocs==original_docs(store,pid,prop),'Current version differs from candidate')
     prev=json.loads(store.one('SELECT data FROM proposals WHERE id=?',(oldprop,))['data']);h=prev['_production_source']['package_file_sha256']
-    return commit(store,current,prior['plan'],docs,h,path)
+    transition=transition_for(store,pid,'ROLLBACK',path,current['identity']['current_revision']) if candidate else None
+    return commit(store,current,prior['plan'],docs,h,path,transition=transition)
 
 
 def repair_candidate(store,path,gpt):

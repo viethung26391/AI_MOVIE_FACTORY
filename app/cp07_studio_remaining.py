@@ -26,10 +26,12 @@ def revision_preview(store,pid,runtime,snap,report,indices,note):
         raise RouteError('CP07_REVISION_ORIGINAL_IMPORT_REQUIRED')
     # No silent downgrade of the selected creative level.
     if rt.policy['creativity']!='FAST':raise RouteError('CP07_REVISION_COLLABORATION_PENDING · PRO/MAX chưa được tích hợp sửa kịch bản.')
+    from .cp07_revision_chain import verify_chain
+    verify_chain(store,pid)
     return rev.create(store,snap,report,indices,note,rt.revision())
 
 
-def mix_current(store,pid,ep,runtime,rec,notify=lambda _:None,*,permission=False):
+def mix_current(store,pid,ep,runtime,rec,notify=lambda _:None,*,permission=False,stop=None):
     from . import hf16_fix01j as j,hf15_auto as a
     rt=authorize_production(store,pid,runtime,'film')
     if permission is not True:raise RouteError('POST_INTERNAL_PREVIEW_PERMISSION_REQUIRED')
@@ -43,6 +45,7 @@ def mix_current(store,pid,ep,runtime,rec,notify=lambda _:None,*,permission=False
         file_sha256(rec['picture'])!=rec['sha256']):
         raise RouteError('CP07_CURRENT_SCRIPT_FIRST_DRAFT_REQUIRED')
     root=rt.home/'hf16'/pid/'post_pilot'/rec['sha256']
-    media=a.MuseTransport(rt.muse_transport.client.fork(),scope=pid+'/'+ep+'/CP07_MUSIC')
+    kwargs={'stop':stop} if stop is not None else {}
+    media=a.MuseTransport(rt.muse_transport.client.fork(),scope=pid+'/'+ep+'/CP07_MUSIC',**kwargs)
     try:return a.mix_auto(rec,media,rt.post(internal_preview=True),root,notify)
     finally:media.client.session.close()

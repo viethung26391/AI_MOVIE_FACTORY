@@ -135,7 +135,11 @@ class Screenplay(QWidget):
             self.st.gpt_panel.ready()
             if not self.candidate_path:raise ValueError('Chưa có bản sửa đã kiểm định để đọc diff')
             if not self.st.confirm('Áp dụng bản sửa đã đọc vào dự án chưa duyệt/chưa sản xuất? Tạo proposal lịch sử mới, giữ ID Scene/Shot, không duyệt hoặc chạy Muse.'):return
-            prop=rev.apply(self.st.store,self.candidate_path);self.refresh(force=True);self.st.info('Đã áp dụng bản sửa '+prop+' · chưa duyệt')
+            from filelock import FileLock
+            pid=self.st.require_pid();rt=self.st.gpt_panel.cp07_sessions.get(pid)
+            with FileLock(str(self.st.store.path.parent/'r8_production.lock'),timeout=0):
+                prop=rev.apply(self.st.store,self.candidate_path,runtime=rt)
+            self.refresh(force=True);self.st.info('Đã áp dụng bản sửa '+prop+' · chưa duyệt')
         self.st.safe(act)
     def rollback_revision(self):
         def act():
@@ -143,7 +147,11 @@ class Screenplay(QWidget):
             self.st.gpt_panel.ready()
             if not self.current:raise ValueError('Chọn bản sửa hiện tại')
             if not self.st.confirm('Khôi phục nội dung bản trước thành revision mới? Chỉ khi chưa duyệt/chưa sản xuất và chưa thay đổi kể từ lúc áp dụng.'):return
-            prop=rev.rollback(self.st.store,self.st.require_pid(),self.current[0]);self.refresh(force=True);self.st.info('Đã khôi phục thành '+prop+' · chưa duyệt')
+            from filelock import FileLock
+            pid=self.st.require_pid();rt=self.st.gpt_panel.cp07_sessions.get(pid)
+            with FileLock(str(self.st.store.path.parent/'r8_production.lock'),timeout=0):
+                prop=rev.rollback(self.st.store,pid,self.current[0],runtime=rt)
+            self.refresh(force=True);self.st.info('Đã khôi phục thành '+prop+' · chưa duyệt')
         self.st.safe(act)
     def approve_script(self):
         def act():

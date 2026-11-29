@@ -102,6 +102,7 @@ class Engine:
                 if not allow_refs:raise ValueError('CP07_REQUIRES_MUSE_MEDIA_QC')
                 direction_gpt=runtime.direction();post_endpoint=runtime.post()
         elif production_runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
+        self.production_runtime=production_runtime
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
         self.post_endpoint=post_endpoint
         if post_endpoint is not None:
@@ -1018,6 +1019,13 @@ class Engine:
                         rec=auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x),unified=True,shot_reviews=reviews) if unified else auto_edit(self.store,self.pid,ep,client,lambda x:self.activity('MUSE_EDIT',ep,detail=x))
                     if 'cp07_post_review' in rec:self.state.setdefault('cp07_post_reviews',{})[ep]=rec['cp07_post_review']
                     drafts[ep]={'path':rec['picture'],'sha256':rec['sha256'],'review':rec['muse_review']['status'],'completion':rec.get('completion'),'notes':len(rec.get('p1_notes',[])),'warnings':rec.get('warnings',[]),'burned_subtitles':rec.get('burned_subtitles',{})}
+                    if self.production_runtime is not None and p1cfg.get('cp07_auto_music_preview'):
+                        from .cp07_unattended_music import finish_music
+                        music=finish_music(self,ep,rec)
+                        drafts[ep]['music']=music
+                        if music['state']!='INTERNAL_PREVIEW_READY':
+                            drafts[ep]['warnings']=list(drafts[ep]['warnings'])+['Nhạc chưa hoàn tất; giữ bản dựng hình. Xem CP07 music NOTE.']
+                            drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                     if rec['muse_review']['status']!='PASS' and rec.get('completion')!='COMPLETE_WITH_NOTES':problems.append(ep+' — Muse yêu cầu sửa bản dựng')
                 except Exception as ex:problems.append(ep+' — '+clean_progress_detail(ex)[:250])
             self.state['fix01j_drafts']=drafts

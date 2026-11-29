@@ -8,7 +8,7 @@ from . import dialogue_r7 as dr
 from .media import file_sha256, probe_media
 from .gpt_gateway_link import save, load
 
-DEFAULT={'enabled':False,'vi':15,'en':10,'pace':4,'dialogue_density':70,'vi_model':'','en_model':'','cross_model':'','auto_muse_qc':True,'shot_expansion':True,'burn_subtitles':True,'qc_mode':'DOUBLE','unattended':True}
+DEFAULT={'enabled':False,'vi':15,'en':10,'pace':4,'dialogue_density':70,'vi_model':'','en_model':'','cross_model':'','auto_muse_qc':True,'shot_expansion':True,'burn_subtitles':True,'qc_mode':'DOUBLE','unattended':True,'cp07_auto_music_preview':False}
 KEEP={'SCRIPTED_SILENCE','DRAMATIC_PAUSE','ACTION','NATURAL_PAUSE','SPEECH','ESSENTIAL_VISUAL','UNCERTAIN'}
 CUT={'EXCESS_SILENCE','UNSCRIPTED_DEAD_AIR','EXCESS_ACTION'}
 ID=re.compile(r'[A-Za-z0-9_-]{1,120}\Z')
@@ -22,7 +22,7 @@ def settings(home,pid):
     out=DEFAULT|{k:v for k,v in raw.items() if k in DEFAULT}
     for k,lo,hi in [('vi',0,50),('en',0,50),('pace',1,5),('dialogue_density',0,100)]:
         if type(out[k]) is not int or not lo<=out[k]<=hi:raise ValueError('Invalid setting: '+k)
-    for k in ('enabled','auto_muse_qc','shot_expansion','burn_subtitles','unattended'):
+    for k in ('enabled','auto_muse_qc','shot_expansion','burn_subtitles','unattended','cp07_auto_music_preview'):
         if type(out[k]) is not bool:raise ValueError('Invalid setting: '+k)
     for k in ('vi_model','en_model','cross_model'):
         if not isinstance(out[k],str):raise ValueError('Invalid model path')
@@ -36,7 +36,7 @@ def configure(home,pid,values):
         if type(new[k]) is not int or not lo<=new[k]<=hi:raise ValueError('Invalid setting: '+k)
     for k in ('vi_model','en_model','cross_model'):
         if not isinstance(new[k],str):raise ValueError('Invalid model path')
-    for k in ('enabled','auto_muse_qc','shot_expansion','burn_subtitles','unattended'):
+    for k in ('enabled','auto_muse_qc','shot_expansion','burn_subtitles','unattended','cp07_auto_music_preview'):
         if type(new[k]) is not bool:raise ValueError('Invalid setting: '+k)
     if new['qc_mode'] not in ('DOUBLE','SMART'):raise ValueError('Invalid QC mode')
     save(p,{k:new[k] for k in DEFAULT});return new

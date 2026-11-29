@@ -157,13 +157,8 @@ def authorize_production(store,pid,runtime,mode):
     owner,rec=verified_draft(home,pid)
     if mode not in ('master','film'):raise RouteError('CP07_PRODUCTION_MODE_UNSUPPORTED')
     if rec['state']!='IMPORTED':raise RouteError('CP07_IMPORT_REQUIRED')
-    import json
-    rows=store.many("SELECT id,data,request_id FROM proposals WHERE project_id=? AND status='APPLIED'",(pid,))
-    if len(rows)!=1 or rows[0]['request_id']!=owner['request_id']:
-        raise RouteError('CP07_APPLIED_PROPOSAL_MISMATCH')
-    src=json.loads(rows[0]['data']).get('_production_source',{})
-    if src.get('package_file_sha256')!=rec['result_sha256']:
-        raise RouteError('CP07_APPLIED_PACKAGE_HASH')
+    from .cp07_revision_chain import verify_chain
+    verify_chain(store,pid)
     if not script_approval(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
     if mode=='film':
         cfg=settings(home,pid)

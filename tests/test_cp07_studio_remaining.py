@@ -26,6 +26,16 @@ def test_candidate_evidence_and_revision_preview(tmp_path,candidate,monkeypatch)
     assert revision_preview(db,pid,rt,snap,report,[0],'fixture')==(path,out) and len(calls)==1
     with pytest.raises(ValueError,match='OWNS_PROJECT'):rev.apply(db,path)
     assert db.project(pid)['revision']==snap['identity']['current_revision']
+    new=rev.apply(db,path,runtime=rt)
+    from app.cp07_revision_chain import verify_chain
+    from app.cp07_studio_candidate import authorize_production
+    assert verify_chain(db,pid)==new
+    assert db.project(pid)['revision']==snap['identity']['current_revision']+1
+    rolled=rev.rollback(db,pid,new,runtime=rt)
+    assert verify_chain(db,pid)==rolled
+    assert rev.original_docs(db,pid,rolled)==old
+    approve(db,pid,rolled)
+    assert authorize_production(db,pid,rt,'master') is rt
 
 def test_wrong_evidence_request_rejected(tmp_path,candidate):
     db,pid,rt,rec=candidate

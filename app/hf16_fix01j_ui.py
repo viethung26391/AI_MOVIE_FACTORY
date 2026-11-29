@@ -6,7 +6,7 @@ from .hf16_fix01j import settings,configure
 def dialog(st):
     readonly=bool(st.r8.busy() or st.workers)
     pid=st.require_pid();home=st.store.path.parent;cfg=settings(home,pid);d=QDialog(st);d.setWindowTitle('FIX01J · QC lời thoại / nhịp phim');f=QFormLayout(d);widgets={}
-    for k,title in [('enabled','Bật FIX01J QC cho dự án'),('auto_muse_qc','Muse kiểm định MP4 thật (không gọi GPT)'),('shot_expansion','Gấp đôi Shot nguồn, thành phẩm 100–200% (REQUEST mới)'),('burn_subtitles','Xuất bản nháp có phụ đề sau Muse QC'),('unattended','Tự tiếp tục sản xuất (PASS_WITH_NOTE khi QC chưa hoàn hảo)')]:
+    for k,title in [('enabled','Bật FIX01J QC cho dự án'),('auto_muse_qc','Muse kiểm định MP4 thật (không gọi GPT)'),('shot_expansion','Gấp đôi Shot nguồn, thành phẩm 100–200% (REQUEST mới)'),('burn_subtitles','Xuất bản nháp có phụ đề sau Muse QC'),('unattended','Tự tiếp tục sản xuất (PASS_WITH_NOTE khi QC chưa hoàn hảo)'),('cp07_auto_music_preview','CP07 tự phối nhạc — cho phép sử dụng nhạc thử nội bộ, chưa duyệt phát hành')]:
         w=QCheckBox();w.setChecked(cfg[k]);f.addRow(title,w);widgets[k]=w
     q=QComboBox();q.addItem('DOUBLE CHECK — mặc định','DOUBLE');q.addItem('SMART CHECK — local PASS bỏ qua Muse WAV','SMART');q.setCurrentIndex(q.findData(cfg['qc_mode']));f.addRow('Chế độ QC âm thanh',q);widgets['qc_mode']=q
     for k,title,lo,hi in [('vi','Sai lệch Việt (% WER đơn vị cách dấu cách)',0,50),('en','Sai lệch Anh (% WER)',0,50),('pace','Nhịp phim (1 chậm – 5 nhanh)',1,5),('dialogue_density','Mục tiêu thoại toàn phim (%)',0,100)]:
