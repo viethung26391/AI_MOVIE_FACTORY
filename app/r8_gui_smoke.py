@@ -60,7 +60,12 @@ def main():
                 assert '40s nguồn' in creative.summary.text(),creative.summary.text()
                 creative.reserve.setValue(100);app.processEvents()
                 assert creative.bar.maximum()==60,creative.summary.text()
-                shell.go(7);app.processEvents();assert shell.stack.currentWidget() is shell.editor;assert shell.editor.timeline.isVisible();assert shell.editor.plan.isHidden() or not shell.editor.plan.isVisible()
+                shell.go(7);app.processEvents()
+                # The stack contains the QScrollArea, not its embedded Editor.
+                assert shell.stack.currentWidget() is shell.editor_scroll
+                assert shell.editor_scroll.widget() is shell.editor
+                assert shell.editor.isVisible() and shell.editor.timeline.isVisible()
+                assert not shell.editor.plan.isVisible()
                 shell.go(10);app.processEvents();assert shell.stack.currentIndex()==4
                 shell.go(11);app.processEvents();assert shell.stack.currentIndex()==5
                 st.muse_token.setText('TEST');st.muse_browser_confirm.setChecked(True)
