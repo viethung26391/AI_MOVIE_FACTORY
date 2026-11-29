@@ -173,6 +173,9 @@ class DirectionJournal:
     def run(self,ctx,gpt,notify=lambda x:None,stop=lambda:False):
         key=ctx['input_sha256'];folder=self.root/ctx['project_id']/ctx['shot_id']/key;folder.mkdir(parents=True,exist_ok=True)
         with FileLock(str(folder/'direction.lock'),timeout=0):
+            from .cp07_direction_bridge import DirectionEndpointRouter, bind_direction
+            unified=isinstance(gpt,DirectionEndpointRouter)
+            bind_direction(folder,ctx,self.rows(key),gpt if unified else None)
             save(folder/'input.json',ctx)
             binding={k:getattr(gpt,k,None) for k in ('account','model','effort','pid')}
             binding_path=folder/'gpt_binding.json'
@@ -200,7 +203,10 @@ class DirectionJournal:
                 if not prior:self.start(ctx,attempt)
                 notify(f"{ctx['shot_id']} · AI {'chỉ đạo' if attempt==0 else 'sửa '+str(attempt)+'/5'}")
                 # GPTTransport uses the deterministic request key; restart polls same job.
-                try:obj=gpt.run(task,payload,INSTRUCTION+'\n'+continuity.INSTRUCTION+('\nCorrect every listed finding; preserve all locked input.' if attempt else ''))
+                try:
+                    instruction=INSTRUCTION+'\n'+continuity.INSTRUCTION+('\nCorrect every listed finding; preserve all locked input.' if attempt else '')
+                    if unified:obj=gpt.run_attempt(task,payload,instruction,new_attempt=prior is None)
+                    else:obj=gpt.run(task,payload,instruction)
                 except Exception as ex:
                     from .hf16_ai_router import MuseRefused
                     if isinstance(ex,MuseRefused):

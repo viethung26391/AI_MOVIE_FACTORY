@@ -13,6 +13,7 @@ TASK_CAPABILITIES={
     'SCREENPLAY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCRIPT_DOCTOR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SHOT_DIRECTION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'DIRECTION_FIX':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     # Text planning/advice, not a claim of media inspection or final artistic EDL.
     'FACT_REPAIR':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'MUSIC_SPOTTING':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
@@ -172,6 +173,7 @@ class Router:
         p=self.folder/('route_'+hash_obj({'task':task,'context':context,'instruction':instruction})+'.json')
         with FileLock(str(p)+'.lock',timeout=0):
             from .cp07_legacy_receipts import read_route
+            if p.with_suffix('.unified-owner').exists():raise ValueError('UNIFIED_DIRECTION_OWNER_NO_LEGACY_SEND')
             prior=read_route(p) if p.exists() else {}
             if prior.get('state')=='REFUSED':
                 raise MuseRefused(prior['job_id'],prior['response'])
