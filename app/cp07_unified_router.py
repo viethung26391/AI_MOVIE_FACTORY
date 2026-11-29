@@ -79,6 +79,7 @@ class TextEndpoint:
     ready: Callable[[], bool]
     run: Callable[[str, dict, str], dict]
     validate_plan: Callable[[dict], None] | None = None
+    run_with_id: Callable[[str, str, dict, str], dict] | None = None
 
 
 class UnifiedTextRouter:
@@ -160,7 +161,8 @@ class UnifiedTextRouter:
                            connection_id=endpoint.connection_id, model_id=endpoint.model_id)
                 link.save(receipt, rec)
                 try:
-                    value = endpoint.run(plan['task'], context, instruction)
+                    value = (endpoint.run_with_id(task_id,plan['task'],context,instruction)
+                             if endpoint.run_with_id is not None else endpoint.run(plan['task'], context, instruction))
                     if not isinstance(value, dict):
                         raise RouteError('INVALID_JSON_RESULT')
                     checksum = digest(value)

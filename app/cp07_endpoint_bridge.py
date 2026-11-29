@@ -21,7 +21,7 @@ def gateway_endpoint(provider, connection_id, transport, *, ready):
     return TextEndpoint(provider, connection_id, transport.model, ready, transport.run)
 
 
-def direct_endpoint(adapter, connection_id, *, ready):
+def direct_endpoint(adapter, connection_id, *, ready, envelope=None):
     """Bind a direct adapter to exactly its configured production policy."""
     if not isinstance(adapter, (ClaudeTextAdapter, GeminiTextAdapter)):
         raise RouteError('INVALID_DIRECT_ENDPOINT')
@@ -32,12 +32,13 @@ def direct_endpoint(adapter, connection_id, *, ready):
     mode = adapter.policy
     selected = production_allowlist(mode, adapter.enabled_providers)
     provider = adapter.provider
+    model=adapter.model;transport=adapter.transport
     if provider not in selected:
         raise RouteError('PROVIDER_NOT_ALLOWED_BY_MODE')
 
     def validate_plan(plan):
         # A mutable adapter must not drift from the bound connection policy.
-        if (adapter.policy != mode or adapter.provider != provider or
+        if (adapter.policy != mode or adapter.provider != provider or adapter.model!=model or adapter.transport is not transport or
                 production_allowlist(adapter.policy, adapter.enabled_providers) != selected or
                 plan['mode'] != mode or set(plan['selected']) != selected):
             raise RouteError('ENDPOINT_POLICY_MISMATCH')
@@ -45,10 +46,14 @@ def direct_endpoint(adapter, connection_id, *, ready):
 
     def invoke(task, context, instruction):
         # No creative rewrite; preserve the complete original instruction and context.
-        return adapter.generate_json(task, {'instruction': instruction, 'context': context})
+        return adapter.generate_json(task, {'instruction': instruction, 'context': context} if envelope is None else envelope(task,context,instruction))
+
+    def invoke_with_id(task_id,task,context,instruction):
+        payload={'instruction':instruction,'context':context} if envelope is None else envelope(task,context,instruction)
+        return adapter.generate_json(task,payload,request_id=task_id)
 
     def available():
         # Never call a disabled direct transport.
         return False if adapter.transport is None else ready()
 
-    return TextEndpoint(provider, connection_id, adapter.model, available, invoke, validate_plan)
+    return TextEndpoint(provider, connection_id, model, available, invoke, validate_plan, invoke_with_id)
