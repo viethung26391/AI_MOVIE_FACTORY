@@ -40,7 +40,7 @@ def test_shared_account_quota_cannot_multiply_by_keys(tmp_path):
     assert p.snapshot()['groups']['C1']['usage']['rpm']==1
 
 def test_token_accounting_and_windows(tmp_path):
-    now=[100000];c=cfg();c['providers']['CLAUDE']['limits'].update(tpm=100,tpd=150)
+    now=[100000];c=cfg();c['providers']['CLAUDE'].update(tpm=100,tpd=150)
     p=pool(tmp_path,c,lambda:now[0]);a=reserve(p,1,tokens=100)
     assert reserve(p,2,tokens=1) is None
     p.transition(a['lease_id'],'SEND_CLAIMED');p.transition(a['lease_id'],'COMPLETED',actual_tokens=80)
@@ -81,7 +81,7 @@ def test_mode_and_media_guard(tmp_path):
     assert all(v['usage']['rpm']==0 for v in p.snapshot()['providers'].values())
 
 def test_concurrent_admission_across_instances(tmp_path):
-    c=cfg();c['providers']['CLAUDE']['limits']['concurrency']=1
+    c=cfg();c['providers']['CLAUDE']['concurrency']=1
     p=pool(tmp_path,c)
     def work(i):return reserve(DirectApiPool(tmp_path,c,clock=lambda:100000),i,pid='P'+str(i))
     with ThreadPoolExecutor(max_workers=6) as ex:results=list(ex.map(work,range(12)))
@@ -90,13 +90,13 @@ def test_concurrent_admission_across_instances(tmp_path):
 
 def test_config_drift_and_clock_rollback(tmp_path):
     now=[100000];c=cfg();p=pool(tmp_path,c,lambda:now[0])
-    changed=copy.deepcopy(c);changed['providers']['CLAUDE']['limits']['rpm']=999
+    changed=copy.deepcopy(c);changed['providers']['CLAUDE']['rpm']=999
     with pytest.raises(RouteError,match='CONFIG_CHANGED'):DirectApiPool(tmp_path,changed,clock=lambda:100000)
     now[0]-=1
     with pytest.raises(RouteError,match='CLOCK_ROLLBACK'):reserve(p,1)
 
 def test_actual_over_reservation_counts_and_terminal_guard(tmp_path):
-    c=cfg();c['providers']['CLAUDE']['limits']['tpm']=100
+    c=cfg();c['providers']['CLAUDE']['tpm']=100
     p=pool(tmp_path,c);a=reserve(p,1,tokens=20)
     p.transition(a['lease_id'],'SEND_CLAIMED');p.transition(a['lease_id'],'COMPLETED',actual_tokens=120)
     assert p.snapshot()['providers']['CLAUDE']['usage']['tpm']==120
