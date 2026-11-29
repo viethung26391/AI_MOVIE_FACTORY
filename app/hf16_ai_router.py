@@ -171,7 +171,8 @@ class Router:
     def run(self,task,context,instruction):
         p=self.folder/('route_'+hash_obj({'task':task,'context':context,'instruction':instruction})+'.json')
         with FileLock(str(p)+'.lock',timeout=0):
-            prior=read(p)
+            from .cp07_legacy_receipts import read_route
+            prior=read_route(p) if p.exists() else {}
             if prior.get('state')=='REFUSED':
                 raise MuseRefused(prior['job_id'],prior['response'])
             if prior.get('state')=='COMPLETED' and 'result' in prior:
