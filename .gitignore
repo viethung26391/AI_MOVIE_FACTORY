@@ -55,3 +55,7 @@ EXPORTS/
 **/.claude/settings.local.json
 *.log
 !docs/**/*.log
+
+# Encrypted Windows API vaults and temporary atomic-write files
+*.dpapi
+**/.managed-*
