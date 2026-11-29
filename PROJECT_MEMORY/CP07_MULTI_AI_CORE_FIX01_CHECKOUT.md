@@ -11,3 +11,6 @@ Preserve exact bytes of workflows/ with Git attributes -text. Do not change any 
 Fresh isolated worktree required: changing attributes alone may not rewrite an existing checkout.
 Main and production data unchanged. No API calls.
 Next: run original five test files plus tests/test_cp07_workflow_checkout_integrity.py in a fresh worktree, then full regression before release. Multi-AI routing, pools, and other CP07 work remain pending.
+
+## Second Windows run
+Commit 3cf02e218a24703aaefb244ebd28340803962baf: 53 passed, 3 failed (2.68s). All raw-hash checks passed, including V81; the three original failures no longer occur. The three new failures were in our new test: V84/V85/V86 bundle manifests have version 8.4.0-fix02-preview.3.2 while their immutable Rule Pack is byte-identical to V83 (8.3.0-fix02-preview.3). V86 separately declares workflow_version 8.6. README documents confirm inherited V83 rules and later overlays. The strict runtime loader is intentionally unchanged. Test now verifies exact byte equality, manifest digest, original pack version, overlay manifest version and rule count, rather than treating bundle version as rule-pack version. No workflow content or manifest changed. Third Windows test pending. No production deployment.

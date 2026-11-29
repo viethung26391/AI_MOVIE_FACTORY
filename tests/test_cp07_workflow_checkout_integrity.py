@@ -15,7 +15,22 @@ SKILLS = ("TASK_PROMPTS.md", "MUSE_PLAYBOOK.md", "RULE_CARDS.json",
 
 @pytest.mark.parametrize("version", VERSIONS)
 def test_rule_pack_raw_sha256(version):
-    data, manifest = pack(ROOT / version)
+    root = ROOT / version
+    if version in ("V8", "V81", "V82", "V83"):
+        data, manifest = pack(root)
+    else:
+        # These workflow overlays deliberately retain the immutable V83 pack.
+        # Their manifest version denotes the workflow bundle, not the rule payload.
+        data, provenance = pack(ROOT / "V83")
+        raw = (root / "RULE_PACK.json").read_bytes()
+        manifest = json.loads((root / "PACK_MANIFEST.json").read_text(encoding="utf-8"))
+        assert raw == (ROOT / "V83" / "RULE_PACK.json").read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == manifest["rule_pack_sha256"]
+        assert manifest["rule_pack_sha256"] == provenance["rule_pack_sha256"]
+        assert json.loads(raw)["version"] == provenance["version"]
+        assert manifest["version"] == "8.4.0-fix02-preview.3.2"
+        if version == "V86":
+            assert manifest["workflow_version"] == "8.6"
     assert len(data["rules"]) == manifest["rule_count"]
 
 
