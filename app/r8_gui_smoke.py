@@ -26,10 +26,17 @@ def main():
                 task=json.loads(z.read('task.json'))
             p,docs=demo_r7(task)
             db.apply_proposal(pid,import_result(db,write_package(home/'res.zip',p,docs)))
-        calls=[];lock=threading.Lock();errors=[];old=sys.excepthook;sys.excepthook=lambda t,v,b:errors.append(''.join(traceback.format_exception(t,v,b)))
+        calls=[];pool_calls=[];lock=threading.Lock();errors=[];old=sys.excepthook;sys.excepthook=lambda t,v,b:errors.append(''.join(traceback.format_exception(t,v,b)))
         class Fake:
             def __init__(self,*a,**kw):pass
             def health(self):return {}
+            def accounts(self):
+                pool_calls.append('accounts')
+                return [{'id':'TEST_MUSE_01','enabled':True,'ok':True,'cookie_count':1}]
+            def pool_health(self):
+                pool_calls.append('pool_health')
+                return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[
+                    {'account_id':'TEST_MUSE_01','state':'SESSION_OK_RECORDED','busy':False,'media_health':{}}]}
             def image(self,prompt,**kw):
                 with lock:calls.append(kw);jid='task_test_'+str(len(calls))
                 return {'jobid':jid,'status':'completed','result':{'assets':[{'type':'image','assetId':'/v1/media/'+jid}]}}
@@ -39,7 +46,10 @@ def main():
         def diagnostic():
             if st is None:return {'errors':errors,'calls':len(calls)}
             jobs=st.store.many('SELECT id,shot_id,status,provider_jobid,error FROM muse_jobs WHERE project_id=?',(pid,))
-            return {'errors':errors,'calls':len(calls),'busy':st.r8.busy(),'jobs':jobs}
+            snap=st.r8.snapshot
+            return {'errors':errors,'calls':len(calls),'busy':st.r8.busy(),'jobs':jobs,
+                    'pool_calls':list(pool_calls),'status':snap.get('status'),'message':snap.get('message'),
+                    'pool_view':snap.get('pool_view'),'engine_errors':snap.get('errors',[])}
         def wait(fn,timeout=25):
             wait_until(fn,timeout,details=diagnostic,interval_ms=50)
         st=None
@@ -77,6 +87,8 @@ def main():
                 sheets=[s for s in slots if pro_master.is_sheet(s)]
                 assert len(roots)==2 and len(sheets)==4,diagnostic()
                 assert len(calls)==6,diagnostic()
+                assert 'accounts' in pool_calls and 'pool_health' in pool_calls,diagnostic()
+                assert ws.snapshot.get('pool_view',{}).get('eligible',{}).get('image')==1,diagnostic()
                 jobs=st.store.jobs(pid)
                 assert len(jobs)==6 and all(j['status'].upper()=='DOWNLOADED' for j in jobs),diagnostic()
                 assert {j['shot_id'] for j in jobs}=={s['slot_id'] for s in roots+sheets},diagnostic()
