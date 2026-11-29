@@ -325,6 +325,10 @@ def replay_numeric_rejections(old,pack,project_id):
     accepted,rejected,_=validate_facts(pack['plan'],pack['sources'],{'schema':'HF16_FACT_REVIEW_V1','facts':candidates},advisory=False)
     return accepted,[{'status':'REVALIDATED','review':path.name,'receipt':matched,'review_sha256':link.sha(path.read_bytes()),'accepted_ids':[f['id'] for f in accepted],'rejected':rejected}]
 
+def _research_call(gpt,stage,task,ctx,instruction):
+    stage_runner=getattr(gpt,'run_research_stage',None)
+    return stage_runner(stage,task,ctx,instruction) if callable(stage_runner) else gpt.run(task,ctx,instruction)
+
 def prepare(raw,gpt,folder,notify=lambda s:None,get=fetch,prior_reason='',seed_folder=None):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True);m,ctx=request_data(raw);key=link.sha(raw);receipt=folder/'research_pack.json'
     if receipt.exists():
@@ -344,7 +348,7 @@ def prepare(raw,gpt,folder,notify=lambda s:None,get=fetch,prior_reason='',seed_f
         except (OSError,ValueError,KeyError,TypeError):seed_sources=[];seed_facts=[];seed_errors=[];seed_plan=None;replayed=[];replay_log=[]
     notify('Tool · Kiểm định lại bằng chứng đã lưu' if seed_plan else 'GPT · Lập kế hoạch nghiên cứu');planpath=folder/'research_plan.json'
     status_write(folder,'PLANNING',seed_plan or {},seed_sources,seed_facts,[],seed_errors,0)
-    plan=validate_plan(link.load(planpath) if planpath.exists() else seed_plan or gpt.run('RESEARCH_PLAN',{'request':ctx,'prior_incomplete_reason':prior_reason,'discovery_hints':discovery_hints(ctx)},PLAN_INSTRUCTION),ctx);link.save(planpath,plan)
+    plan=validate_plan(link.load(planpath) if planpath.exists() else seed_plan or _research_call(gpt,'PLAN_INITIAL','RESEARCH_PLAN',{'request':ctx,'prior_incomplete_reason':prior_reason,'discovery_hints':discovery_hints(ctx)},PLAN_INSTRUCTION),ctx);link.save(planpath,plan)
     if not plan['required']:
         pack={'schema':SCHEMA,'project_id':m['project_id'],'request_id':m['request_id'],'base_revision':m['base_revision'],'request_sha256':key,'status':'NOT_REQUIRED','plan':plan,'sources':[],'facts':[],'missing':[],'errors':[]};link.save(receipt,pack);status_write(folder,'NOT_REQUIRED',plan,[],[],[],[],0);return pack
     valid,rej,missing=validate_facts(plan,seed_sources,{'schema':'HF16_FACT_REVIEW_V1','facts':v2.merge_facts(seed_facts,replayed)});sources=seed_sources;errors=seed_errors;rejected=rej;review={};rnd=0
@@ -354,7 +358,7 @@ def prepare(raw,gpt,folder,notify=lambda s:None,get=fetch,prior_reason='',seed_f
         active=plan
         if rnd==2:
             notify('GPT · Nghiên cứu bổ sung chủ đề thiếu');extrapath=folder/'research_extra_plan.json'
-            extra=validate_plan(link.load(extrapath) if extrapath.exists() else gpt.run('RESEARCH_PLAN',{'request':ctx,'original_plan':plan,'missing_topics':missing,'existing_sources':[{'id':s['id'],'title':s['title']} for s in sources],'errors':errors[-30:]},PLAN_INSTRUCTION+' Preserve all topic IDs, scopes, min_facts and study_required from original_plan. Suggest precise sources for missing topics only.'),ctx)
+            extra=validate_plan(link.load(extrapath) if extrapath.exists() else _research_call(gpt,'PLAN_EXTRA','RESEARCH_PLAN',{'request':ctx,'original_plan':plan,'missing_topics':missing,'existing_sources':[{'id':s['id'],'title':s['title']} for s in sources],'errors':errors[-30:]},PLAN_INSTRUCTION+' Preserve all topic IDs, scopes, min_facts and study_required from original_plan. Suggest precise sources for missing topics only.'),ctx)
             require([{k:t[k] for k in ('id','scope','min_facts','study_required')} for t in extra['topics']]==[{k:t[k] for k in ('id','scope','min_facts','study_required')} for t in plan['topics']],'RESEARCH_SCOPE_CHANGED');link.save(extrapath,extra);active=extra
         status_write(folder,'FETCHING',plan,sources,valid,missing,errors,rnd,rejected)
         path=folder/('research_round%d.json'%rnd)
@@ -364,7 +368,7 @@ def prepare(raw,gpt,folder,notify=lambda s:None,get=fetch,prior_reason='',seed_f
         link.save(folder/'research_sources.json',{'sources':sources,'errors':errors})
         status_write(folder,'FACT_CHECK',plan,sources,valid,missing,errors,rnd,rejected);notify('GPT · Đối chiếu bằng chứng')
         reviewpath=folder/('research_review%d.json'%rnd)
-        review=link.load(reviewpath) if reviewpath.exists() else gpt.run('FACT_CHECK',{'plan':plan,'sources':sources,'prior_admitted_facts':valid,'missing_topics':missing},CHECK_INSTRUCTION) if sources else {'schema':'HF16_FACT_REVIEW_V1','facts':[]};link.save(reviewpath,review)
+        review=link.load(reviewpath) if reviewpath.exists() else _research_call(gpt,'FACT_CHECK_R'+str(rnd),'FACT_CHECK',{'plan':plan,'sources':sources,'prior_admitted_facts':valid,'missing_topics':missing},CHECK_INSTRUCTION) if sources else {'schema':'HF16_FACT_REVIEW_V1','facts':[]};link.save(reviewpath,review)
         new,rejected,_=validate_facts(plan,sources,review);valid,reject_merge,missing=validate_facts(plan,sources,{'schema':'HF16_FACT_REVIEW_V1','facts':v2.merge_facts(valid,new)});rejected+=reject_merge
         status_write(folder,'REVIEWED',plan,sources,valid,missing,errors,rnd,rejected)
     pack={'schema':SCHEMA,'project_id':m['project_id'],'request_id':m['request_id'],'base_revision':m['base_revision'],'request_sha256':key,'status':'INSUFFICIENT' if missing else 'EVIDENCE_READY','citation_policy':'ADVISORY_V1','plan':plan,'sources':sources,'facts':valid,'missing':missing,'errors':errors,'rejected':rejected,'review_note':review.get('notes_vi','')}

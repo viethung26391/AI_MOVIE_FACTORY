@@ -71,7 +71,7 @@ def collaborate(client,folder,base_id,raw,pack,notify):
             'muse_proposal':rows,'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}
 
 
-def audit_prepared(client,folder,base_id,raw,pack,notify):
+def audit_prepared(client,folder,base_id,raw,pack,notify,*,stage='AUDIT',report_name='FACT_AUDIT_UNIFIED.json'):
     if pack['status']=='NOT_REQUIRED':
         return {'state':'NOT_REQUIRED','result_sha256':link.sha(raw),'evidence_sha256':research.hash_obj(pack)}
     notify('Unified AI · kiểm định dữ kiện trên gói phim')
@@ -80,8 +80,8 @@ def audit_prepared(client,folder,base_id,raw,pack,notify):
     ctx['draft_sha256']=link.sha(raw)
     ctx['evidence_sha256']=research.hash_obj(pack)
     instruction=research.AUDIT_INSTRUCTION.replace('GPT owns scientific/semantic judgment','The selected AI owns scientific/semantic judgment')
-    value,provider=dispatch_stage(client,folder,base_id,'AUDIT','FACT_AUDIT',ctx,instruction)
+    value,provider=dispatch_stage(client,folder,base_id,stage,'FACT_AUDIT',ctx,instruction)
     report=research.assess_audit(raw,pack,value,ctx)
     report['review_provider']=provider
-    link.save(Path(folder)/'FACT_AUDIT_UNIFIED.json',report)
+    link.save(Path(folder)/report_name,report)
     return report

@@ -15,16 +15,19 @@ OWNER = 'cp07_screenplay_owner.json'
 
 
 def assert_legacy_owner(folder):
-    if (Path(folder)/OWNER).exists():
+    if (Path(folder)/OWNER).exists() or (Path(folder)/'cp07_research_owner.json').exists():
         raise RouteError('UNIFIED_SCREENPLAY_OWNER_NO_LEGACY_SEND')
 
 
 class PreparedScreenplayEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST'):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
         self.policy=normalize(mode,enabled_providers=enabled_providers,priority=priority,creativity=creativity)
+        self.acquire_research=bool(acquire_research)
+        self.auto_fact_repair=bool(auto_fact_repair)
+        self.research_get=research_get
 
 
 def same_documents(a,b,*,ignore_manifest=False):
@@ -59,8 +62,19 @@ def finish_prepared(store,rec,client,notify):
     link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED')
     link.require(all(m[k]==rec[k] for k in ('project_id','request_id','base_revision')),'REQUEST_IDENTITY_MISMATCH')
     link.require(store.project(pid)['revision']==rec['base_revision'] and not store.one('SELECT id FROM proposals WHERE request_id=?',(rid,)),'PROJECT_REVISION_OR_PROPOSAL_CHANGED')
-    # Only a verified existing research pack may enter this pilot.
-    pack=link.load(folder/'research_pack.json')
+    task_id='PKG_'+digest({'request_id':rid,'project_id':pid,'request_sha256':rec['request_sha256']})
+    from .cp07_screenplay_research import acquire_pack, repair_once
+    acquired=False
+    if client.acquire_research:
+        pack=acquire_pack(client,folder,task_id,raw,rec,notify)
+        rec=dict(rec,evidence_sha256=research.hash_obj(pack))
+        acquired=True
+        if pack['status']=='INSUFFICIENT':
+            return dict(rec,state='REVIEW_REQUIRED',validation_error='RESEARCH_INSUFFICIENT')
+    else:
+        if (folder/'cp07_research_owner.json').exists():
+            raise RouteError('RESEARCH_OWNER_REQUIRES_ORIGINAL_POLICY')
+        pack=link.load(folder/'research_pack.json')
     link.require(research.hash_obj(pack)==rec['evidence_sha256'],'EVIDENCE_PACK_CHANGED')
     research.validate_pack(pack,m)
     if pack.get('status') not in ('NOT_REQUIRED','EVIDENCE_READY'):
@@ -69,8 +83,7 @@ def finish_prepared(store,rec,client,notify):
     marker=folder/OWNER
     binding={'schema':'CP07_PREPARED_SCREENPLAY_V1','project_id':pid,'request_id':rid,
              'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
-             'policy':client.policy}
-    task_id='PKG_'+digest({'request_id':rid,'project_id':pid,'request_sha256':rec['request_sha256']})
+             'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
     receipt=client.core.root/(task_id+'.json')
     enriched_path=folder/'UNIFIED_REQUEST_ENRICHED.zip'
     dispatch=folder/'cp07_screenplay_dispatch.json'
@@ -79,6 +92,7 @@ def finish_prepared(store,rec,client,notify):
             raise RouteError('SCREENPLAY_OWNER_OR_POLICY_CHANGED_NO_RESEND')
     else:
         allowed={'REQUEST.zip','research_pack.json','cp07_screenplay.lock'}
+        if acquired:allowed.update({'cp07_research_owner.json','research_acquisition'})
         if receipt.exists() or any(p.name not in allowed for p in folder.iterdir()):
             raise RouteError('SCREENPLAY_EXISTING_ARTIFACTS_RECONCILE')
         link.save(marker,binding)
@@ -134,10 +148,13 @@ def finish_prepared(store,rec,client,notify):
            'result_sha256':link.sha(dest.read_bytes())}
     if check['ok']:
         audit=audit_prepared(client,folder,task_id,dest.read_bytes(),pack,notify)
+    repair_report=None
+    if check['ok'] and client.auto_fact_repair and audit['state']=='REVIEW_REQUIRED' and audit.get('review',{}).get('unsupported'):
+        dest,audit,repair_report=repair_once(store,pid,client,folder,task_id,dest,pack,audit,notify)
     ready=check['ok'] and audit['state'] in ('NOT_REQUIRED','AI_REVIEWED_PASS')
     return dict(rec,state='DRAFT_READY' if ready else 'REVIEW_REQUIRED',
                 validation_error='' if ready else (check['error'] if not check['ok'] else 'FACT_AUDIT_REVIEW_REQUIRED'),
                 result_path=str(dest),result_sha256=link.sha(dest.read_bytes()),
                 creative_provider=provider,routing='CP07_FIX02_P4C2B1',
                 research_version=research.SCHEMA,
-                fact_audit=audit,collaboration=collaboration)
+                fact_audit=audit,collaboration=collaboration,fact_repair=repair_report)
