@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from tools.sync_agent import AgentError,Journal,OWNER_ID,REPORT_ISSUE,parse_comment,flush,now,record_source_status,diagnostics
+from tools.sync_agent import AgentError,Journal,OWNER_ID,REPORT_ISSUE,parse_comment,flush,now,record_source_status,diagnostics,execute_task
 
 def command(agent,kind='STATUS',ident=None,expires=None,author=OWNER_ID,cid=1,**extra):
     payload={'schema':1,'id':ident or uuid.uuid4().hex,'target':agent,'kind':kind,
@@ -75,5 +75,27 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(record_source_status(self.j,state))
         self.assertTrue(record_source_status(self.j,dict(state,code='SOURCE_DIRTY',dirty=True)))
         self.assertEqual(self.j.db.execute('SELECT count(*) FROM events').fetchone()[0],2)
+
+    def test_remote_selftest_disabled(self):
+        t=self.j.claim(command(self.j.agent,kind='RUN_CONTROL_SELFTEST'))
+        execute_task(self.j,FakeGitHub(),t,Path(self.tmp.name))
+        self.assertEqual(self.j.db.execute('SELECT state FROM tasks').fetchone()[0],'BLOCKED')
+    def test_report_before_execution(self):
+        from unittest.mock import patch
+        t=self.j.claim(command(self.j.agent,kind='STATUS'));remote=FakeGitHub()
+        with patch('tools.sync_agent.diagnostics') as diag:
+            remote.uncertain=True
+            with self.assertRaises(AgentError):
+                execute_task(self.j,remote,t,Path(self.tmp.name))
+            diag.assert_not_called()
+        self.assertEqual(self.j.db.execute('SELECT state FROM tasks').fetchone()[0],'BLOCKED')
+    def test_selftest_reports_counts(self):
+        from unittest.mock import patch
+        t=self.j.claim(command(self.j.agent,kind='RUN_CONTROL_SELFTEST'));remote=FakeGitHub()
+        with patch('tools.remote_tasks.run_selftest',return_value={'code':'SELFTEST_PASS','run':27}) as runner:
+            execute_task(self.j,remote,t,Path(self.tmp.name),True)
+            runner.assert_called_once_with(True)
+        self.assertEqual(self.j.db.execute('SELECT state FROM tasks').fetchone()[0],'PASS')
+        self.assertIn('RUNNING',str(remote.posts))
 
 if __name__=='__main__':unittest.main()
