@@ -63,8 +63,12 @@ class DirectApiPool:
         self.path=Path(home).resolve()/'hf16'/'direct_api_pool_v1.sqlite'
         self.path.parent.mkdir(parents=True,exist_ok=True)
         self.config=normalize_config(config);self.config_sha256=digest(self.config);self.clock=clock
+        self.epoch=None
         with self._tx(initial=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1),config TEXT NOT NULL,sha TEXT NOT NULL,last_time INTEGER NOT NULL)")
+            meta_cols={x['name'] for x in db.execute('PRAGMA table_info(meta)')}
+            if 'epoch' not in meta_cols:db.execute('ALTER TABLE meta ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0')
+            if 'vault_sha' not in meta_cols:db.execute('ALTER TABLE meta ADD COLUMN vault_sha TEXT')
             db.execute("CREATE TABLE IF NOT EXISTS health (connection_id TEXT PRIMARY KEY,state TEXT NOT NULL,until_time INTEGER NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS leases (
                 lease_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,task_id TEXT NOT NULL,task TEXT NOT NULL,
@@ -87,9 +91,10 @@ class DirectApiPool:
                 db.execute(f'CREATE INDEX IF NOT EXISTS lease_{k} ON leases({k},reserved_at,state)')
             row=db.execute('SELECT * FROM meta WHERE id=1').fetchone()
             if row is None:
-                db.execute('INSERT INTO meta VALUES(1,?,?,?)',(json.dumps(self.config,sort_keys=True),self.config_sha256,self._now()))
+                db.execute('INSERT INTO meta (id,config,sha,last_time) VALUES(1,?,?,?)',(json.dumps(self.config,sort_keys=True),self.config_sha256,self._now()))
                 db.executemany("INSERT INTO health VALUES(?,'UNVERIFIED',0)",[(cid,) for cid in self.config['connections']])
             else:self._check_config(row)
+            self.epoch=db.execute('SELECT epoch FROM meta WHERE id=1').fetchone()[0]
 
     def _now(self):
         value=self.clock()
@@ -98,7 +103,8 @@ class DirectApiPool:
 
     def _check_config(self,row):
         need(row is not None and row['sha']==self.config_sha256 and
-             digest(json.loads(row['config']))==self.config_sha256 and digest(self.config)==self.config_sha256,'POOL_CONFIG_CHANGED_REVIEW_REQUIRED')
+             digest(json.loads(row['config']))==self.config_sha256 and digest(self.config)==self.config_sha256 and
+             (self.epoch is None or row['epoch']==self.epoch),'POOL_CONFIG_CHANGED_REVIEW_REQUIRED')
 
     @contextmanager
     def _tx(self,initial=False):
@@ -119,6 +125,51 @@ class DirectApiPool:
         need(now>=last,'POOL_CLOCK_ROLLBACK')
         db.execute('UPDATE meta SET last_time=? WHERE id=1',(now,))
         return now
+
+    def binding(self):
+        with self._tx() as db:
+            row=db.execute('SELECT epoch,vault_sha FROM meta WHERE id=1').fetchone()
+            return {'epoch':row['epoch'],'vault_sha256':row['vault_sha'],'config_sha256':self.config_sha256}
+
+    def reconfigure(self,config,*,vault_sha256):
+        """Commit a new config without deleting any quota/history rows.
+
+        Caller holds the vault lock and validates the exact encrypted metadata.
+        Old instances become stale even if the configuration returns to its
+        original hash. No changes while a reserved or sent request is in flight.
+        """
+        need(isinstance(vault_sha256,str) and SHA.fullmatch(vault_sha256),'POOL_VAULT_IDENTITY')
+        new=normalize_config(config);newsha=digest(new)
+        with self._tx() as db:
+            now=self._time(db)
+            current=db.execute('SELECT epoch,vault_sha FROM meta WHERE id=1').fetchone()
+            if newsha==self.config_sha256 and current['vault_sha']==vault_sha256:
+                return False
+            need(not db.execute("SELECT 1 FROM leases WHERE state IN ('RESERVED','SEND_CLAIMED') LIMIT 1").fetchone(),
+                 'POOL_INFLIGHT_CONFIG_BUSY')
+            old=self.config
+            # Retain scopes, including disabled/retired key IDs, permanently.
+            for name in ('providers','groups','connections'):
+                need(set(old[name])<=set(new[name]),'POOL_SCOPE_REMOVAL_FORBIDDEN')
+            for gid,row in old['groups'].items():
+                need(new['groups'][gid]['provider']==row['provider'],'POOL_GROUP_REASSIGN_FORBIDDEN')
+            for cid,row in old['connections'].items():
+                need(all(new['connections'][cid][k]==row[k] for k in ('provider','group_id','model_id')),
+                     'POOL_CONNECTION_REASSIGN_FORBIDDEN')
+            for cid,row in new['connections'].items():
+                if cid in old['connections']:continue
+                # New siblings cannot bypass a recorded shared-group cooldown.
+                peers=[k for k,v in old['connections'].items() if v['group_id']==row['group_id']]
+                states=[db.execute('SELECT state,until_time FROM health WHERE connection_id=?',(k,)).fetchone() for k in peers]
+                need(all(x is not None for x in states),'POOL_HEALTH_MISSING')
+                if any(x['state']=='QUOTA_EXHAUSTED' for x in states):state,until='QUOTA_EXHAUSTED',0
+                elif any(x['state']=='COOLDOWN' for x in states):
+                    state,until='COOLDOWN',max(x['until_time'] for x in states if x['state']=='COOLDOWN')
+                else:state,until='UNVERIFIED',0
+                db.execute('INSERT INTO health VALUES(?,?,?)',(cid,state,until))
+            db.execute('UPDATE meta SET config=?,sha=?,vault_sha=?,epoch=epoch+1 WHERE id=1',
+                       (json.dumps(new,sort_keys=True),newsha,vault_sha256))
+            return True
 
     def set_health(self,cid,state,*,until=0):
         """Explicit caller-supplied status, not a network verification."""
@@ -251,7 +302,7 @@ class DirectApiPool:
             if state=='SEND_CLAIMED':
                 # No paid dispatch after key was disabled/health changed.
                 h=db.execute('SELECT state FROM health WHERE connection_id=?',(row['connection_id'],)).fetchone()
-                need(h is not None and h['state']=='READY','POOL_NOT_READY_BEFORE_SEND')
+                need(h is not None and h['state']=='READY' and self.config['connections'][row['connection_id']]['enabled'],'POOL_NOT_READY_BEFORE_SEND')
             tokens=row['reserved_tokens'] if actual_tokens is None else actual_tokens
             if state=='CANCELLED':tokens=0
             db.execute('UPDATE leases SET state=?,accounted_tokens=?,quota_at=? WHERE lease_id=?',(state,tokens,now,lease_id))
