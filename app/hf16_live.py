@@ -35,25 +35,30 @@ def job_rows(snapshot, projects):
 
 class Poller:
     """One independent local status request at a time; no UI access from worker."""
-    def __init__(self, interval=5, clock=monotonic):
+    def __init__(self, interval=5, clock=monotonic, label='GPT'):
         self.interval=interval; self.clock=clock; self.next_at=0; self.busy=False
         self.results=Queue(maxsize=1); self.snapshot={}; self.state='Chưa kiểm tra GPT'
-        self.updated=None; self.stale=True
-    def tick(self, fetch):
+        self.updated=None; self.stale=True; self.label=label; self.state='Chưa kiểm tra '+label
+    def tick(self, fetch, *, prepare=None):
         try: ok, value=self.results.get_nowait()
         except Empty: pass
         else:
             self.busy=False
             if ok:
                 self.snapshot=value; self.updated=self.clock(); self.stale=False
-                self.state='GPT: đã cập nhật'
+                self.state=self.label+': đã cập nhật'
             else:
-                self.stale=True; self.state='GPT: không đọc được Gateway; dữ liệu cũ (nếu có)'
+                self.stale=True; self.state=self.label+': không đọc được Gateway; dữ liệu cũ (nếu có)'
         now=self.clock()
         if self.updated is not None and now-self.updated>max(15,self.interval*3):
-            self.stale=True;self.state='GPT: dữ liệu cũ; đang chờ làm mới'
+            self.stale=True;self.state=self.label+': dữ liệu cũ; đang chờ làm mới'
         if self.busy or now<self.next_at:return
-        self.busy=True;self.next_at=now+self.interval
+        self.next_at=now+self.interval
+        if prepare is not None:
+            try:fetch=prepare()
+            except Exception:
+                self.stale=True;self.state=self.label+': chưa có kết nối; dữ liệu cũ (nếu có)';return
+        self.busy=True
         queue=self.results
         def run():
             try:

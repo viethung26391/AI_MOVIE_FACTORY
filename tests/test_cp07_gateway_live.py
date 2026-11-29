@@ -1,0 +1,75 @@
+"""Read-only real monitor contract with synthetic local gateway replies."""
+import time
+import pytest
+from app import gpt_gateway_link as link
+from app.cp07_gateway_live import gateway_snapshot,account_rows,known_jobs,gpt_counts
+from app.hf16_live import Poller
+
+J='a'*64;H='b'*64
+class Gateway:
+    def __init__(self,wrong=False):self.calls=[];self.wrong=wrong
+    def _request(self,method,path,**kw):
+        assert method=='GET';self.calls.append(path)
+        if path.endswith('/health'):
+            return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[
+                {'account_id':'A','state':'BUSY','busy':True,'cooldown_remaining_sec':0,'proxy_error_count':0,'cookie':'SECRET'},
+                {'account_id':'B','state':'PROXY_COOLDOWN','busy':False,'cooldown_remaining_sec':42,'proxy_error_count':1}],
+                'persistence_error':False}
+        return {'id':J,'prompt_sha256':'c'*64 if self.wrong else H,'state':'RUNNING','account_id':'A','stage':'WAITING_RESPONSE','text':'PRIVATE'}
+
+def receipt(home):
+    p=home/'hf16'/'P'/'muse'/(J+'.json')
+    link.save(p,{'id':J,'provider':'MUSE','task':'SHOT_DIRECTION','prompt_sha256':H,'state':'RUNNING','outbound_prompt':'SECRET'})
+    return p
+
+def test_actual_gets_and_account_mapping(tmp_path):
+    p=receipt(tmp_path);before=p.read_bytes();g=Gateway()
+    data=gateway_snapshot(g,tmp_path,['P'])
+    assert g.calls==['/v1/hf16/pool/health','/v1/hf16/text/jobs/'+J]
+    rows=account_rows(data,[{'gateway_account_id':'A','label':'Muse 4'},{'gateway_account_id':'B','label':'Muse 7'}])
+    assert rows[0]['profile']=='Muse 4' and rows[0]['task'].startswith('SHOT_DIRECTION')
+    assert rows[1]['cooldown']==42 and rows[1]['proxy_errors']==1
+    assert 'SECRET' not in str(data) and 'PRIVATE' not in str(data) and p.read_bytes()==before
+
+def test_identity_mismatch_not_assigned(tmp_path):
+    receipt(tmp_path);data=gateway_snapshot(Gateway(True),tmp_path,['P'])
+    assert data['lookup_errors']==1 and data['jobs']==[]
+    assert account_rows(data,[])[0]['task']=='Chưa xác định'
+
+def test_stale_and_duplicate_profiles(tmp_path):
+    receipt(tmp_path);data=gateway_snapshot(Gateway(),tmp_path,['P'])
+    rows=account_rows(data,[{'gateway_account_id':'A','label':'Muse 1'},{'gateway_account_id':'A','label':'Muse 2'}],now=data['pool_at']+16)
+    assert rows[0]['profile']=='Gateway ID A' and rows[0]['stale'] and rows[0]['task']=='Chưa xác định'
+
+def test_scan_bound_and_no_other_project(tmp_path):
+    receipt(tmp_path)
+    assert known_jobs(tmp_path,['Q'])[0]==[]
+    rows,truncated,_=known_jobs(tmp_path,['P'],scan_limit=1)
+    assert truncated
+
+def test_gpt_snapshot_counts():
+    d={'jobs':[{'id':'A','state':'RUNNING'},{'id':'B','state':'QUEUED'}]}
+    assert gpt_counts(d,False)=={'running':1,'queued':1} and gpt_counts(d,True) is None
+
+def test_prepare_on_caller_and_error_not_leaked():
+    p=Poller(label='Muse')
+    def prepare():raise RuntimeError('PRIVATE')
+    p.tick(None,prepare=prepare)
+    assert not p.busy and p.stale and 'Muse' in p.state and 'PRIVATE' not in p.state
+
+def test_gui_gateway_pane(tmp_path,monkeypatch):
+    monkeypatch.setenv('QT_QPA_PLATFORM','offscreen')
+    pytest.importorskip('PySide6')
+    from PySide6.QtWidgets import QApplication
+    from types import SimpleNamespace
+    from app.cp07_gateway_live_ui import GatewayPane
+    app=QApplication.instance() or QApplication([])
+    receipt(tmp_path);data=gateway_snapshot(Gateway(),tmp_path,['P'])
+    st=SimpleNamespace(store=SimpleNamespace(path=tmp_path/'studio.db',login_profiles=lambda:[{'gateway_account_id':'A','label':'Muse 4'}]))
+    pane=GatewayPane();pane.scope=(str(tmp_path),('P',));pane.poller.snapshot=data;pane.poller.stale=False
+    pane.poller.tick=lambda *a,**kw:None
+    gpt=SimpleNamespace(snapshot={'jobs':[{'id':'G','state':'RUNNING'}]},stale=False)
+    pane.tick(st,gpt,('P',),visible=True)
+    assert pane.table.rowCount()==2 and pane.table.item(0,0).text()=='Muse 4'
+    assert '1/2 lease bận' in pane.summary.text() and pane.jobs.rowCount()==1
+    pane.close()

@@ -2,7 +2,7 @@
 import re
 STATES={'DISABLED','NO_SESSION','PROXY_COOLDOWN','BUSY','RECHECK_ON_NEXT_LEASE','SESSION_REVIEW','SESSION_OK_RECORDED','UNVERIFIED'}
 def pool_snapshot(client):
-    d=client._request('GET','/v1/hf16/pool/health')
+    d=client._request('GET','/v1/hf16/pool/health',timeout=5)
     if not isinstance(d,dict) or d.get('protocol')!='HF16_POOL_HEALTH_V1' or not isinstance(d.get('accounts'),list):raise ValueError('POOL_PROTOCOL')
     rows=[];seen=set()
     for r in d['accounts']:
