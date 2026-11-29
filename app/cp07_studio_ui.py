@@ -1,54 +1,42 @@
-"""Explicit candidate screenplay launcher; secrets only in RAM.
+"""FIX03 P4B: Studio launcher uses saved API pools for new CP07 projects.
 
-Not a full production mode switch. All connection choices must be explicit.
-No auto-import, no media, no provider probe when opening the dialog.
+Existing FIX02 owners retain their exact legacy direct contract; never silently
+migrate a project's owner, model or provider. No paid probe in the dialog.
 """
 from pathlib import Path
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QLineEdit,QSpinBox,QDialogButtonBox
 from .cp07_production_policy import normalize,STRATEGIES
-from .hf16_ai_router import MULTI_MODES,production_allowlist,MuseText
+from .hf16_ai_router import MULTI_MODES,production_allowlist,MuseText,UsageLimit
 from .hf15_auto import GPTTransport
 from .ai_provider_adapters import ClaudeTextAdapter,GeminiTextAdapter,ClaudeHttpTransport,GeminiHttpTransport
 from .cp07_runtime import RuntimeEndpoints
 from .cp07_unified_router import RouteError,digest
 from .cp07_studio_candidate import ensure_fresh,read_owner,execute,bound_runtime
 
+DIRECT={'CLAUDE','GEMINI'}
 
-def launch(panel,*,resume=False,bind_only=False):
-    panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
-    previous=read_owner(home,pid) if resume or bind_only else None
-    if previous is None:ensure_fresh(st.store,pid)
-    dlg=QDialog(panel);dlg.setWindowTitle('CP07 · Kịch bản Multi-AI (nghiệm thu)')
-    v=QVBoxLayout(dlg);msg=QLabel('Chỉ dự án mới. Tạo bản nháp qua Router CP07 và Validator thật; có thể dùng hạn mức AI. Không tự nhập, không render. API key chỉ giữ trong phiên này.')
-    msg.setWordWrap(True);v.addWidget(msg);form=QFormLayout();v.addLayout(form)
-    mode=QComboBox();mode.addItems(MULTI_MODES);mode.setCurrentText('GPT + MUSE')
-    level=QComboBox();level.addItems(STRATEGIES);level.setCurrentText(panel.cinema_mode.currentText())
-    selected=QLineEdit('CLAUDE,GEMINI,GPT,MUSE');priority=QLineEdit('GPT,MUSE')
-    form.addRow('Chế độ',mode);form.addRow('Sáng tạo',level);form.addRow('AUTO: AI được phép',selected);form.addRow('Thứ tự Text',priority)
-    claude_model=QLineEdit();claude_base=QLineEdit('https://api.anthropic.com');claude_key=QLineEdit();claude_key.setEchoMode(QLineEdit.Password)
-    gemini_model=QLineEdit('gemini-2.5-flash');gemini_key=QLineEdit();gemini_key.setEchoMode(QLineEdit.Password)
-    output=QSpinBox();output.setRange(1024,131072);output.setValue(32768)
-    for label,w in [('Claude model',claude_model),('Claude HTTPS base',claude_base),('Claude API key',claude_key),('Gemini model',gemini_model),('Gemini API key',gemini_key),('Giới hạn token đầu ra (chưa đo)',output)]:form.addRow(label,w)
-    def defaults():
-        is_auto=mode.currentText()=='AUTO SMART PRO';selected.setEnabled(is_auto)
-        allowed=production_allowlist(mode.currentText(),[x.strip().upper() for x in selected.text().split(',')] if is_auto else None)
-        priority.setText(','.join(x for x in ('GPT','CLAUDE','GEMINI','MUSE') if x in allowed))
-    mode.currentTextChanged.connect(lambda _:defaults())
-    defaults()
-    if previous:
-        p=previous['policy'];mode.setCurrentText(p['mode']);level.setCurrentText(p['creativity'])
-        selected.setText(','.join(p['enabled_providers']));priority.setText(','.join(p['priority']))
-        for w in (mode,level,selected,priority):w.setEnabled(False)
-        if 'CLAUDE' in previous['connections']:claude_model.setText(previous['connections']['CLAUDE']['model_id'])
-        if 'GEMINI' in previous['connections']:gemini_model.setText(previous['connections']['GEMINI']['model_id'])
-    buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel);buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);v.addWidget(buttons)
-    if dlg.exec()!=QDialog.Accepted:return
-    chosen=mode.currentText();providers=production_allowlist(chosen,[x.strip().upper() for x in selected.text().split(',')] if chosen=='AUTO SMART PRO' else None)
-    policy=normalize(chosen,enabled_providers=sorted(providers),priority=[x.strip().upper() for x in priority.text().split(',')],creativity=level.currentText())
-    # Avoid constructing durable adapter folders until freshness is checked by
-    # execute(). Constructors use an existing neutral project directory; the
-    # fresh check allows empty connection directories only.
-    cfg={};root=home/'hf16'/pid/'runtime_studio'
+def legacy_direct(previous):
+    if previous is None:return set()
+    rows={p:v for p,v in previous['connections'].items() if p in DIRECT}
+    legacy={p for p,v in rows.items() if not v['connection_id'].startswith('POOL_'+p+'_')}
+    if legacy and legacy!=set(rows):raise RouteError('CP07_MIXED_CONNECTION_GENERATION_REVIEW')
+    return legacy
+
+def gpt_ready(t):
+    try:return bool(t.check())
+    except UsageLimit:return False  # exact existing gateway's pre-send limit gate
+
+def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=None):
+    """Same runtime factory used by launch; never chooses an unselected model."""
+    policy=normalize(**policy)
+    providers=set(policy['enabled_providers']);direct=providers&DIRECT
+    if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
+    if set(models)!=direct or any(not isinstance(m,str) or not m.strip() for m in models.values()):
+        raise RouteError('CP07_CHOOSE_SAVED_API_MODEL')
+    legacy=legacy_direct(previous)
+    if bool(legacy_values)!=bool(legacy) or (legacy and legacy!=direct):
+        raise RouteError('CP07_LEGACY_CONNECTION_SCOPE')
+    st=panel.st;cfg={};root=Path(home)/'hf16'/pid/'runtime_studio'
     def add(p,t,identity,ready):cfg[p]={'connection_id':p+'_'+digest(identity)[:32],'transport':t,'ready':ready}
     if 'MUSE' in providers:
         t=MuseText(st.muse_client(),home,pid,root/'muse')
@@ -57,21 +45,114 @@ def launch(panel,*,resume=False,bind_only=False):
         a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
         if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL')
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
-        add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:bool(t.check()))
-    if 'CLAUDE' in providers:
-        m=claude_model.text().strip()
-        if not m:raise RouteError('CP07_CHOOSE_CLAUDE_MODEL')
-        t=ClaudeTextAdapter(home,pid,model=m,policy=chosen,enabled_providers=providers,
-              transport=ClaudeHttpTransport(claude_key.text(),base_url=claude_base.text().strip(),max_tokens=output.value()))
-        add('CLAUDE',t,{'model':m,'base':t.transport.base,'output':output.value()},lambda:True)
-    if 'GEMINI' in providers:
-        m=gemini_model.text().strip()
-        if not m:raise RouteError('CP07_CHOOSE_GEMINI_MODEL')
-        t=GeminiTextAdapter(home,pid,model=m,policy=chosen,enabled_providers=providers,
-              transport=GeminiHttpTransport(gemini_key.text(),max_output_tokens=output.value()))
-        add('GEMINI',t,{'model':m,'output':output.value()},lambda:True)
-    claude_key.clear();gemini_key.clear()
-    runtime=RuntimeEndpoints(home,pid,policy,cfg)
+        add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
+    if not legacy:
+        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models)
+    # Only a previously bound FIX02 direct owner may use this compatibility
+    # path. Exact owner comparison is still required before use by launch.
+    output=legacy_values['output']
+    if 'CLAUDE' in legacy:
+        m=models['CLAUDE']
+        t=ClaudeTextAdapter(home,pid,model=m,policy=policy['mode'],enabled_providers=providers,
+              transport=ClaudeHttpTransport(legacy_values['CLAUDE'],base_url=legacy_values['base'],max_tokens=output))
+        add('CLAUDE',t,{'model':m,'base':t.transport.base,'output':output},lambda:True)
+    if 'GEMINI' in legacy:
+        m=models['GEMINI']
+        t=GeminiTextAdapter(home,pid,model=m,policy=policy['mode'],enabled_providers=providers,
+              transport=GeminiHttpTransport(legacy_values['GEMINI'],max_output_tokens=output))
+        add('GEMINI',t,{'model':m,'output':output},lambda:True)
+    return RuntimeEndpoints(home,pid,policy,cfg)
+
+def launch(panel,*,resume=False,bind_only=False):
+    panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
+    previous=read_owner(home,pid) if resume or bind_only else None
+    if previous is None:ensure_fresh(st.store,pid)
+    legacy=legacy_direct(previous)
+    dlg=QDialog(panel);dlg.setWindowTitle('CP07 · Kịch bản Multi-AI (nghiệm thu)')
+    v=QVBoxLayout(dlg)
+    msg=QLabel('Kịch bản qua Router CP07 và Validator thật; có thể dùng hạn mức AI. Không tự nhập hoặc render. '
+               +('Dự án FIX02: nhập lại kết nối cũ, Key chỉ giữ trong phiên.' if legacy else
+                 'Claude/Gemini dùng API Pool đã lưu trong Cài đặt; không nhập lại Key ở đây.'))
+    msg.setWordWrap(True);v.addWidget(msg);form=QFormLayout();v.addLayout(form)
+    mode=QComboBox();mode.setObjectName('cp07Mode');mode.addItems(MULTI_MODES);mode.setCurrentText('GPT + MUSE')
+    level=QComboBox();level.addItems(STRATEGIES);level.setCurrentText(panel.cinema_mode.currentText())
+    selected=QLineEdit('CLAUDE,GEMINI,GPT,MUSE');priority=QLineEdit('GPT,MUSE')
+    form.addRow('Chế độ',mode);form.addRow('Sáng tạo',level);form.addRow('AUTO: AI được phép',selected);form.addRow('Thứ tự Text',priority)
+    models={}
+    for p in ('CLAUDE','GEMINI'):
+        w=QComboBox();w.setObjectName('cp07Model'+p);models[p]=w;form.addRow(p.title()+' model',w)
+    status=QLabel();status.setWordWrap(True);form.addRow('API Pool',status)
+    keys={};base=None;output=None
+    if legacy:
+        for p in sorted(legacy):
+            w=QLineEdit();w.setEchoMode(QLineEdit.Password);keys[p]=w;form.addRow(p.title()+' API key (FIX02)',w)
+        if 'CLAUDE' in legacy:
+            base=QLineEdit('https://api.anthropic.com');form.addRow('Claude HTTPS base',base)
+        output=QSpinBox();output.setRange(1024,131072);output.setValue(32768);form.addRow('Token đầu ra (FIX02)',output)
+    def chosen_providers():
+        return production_allowlist(mode.currentText(),[x.strip().upper() for x in selected.text().split(',')] if mode.currentText()=='AUTO SMART PRO' else None)
+    def refresh_models(allowed):
+        direct=allowed&DIRECT
+        if legacy:
+            status.setText('Giữ kết nối FIX02 đã khóa; không tự chuyển sang Pool.')
+            for p,w in models.items():
+                w.clear();w.setEnabled(False)
+                if p in legacy:
+                    m=previous['connections'][p]['model_id'];w.addItem(m,m)
+            return
+        for p,w in models.items():
+            w.setEnabled(p in direct and previous is None)
+            if p not in direct:w.clear()
+        if not direct:
+            status.setText('Không cần API Vault cho chế độ này.');return
+        try:
+            from .cp07_pool_config import PoolConfiguration
+            service=PoolConfiguration(home);pool=service.open()
+            rows=pool.config['connections']
+            for p in sorted(direct):
+                w=models[p];prior=w.currentData();w.clear()
+                available=sorted({x['model_id'] for x in rows.values() if x['provider']==p and x['enabled']})
+                if previous:
+                    m=previous['connections'][p]['model_id']
+                    w.addItem(m if m in available else m+' — chưa cấu hình',m)
+                else:
+                    w.addItem('Chọn model đã lưu',None)
+                    for m in available:w.addItem(m,m)
+                    index=w.findData(prior)
+                    if index>0:w.setCurrentIndex(index)
+                    elif len(available)==1:w.setCurrentIndex(1)
+            status.setText('Đọc cấu hình Pool thành công; READY/quota được kiểm tra khi gửi, chưa xác minh live.')
+        except Exception:
+            for p in direct:
+                w=models[p];w.clear()
+                if previous:
+                    m=previous['connections'][p]['model_id'];w.addItem(m+' — cần đồng bộ Pool',m)
+            status.setText('API Pool chưa cấu hình hoặc chưa đồng bộ. Vào Cài đặt API trước khi chạy.')
+    def defaults():
+        selected.setEnabled(previous is None and mode.currentText()=='AUTO SMART PRO')
+        try:allowed=chosen_providers()
+        except ValueError:
+            status.setText('Danh sách AI AUTO không hợp lệ.');return
+        if previous is None:priority.setText(','.join(x for x in ('GPT','CLAUDE','GEMINI','MUSE') if x in allowed))
+        refresh_models(allowed)
+    if previous:
+        p=previous['policy'];mode.setCurrentText(p['mode']);level.setCurrentText(p['creativity'])
+        selected.setText(','.join(p['enabled_providers']));priority.setText(','.join(p['priority']))
+        for w in (mode,level,selected,priority):w.setEnabled(False)
+    mode.currentTextChanged.connect(lambda _:defaults())
+    selected.editingFinished.connect(defaults)
+    defaults()
+    buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
+    buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);v.addWidget(buttons)
+    if dlg.exec()!=QDialog.Accepted:return
+    providers=chosen_providers()
+    policy=normalize(mode.currentText(),enabled_providers=sorted(providers),priority=[x.strip().upper() for x in priority.text().split(',')],creativity=level.currentText())
+    chosen_models={p:models[p].currentData() for p in providers&DIRECT}
+    values=None
+    if legacy:
+        values={p:w.text() for p,w in keys.items()};values.update(output=output.value(),base=base.text().strip() if base is not None else None)
+        for w in keys.values():w.clear()
+    runtime=assemble_runtime(panel,home,pid,policy,chosen_models,previous=previous,legacy_values=values)
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
     if previous:bound_runtime(home,pid,runtime)
     if bind_only:
