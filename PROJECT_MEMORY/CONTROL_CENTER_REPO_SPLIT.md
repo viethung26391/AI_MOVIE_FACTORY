@@ -1,0 +1,7 @@
+# Tách repository Control Center — 29/11/2026
+
+Người dùng đã CHỐT repository Private độc lập `viethung26391/HUNGPV_CONTROL_CENTER_PRO`. Connector không có action tạo repository; chờ user tạo repo với README. Xác minh owner, private, quyền push trước khi chuyển. Không sửa main AI_MOVIE_FACTORY, không đóng/xóa PR #2 trước khi đối chiếu thành công. Telegram Delivery issue #4 giữ lại AI_MOVIE_FACTORY.
+
+Nguồn chuyển: PR #2, branch gpt/smart-auto-update-pro. Danh sách 19 file thay đổi P1–P5A đã được xác nhận qua list PR changed files; thêm PY312_RUN.bat là phụ thuộc launcher. P5A đã có release_slots.py, test_release_slots.py, REALTIME_CONTROL_PRO_P5A.md. Hồ sơ ghi 8 test PASS, chưa kiểm chứng lại trong lần tách này. Khi repo mới tồn tại, chốt snapshot SHA, kiểm tra toàn bộ Git blob SHA trước/sau, copy đúng source Control Center, tests, BAT, memory; không copy media, database, credentials, source phim hoặc toàn bộ lịch sử repo.
+
+Tạo Monitor/Task Queue mới; tách identity repo điều khiển với repository đích từng Tool. Refactor cấu hình registry nhiều dự án, namespace state độc lập, ghép nối lại Agent; không nhận lệnh cũ #5 theo mặc định. Không đổi repo đích source phim thành repo Control Center trong source_sync/smart_update. Thêm README, .gitignore, AGENTS.md, hướng dẫn tiếng Việt. Chạy lại regression P1–P5A, tiếp tục P5B/C rồi P6–P9. Chưa có bộ cài hoàn chỉnh hoặc nghiệm thu Windows.
