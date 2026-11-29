@@ -89,7 +89,7 @@ class Editor(OldEditor):
         self.preview=Player();sp.addWidget(self.preview)
         w=QWidget();l=QVBoxLayout(w);l.addWidget(label('AI DIRECTOR','hf13Section'));self.inspector=label('Nạp Shot để bắt đầu.');l.addWidget(self.inspector);button(l,'AUTO HẬU KỲ · GPT + Muse',self.auto_edit,True);button(l,'Test Muse · 1 MP4',self.test_media);button(l,'FIX01J · MUSE CẮT NHIỀU ĐOẠN',self.fix01j_edit);button(l,'MỞ BẢN DỰNG FIX01J / P1',self.open_fix01j_draft);button(l,'MỞ BẢN DỰNG SHOT ĐÃ CHỌN',self.open_scoped_preview);button(l,'P1 · SHOT CÓ NOTE / ĐỒNG BỘ',self.p1_notes);button(l,'P1 · MỞ PHIM ĐÃ ĐỒNG BỘ',self.p1_open_sync);button(l,'FIX01J · CẤU HÌNH QC',lambda:self.st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(self.st)));button(l,'Nhập báo cáo Muse',self.import_report);button(l,'Xuất yêu cầu GPT (EN)',self.export);button(l,'Nhập quyết định GPT',self.import_plan);button(l,'Lưu điểm cắt',self.save_plan);button(l,'Dựng nháp cục bộ',self.render,True);button(l,'Xem bản dựng',self.play);l.addStretch();sp.addWidget(w);sp.setSizes([320,720,300])
         bottom=QTabWidget();v.addWidget(bottom,2);w=QWidget();l=QVBoxLayout(w);self.timeline=Timeline();l.addWidget(self.timeline);self.edit=QTableWidget(0,4);self.edit.setHorizontalHeaderLabels(['Shot','In (giây)','Out (giây)','Lý do']);self.edit.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);l.addWidget(self.edit,1);bottom.addTab(w,'Timeline / Điểm cắt')
-        w=QWidget();l=QVBoxLayout(w);l.addWidget(label('Music cues theo bản dựng · Audio gốc trộn chung, không giả lập stem riêng'));self.cue_table=QTableWidget(0,4);self.cue_table.setHorizontalHeaderLabels(['File nhạc','Bắt đầu','Kết thúc','Gain']);self.cue_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cue_table.setEditTriggers(QTableWidget.NoEditTriggers);l.addWidget(self.cue_table);h=QHBoxLayout();l.addLayout(h);button(h,'AUTO: AI dự án → Muse → nhạc',self.auto_music,True);button(h,'Yêu cầu nhạc Muse (EN)',self.music);button(h,'Thêm cue',self.add_cue);button(h,'Xóa cue',self.remove_cue);button(h,'Phối và xem nháp',self.mix,True);bottom.addTab(w,'Music & Audio')
+        w=QWidget();l=QVBoxLayout(w);l.addWidget(label('Music cues theo bản dựng · Audio gốc trộn chung, không giả lập stem riêng'));self.cue_table=QTableWidget(0,4);self.cue_table.setHorizontalHeaderLabels(['File nhạc','Bắt đầu','Kết thúc','Gain']);self.cue_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.cue_table.setEditTriggers(QTableWidget.NoEditTriggers);l.addWidget(self.cue_table);h=QHBoxLayout();l.addLayout(h);button(h,'AUTO: AI dự án → Muse → nhạc',self.auto_music,True);button(h,'CP07 · Mở phim đã phối / QC',self.open_cp07_final);button(h,'Yêu cầu nhạc Muse (EN)',self.music);button(h,'Thêm cue',self.add_cue);button(h,'Xóa cue',self.remove_cue);button(h,'Phối và xem nháp',self.mix,True);bottom.addTab(w,'Music & Audio')
         w=QWidget();l=QVBoxLayout(w);self.plan=QPlainTextEdit();self.plan.setPlaceholderText('JSON nội bộ');l.addWidget(self.plan);bottom.addTab(w,'Kỹ thuật / JSON');self.status=label('Chưa có phiên dựng.','hf13Muted');v.addWidget(self.status);self.ep.currentIndexChanged.connect(self.reset);self.plan.textChanged.connect(self.sync_plan);self.edit.itemChanged.connect(self.change_clip)
     def copy_picture(self):
         from PySide6.QtWidgets import QApplication
@@ -283,6 +283,24 @@ class Editor(OldEditor):
                 self.update_cues();self.preview.load(self.last_auto_output);self.inspector.setText(r['state']+' · Chưa duyệt nghệ thuật');self.status.setText('Đã lưu: '+self.last_auto_output)
             self.run_auto(work,done)
         self.st.safe(act)
+    def open_cp07_final(self):
+        def act():
+            from .cp07_final_preview import current_preview
+            from .hf16_fix01j import root
+            from .gpt_gateway_link import load
+            st=self.st;pid=st.require_pid();ep=self.ep.currentText();revision=st.store.project(pid)['revision']
+            rec=load(root(st.store.path.parent,pid)/'edit'/ep/str(revision)/'draft_ref.json')
+            result=current_preview(st.store,pid,ep,rec)
+            if result is None:raise ValueError('Chưa có hồ sơ QC bản phối CP07. Dùng AUTO nhạc để hoàn tất.')
+            self.show_cp07_final(rec,result)
+        self.st.safe(act)
+    def show_cp07_final(self,rec,result):
+        lang=self.st.store.project(self.st.require_pid())['language'].split('-')[0]
+        item=result['burned_subtitles'].get(lang,result['mix'])
+        self.draft=rec;self.plan.setPlainText(json.dumps(rec['plan'],ensure_ascii=False,indent=2))
+        self.cues=[result['cue']];self.update_cues();self.last_auto_output=item['path'];self.preview.load(item['path'])
+        self.status.setText('CP07 · '+result['state']+' · bản phối thử nội bộ, chưa duyệt phát hành')
+        self.inspector.setText('Final QC: '+result['final_qc']+' · '+str(len(result['notes']))+' NOTE\n'+' | '.join(result['warnings']))
     def auto_music(self):
         def act():
             from . import hf15_auto as a
@@ -299,9 +317,13 @@ class Editor(OldEditor):
                 if s.project(p)['revision']!=rec['revision']:raise ValueError('Revision đã đổi')
                 if rt is not None:
                     from .cp07_studio_remaining import mix_current
-                    return mix_current(s,p,e,rt,rec,notify,permission=True)
+                    from .cp07_final_preview import finalize_current
+                    mix_current(s,p,e,rt,rec,notify,permission=True)
+                    return finalize_current(s,p,e,rt,rec,notify)
                 return a.mix_auto(rec,muse,gpt,root/'music'/rec['sha256'],notify)
             def done(value):
+                if rt is not None:
+                    self.show_cp07_final(rec,value);return
                 r,entry=value;self.cues=[entry];self.update_cues();self.last_auto_output=r['path'];self.preview.load(r['path']);self.status.setText('Đã phối nháp, chưa Final QC: '+r['path'])
             self.run_auto(work,done)
         self.st.safe(act)
@@ -385,7 +407,7 @@ class Editor(OldEditor):
             if i>=0:self.preview.load(inv['shots'][i]['path']);self.preview.play()
         self.st.safe(act)
     def play(self):
-        if self.draft:self.preview.load(self.draft['picture']);self.preview.play()
+        if self.draft:self.preview.load(self.last_auto_output or self.draft['picture']);self.preview.play()
     def update_cues(self):
         self.cue_table.setRowCount(len(self.cues))
         for i,x in enumerate(self.cues):

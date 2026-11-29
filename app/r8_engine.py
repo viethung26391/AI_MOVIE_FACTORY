@@ -1023,6 +1023,16 @@ class Engine:
                         from .cp07_unattended_music import finish_music
                         music=finish_music(self,ep,rec)
                         drafts[ep]['music']=music
+                        if music['state']=='INTERNAL_PREVIEW_READY':
+                            from .cp07_final_preview import finalize_current
+                            try:
+                                final=finalize_current(self.store,self.pid,ep,self.production_runtime,rec,lambda x:self.activity('MUSE_EDIT',ep,detail=x),stop=self.stop)
+                                drafts[ep]['final_internal_preview']=final
+                                if final['state']!='INTERNAL_PREVIEW_READY':drafts[ep]['completion']='COMPLETE_WITH_NOTES'
+                            except Exception as ex:
+                                if self.stop.is_set():raise
+                                drafts[ep]['warnings']=list(drafts[ep]['warnings'])+['CP07 final mix QC chưa hoàn tất: '+type(ex).__name__]
+                                drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                         if music['state']!='INTERNAL_PREVIEW_READY':
                             drafts[ep]['warnings']=list(drafts[ep]['warnings'])+['Nhạc chưa hoàn tất; giữ bản dựng hình. Xem CP07 music NOTE.']
                             drafts[ep]['completion']='COMPLETE_WITH_NOTES'
