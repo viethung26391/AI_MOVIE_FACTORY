@@ -1,0 +1,3 @@
+# Integrity-bound workflow bundles: retain exact committed bytes on all platforms.
+# Do not normalize line endings (including on Windows core.autocrlf=true).
+/workflows/** -text
