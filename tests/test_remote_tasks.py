@@ -33,6 +33,12 @@ class RemoteTaskTests(unittest.TestCase):
     def test_timeout(self):
         def runner(*a,**k):raise subprocess.TimeoutExpired(a,120)
         self.assertEqual(run_selftest(True,bundle=self.root,runner=runner)['code'],'SELFTEST_TIMEOUT')
+    def test_real_child_runner(self):
+        for name in TESTS:
+            (self.root/'tests'/name).write_text('import unittest\nclass Sample(unittest.TestCase):\n    def test_one(self): self.assertTrue(True)\n')
+        result=run_selftest(True,bundle=self.root)
+        self.assertEqual(result['code'],'SELFTEST_PASS')
+        self.assertEqual(result['run'],len(TESTS))
     def test_missing_file(self):
         (self.root/'tests'/TESTS[0]).unlink()
         self.assertEqual(run_selftest(True,bundle=self.root)['code'],'SELFTEST_BLOCKED')
