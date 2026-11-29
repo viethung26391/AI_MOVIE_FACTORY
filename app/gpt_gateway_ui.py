@@ -347,10 +347,18 @@ class GatewayPanel(QWidget):
         self.ready();pid=self.st.require_pid();from . import hf16_revision as rev
         rec=link.load(path);link.require(rec['identity']['project_id']==pid,'PROJECT_CHANGED')
         from .hf16_ai_router import from_studio
-        db=self.st.store.path;folder=self.home/'hf16'/pid;ai=from_studio(self.st,pid,folder)
+        db=self.st.store.path;folder=self.home/'hf16'/pid
+        from .cp07_studio_candidate import owner_path,bound_runtime
+        rt=bound_runtime(self.home,pid,self.cp07_sessions.get(pid)) if owner_path(self.home,pid).exists() else None
+        ai=None if rt is not None else from_studio(self.st,pid,folder)
         def work(notify):
             local=Store(db,recover_progress=False)
-            try:return rev.repair_candidate(local,path,ai)
+            try:
+                if rt is not None:
+                    from filelock import FileLock
+                    from .cp07_revision_fact_repair import repair
+                    with FileLock(str(self.home/'r8_production.lock'),timeout=0):return repair(local,path,rt)
+                return rev.repair_candidate(local,path,ai)
             finally:local.close()
         def done(value):
             p,r=value;self.status.setText('Sửa fact cục bộ · '+r['audit']['state']+' · chưa áp dụng')

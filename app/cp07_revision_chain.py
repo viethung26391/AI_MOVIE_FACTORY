@@ -21,7 +21,7 @@ def transition_for(store,pid,kind,path,revision):
             'receipt_sha256':link.sha(Path(path).read_bytes()),'parent_revision':revision}
 
 
-def verify_receipt(store,pid,path,rec):
+def verify_receipt(store,pid,path,rec,*,allow_failed=False):
     from . import hf16_revision as rev
     home=store.path.parent.resolve();owner,original=verified_draft(home,pid)
     path=Path(path).resolve()
@@ -30,6 +30,9 @@ def verify_receipt(store,pid,path,rec):
          'CP07_REVISION_RECEIPT_PATH')
     need(rec['identity']['project_id']==pid and rec['identity']['request_id']==owner['request_id'],
          'CP07_REVISION_RECEIPT_IDENTITY')
+    if rec.get('fact_repair_parent'):
+        from .cp07_revision_fact_repair import verify_child
+        return verify_child(store,pid,path,rec,allow_failed=allow_failed)
     task=rec.get('unified_task_id','')
     need(isinstance(task,str) and task.startswith('REV_') and task.endswith('_CREATE') and link.ID.fullmatch(task),
          'CP07_REVISION_UNIFIED_RECEIPT_REQUIRED')
@@ -55,6 +58,9 @@ def verify_receipt(store,pid,path,rec):
     pack=link.load(evidence_paths(home,pid,owner['request_id'])[0]);a=rec['audit']
     if pack['status']=='NOT_REQUIRED':
         need(a.get('state')=='NOT_REQUIRED','CP07_REVISION_AUDIT_REQUIRED')
+    elif allow_failed:
+        from .cp07_revision_fact_repair import verify_failed_audit
+        verify_failed_audit(home,pid,owner,rec,raw,pack)
     else:
         need(pack['status']=='EVIDENCE_READY' and a.get('state')=='AI_REVIEWED_PASS' and
              a.get('result_sha256')==rec['candidate_sha256'] and a.get('evidence_sha256')==hash_obj(pack) and

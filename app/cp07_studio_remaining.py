@@ -21,13 +21,17 @@ def evidence_paths(home,pid,rid):
 def revision_preview(store,pid,runtime,snap,report,indices,note):
     from . import hf16_revision as rev
     rt=bound_runtime(store.path.parent,pid,runtime)
-    _,rec=verified_draft(store.path.parent,pid)
+    owner,rec=verified_draft(store.path.parent,pid)
     if rec['state']!='IMPORTED' or snap['identity']['request_id']!=rec['request_id']:
         raise RouteError('CP07_REVISION_ORIGINAL_IMPORT_REQUIRED')
     # The bound runtime owns the creative level; never silently downgrade.
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
-    return rev.create(store,snap,report,indices,note,rt.revision())
+    path,result=rev.create(store,snap,report,indices,note,rt.revision())
+    if owner['auto_fact_repair'] and result['audit'].get('state')=='REVIEW_REQUIRED' and result['audit'].get('review',{}).get('unsupported'):
+        from .cp07_revision_fact_repair import repair
+        return repair(store,path,rt)
+    return path,result
 
 
 def mix_current(store,pid,ep,runtime,rec,notify=lambda _:None,*,permission=False,stop=None):

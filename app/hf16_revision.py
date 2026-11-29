@@ -260,6 +260,8 @@ def repair_candidate(store,path,gpt):
     from .hf16_p323 import digest
     path=Path(path).resolve();rec=link.load(path);ident=rec['identity'];pid=ident['project_id'];root=(store.path.parent/'hf16'/pid/'revisions').resolve()
     require(root in path.parents and path.name=='candidate.json' and path.parent.name==digest(rec['response']),'Wrong candidate path')
+    from .cp07_studio_candidate import assert_legacy_allowed
+    assert_legacy_allowed(store.path.parent,pid)
     snap=review.snapshot(store,pid,ident['proposal_id']);ensure_available(store,snap)
     require(snap['identity']==ident and review.digest(snap)==rec['parent_sha256'],'Stale candidate')
     docs=original_docs(store,pid,ident['proposal_id']);require(digest(docs)==rec['parent_documents_sha256'],'Source documents changed')
