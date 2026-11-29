@@ -323,7 +323,11 @@ class Workspace(QObject):
         from .hf12_local import ready as local_ready
         from .hf16_fix01j import settings as p1_settings
         p1cfg=p1_settings(self.home,pid)
-        if mode=='film' and shot_ids is None and not regen and not (p1cfg['enabled'] and p1cfg['auto_muse_qc'] and p1cfg['unattended']) and local_ready(st.store,pid,ep):
+        from .cp07_studio_candidate import owner_path,authorize_production
+        runtime=None
+        if owner_path(self.home,pid).exists():
+            runtime=authorize_production(st.store,pid,st.gpt_panel.cp07_sessions.get(pid),mode)
+        if runtime is None and mode=='film' and shot_ids is None and not regen and not (p1cfg['enabled'] and p1cfg['auto_muse_qc'] and p1cfg['unattended']) and local_ready(st.store,pid,ep):
             self.local_assemble(ep);return
         if not st.muse_token.text().strip():
             try:st.do_load_gateway_key()
@@ -348,20 +352,24 @@ class Workspace(QObject):
         if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS')!='1' and st.muse_url.text().strip().rstrip('/') in ('http://127.0.0.1:18610','http://localhost:18610') and st.gateway_manager.installed() and not st.gateway_manager.port_busy():
             try:st.gateway_manager.start()
             except Exception as ex:st.statusBar().showMessage('Muse chưa khởi động: '+clean_progress_detail(ex),10000)
-        direction_gpt=self.direction_client(pid) if mode=='film' else None
+        direction_gpt=self.direction_client(pid) if mode=='film' and runtime is None else None
         if shot_ids is not None and self.auto_enabled(pid):self.set_auto(pid,'hold')
         self.active_pid=pid;self.auto_phase=mode if auto else ''
         if auto:self.set_auto(pid,'running_'+mode)
         client=MuseClient(st.muse_token.text().strip(),st.muse_url.text().strip(),admin_key=st.muse_admin_token.text().strip());model=st.r7_model.text().strip();allow=st.muse_video_ref_experiment.isChecked();cap=min(10,st.gateway_concurrency.value(),muse_pool.gateway_limit(st.gateway_manager.directory) or st.gateway_concurrency.value());db=st.store.path;self.stop=threading.Event();stop=self.stop;home=self.home
+        if runtime is not None:client=runtime.muse_transport.client.fork()
         self.snapshot={'status':'RUNNING','message':'Đã nhận lệnh · chuẩn bị kiểm tra Muse','mode':mode,'episode':ep,'project_id':pid,'shot_ids':shot_ids};self.master_msg.setText(self.snapshot['message'])
         def work(notify):
             from filelock import FileLock
             with FileLock(str(home/'r8_production.lock'),timeout=0):
                 local=Store(db,recover_progress=False)
-                try:return eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc).run()
+                try:return eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc,production_runtime=runtime).run()
                 finally:local.close()
         self.launch_worker(work)
     def direction_client(self,pid):
+        from .cp07_studio_candidate import owner_path,authorize_production
+        if owner_path(self.home,pid).exists():
+            return authorize_production(self.st.store,pid,self.st.gpt_panel.cp07_sessions.get(pid),'film').direction()
         from .hf16_ai_router import from_studio
         return from_studio(self.st,pid,self.home/'hf16'/pid)
     def test_direction(self):
@@ -503,6 +511,8 @@ class Workspace(QObject):
         def act():
             st=self.st;pid=st.require_pid()
             if self.busy() or st.workers or st.login_workers or st.muse_polling or st.muse_downloading:return
+            from .cp07_studio_candidate import assert_legacy_allowed
+            assert_legacy_allowed(self.home,pid)
             from .hf12_local import ready,assemble
             if not ready(st.store,pid,ep):raise ValueError('Chưa đủ Shot QC / Gate B')
             db=st.store.path;model=st.r7_model.text().strip();home=self.home;self.stop=threading.Event();stop=self.stop

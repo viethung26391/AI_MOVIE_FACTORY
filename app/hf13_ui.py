@@ -573,7 +573,12 @@ class Shell(QWidget):
         self.stop_button.setText('Đang dừng an toàn…' if st.r8.busy() and st.r8.stop and st.r8.stop.is_set() else 'Dừng sản xuất' if st.r8.busy() else 'Đã dừng cục bộ')
         self.stop_button.setEnabled(bool(st.r8.busy() or st.r8.auto_queue) and not bool(st.r8.stop and st.r8.stop.is_set()))
         from .hf16_ai_router import policy
-        self.mode_button.setText('AI · '+policy(st.store.path.parent,pid) if pid else 'AI · Chọn dự án');self.mode_button.setEnabled(bool(pid) and not st.r8_busy() and not st.workers and not st.gpt_panel.inflight)
+        from .cp07_studio_candidate import owner_path,read_owner
+        mode_label=policy(st.store.path.parent,pid) if pid else 'Chọn dự án'
+        if pid and owner_path(st.store.path.parent,pid).exists():
+            try:mode_label='CP07 · '+read_owner(st.store.path.parent,pid)['policy']['mode']
+            except (OSError,ValueError,KeyError,TypeError):mode_label='CP07 · Cần đối soát'
+        self.mode_button.setText('AI · '+mode_label);self.mode_button.setEnabled(bool(pid) and not st.r8_busy() and not st.workers and not st.gpt_panel.inflight)
         p=st.store.project(pid) if pid else None;sc=st.store.scenes(pid) if p else [];sh=st.store.shots(pid) if p else [];jobs=st.store.jobs(pid) if p else [];projects=st.store.projects();self.current.setText(p['title'] if p else 'Chưa chọn dự án');self.project.setText(p['title'] if p else 'Chưa chọn dự án')
         for w,val in zip(self.metrics,(len(projects),len(sc),f'{sum(s["status"]=="QC_PASS" for s in sh)}/{len(sh)}',sum(j['kind']=='video' and j['status'].lower()=='downloaded' for j in jobs))):w.setText(str(val))
         if p:

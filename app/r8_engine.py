@@ -94,7 +94,14 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
     return r
 
 class Engine:
-    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None):
+    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None):
+        from .cp07_studio_candidate import owner_path,authorize_production
+        if owner_path(home,pid).exists() and mode!='export':
+            runtime=authorize_production(store,pid,production_runtime,mode)
+            if mode=='film':
+                if not allow_refs:raise ValueError('CP07_REQUIRES_MUSE_MEDIA_QC')
+                direction_gpt=runtime.direction();post_endpoint=runtime.post()
+        elif production_runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
         self.post_endpoint=post_endpoint
         if post_endpoint is not None:

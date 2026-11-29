@@ -20,7 +20,7 @@ class RuntimeEndpoints:
         self.policy=normalize(**policy)
         if set(connections)!=set(self.policy['enabled_providers']):
             raise RouteError('RUNTIME_SELECTED_CONNECTIONS_REQUIRED')
-        self.endpoints={}
+        self.endpoints={};self.muse_transport=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
                 raise RouteError('RUNTIME_CONNECTION_SCHEMA')
@@ -31,6 +31,7 @@ class RuntimeEndpoints:
                 if self.home not in t.folder.resolve().parents:
                     raise RouteError('RUNTIME_GATEWAY_FOLDER_MISMATCH')
                 self.endpoints[provider]=gateway_endpoint(provider,cid,t,ready=ready)
+                if provider=='MUSE':self.muse_transport=t
             else:
                 if not isinstance(t,ClaudeTextAdapter if provider=='CLAUDE' else GeminiTextAdapter) or t.project_id!=pid or t.ledger.root.resolve()!=self.home/'ai_exchanges'/pid:
                     raise RouteError('RUNTIME_DIRECT_PROJECT_MISMATCH')

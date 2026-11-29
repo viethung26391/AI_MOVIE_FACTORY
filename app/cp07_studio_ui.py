@@ -11,13 +11,13 @@ from .hf15_auto import GPTTransport
 from .ai_provider_adapters import ClaudeTextAdapter,GeminiTextAdapter,ClaudeHttpTransport,GeminiHttpTransport
 from .cp07_runtime import RuntimeEndpoints
 from .cp07_unified_router import RouteError,digest
-from .cp07_studio_candidate import ensure_fresh,read_owner,execute
+from .cp07_studio_candidate import ensure_fresh,read_owner,execute,bound_runtime
 
 
-def launch(panel,*,resume=False):
+def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
-    previous=read_owner(home,pid) if resume else None
-    if not resume:ensure_fresh(st.store,pid)
+    previous=read_owner(home,pid) if resume or bind_only else None
+    if previous is None:ensure_fresh(st.store,pid)
     dlg=QDialog(panel);dlg.setWindowTitle('CP07 · Kịch bản Multi-AI (nghiệm thu)')
     v=QVBoxLayout(dlg);msg=QLabel('Chỉ dự án mới. Tạo bản nháp qua Router CP07 và Validator thật; có thể dùng hạn mức AI. Không tự nhập, không render. API key chỉ giữ trong phiên này.')
     msg.setWordWrap(True);v.addWidget(msg);form=QFormLayout();v.addLayout(form)
@@ -73,6 +73,12 @@ def launch(panel,*,resume=False):
     claude_key.clear();gemini_key.clear()
     runtime=RuntimeEndpoints(home,pid,policy,cfg)
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
+    if previous:bound_runtime(home,pid,runtime)
+    if bind_only:
+        panel.cp07_sessions[pid]=runtime
+        panel.status.setText('CP07 · Đã kết nối lại cấu hình phiên; chưa xác minh API live.')
+        return
+    panel.cp07_sessions[pid]=runtime
     st.save_creative_note();note=st.r8_note.text();db=st.store.path
     def work(notify):
         from .storage import Store

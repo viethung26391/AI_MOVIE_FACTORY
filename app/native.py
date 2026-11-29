@@ -213,7 +213,16 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
     from .production import inspect_production_zip
     manifest,plan=inspect_production_zip(path,progress=progress)
     require(manifest['schema_version']=='3.0','Sai schema V6')
-    pid,rid=plan['project_id'],plan['request_id']; require(source in ('CHATGPT_WEB','GPT2API','MUSE2API'),'Schema 3.0 cần nguồn GPT hợp lệ')
+    pid,rid=plan['project_id'],plan['request_id']
+    from .cp07_studio_candidate import owner_path,verified_draft
+    if owner_path(store.path.parent,pid).exists():
+        from .gpt_gateway_link import sha
+        from .contracts import ContractError
+        try:_,candidate=verified_draft(store.path.parent,pid)
+        except (ValueError,OSError,KeyError,TypeError) as ex:raise ContractError('CP07 draft verification failed') from ex
+        require(source=={'GPT':'GPT2API','MUSE':'MUSE2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}[candidate['creative_provider']] and
+                rid==candidate['request_id'] and sha(Path(path).read_bytes())==candidate['result_sha256'],'CP07 chỉ nhập gói chính xác đã qua Fact Audit')
+    else:require(source in ('CHATGPT_WEB','GPT2API','MUSE2API'),'Schema 3.0 cần nguồn GPT hợp lệ')
     require(expected_pid is None or pid==expected_pid,'ZIP không thuộc dự án đang chọn')
     require(SAFE_ID.fullmatch(pid) and SAFE_ID.fullmatch(rid),'Project/Request ID sai')
     req=store.one('SELECT * FROM package_requests WHERE request_id=?',(rid,)); require(req and req['project_id']==pid,'Không có request tương ứng')

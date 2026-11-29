@@ -101,3 +101,72 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
         endpoint=runtime.screenplay(acquire_research=True,auto_fact_repair=owner['auto_fact_repair'])
         out=finish(store,rec,endpoint,notify);link.save(current,out)
         return out
+
+
+def verified_checkpoint(home,pid):
+    owner=read_owner(home,pid)
+    rec=link.load(current_path(home,pid))
+    if (rec.get('cp07_candidate')!=owner['sha256'] or rec.get('project_id')!=pid or
+        rec.get('request_id')!=owner['request_id'] or rec.get('cinema_mode')!=owner['policy']['creativity']):
+        raise RouteError('CP07_CANDIDATE_CHECKPOINT_IDENTITY')
+    return owner,rec
+
+
+def verified_draft(home,pid):
+    owner,rec=verified_checkpoint(home,pid)
+    if rec.get('state') not in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
+        raise RouteError('CP07_DRAFT_NOT_READY')
+    folder=Path(home).resolve()/'hf16'/pid/'prepared_screenplay_pilot'/owner['request_id']
+    req=Path(rec['request_path']).resolve();result=Path(rec['result_path']).resolve()
+    if req!=folder/'REQUEST.zip' or (folder not in result.parents and
+        (Path(home).resolve()/'diagnostics'/'hf11_repair'/pid/owner['request_id']) not in result.parents):
+        raise RouteError('CP07_DRAFT_SCOPE')
+    raw=req.read_bytes();data=result.read_bytes()
+    if link.sha(raw)!=rec['request_sha256'] or link.sha(data)!=rec['result_sha256']:
+        raise RouteError('CP07_DRAFT_HASH')
+    m=link.inspect(data,'PRODUCTION_PACKAGE')
+    if any(m[k]!=rec[k] for k in ('project_id','request_id','base_revision')):
+        raise RouteError('CP07_DRAFT_IDENTITY')
+    from . import hf16_research as research
+    pack=link.load(folder/'research_pack.json')
+    if research.hash_obj(pack)!=rec.get('evidence_sha256'):
+        raise RouteError('CP07_DRAFT_EVIDENCE_HASH')
+    a=rec.get('fact_audit',{})
+    if a.get('state') not in ('AI_REVIEWED_PASS','NOT_REQUIRED') or a.get('result_sha256')!=rec['result_sha256'] or a.get('evidence_sha256')!=rec['evidence_sha256']:
+        raise RouteError('CP07_DRAFT_FACT_AUDIT')
+    if rec.get('creative_provider') not in owner['policy']['enabled_providers']:
+        raise RouteError('CP07_DRAFT_PROVIDER')
+    return owner,rec
+
+
+def bound_runtime(home,pid,runtime):
+    owner,rec=verified_checkpoint(home,pid)
+    if runtime is None:
+        raise RouteError('CP07_RUNTIME_SESSION_REQUIRED · Mở CP07 · Kết nối lại AI cho dự án.')
+    if runtime.home!=Path(home).resolve() or runtime.pid!=pid or runtime.policy!=owner['policy'] or connection_snapshot(runtime)!=owner['connections']:
+        raise RouteError('CP07_CANDIDATE_CONNECTION_OR_POLICY_CHANGED')
+    return runtime
+
+
+def authorize_production(store,pid,runtime,mode):
+    """Existing candidate, exact imported package, approved script, CP06 film path."""
+    from .hf14_policy import script_approval
+    from .hf16_fix01j import settings
+    home=store.path.parent
+    bound_runtime(home,pid,runtime)
+    owner,rec=verified_draft(home,pid)
+    if mode not in ('master','film'):raise RouteError('CP07_PRODUCTION_MODE_UNSUPPORTED')
+    if rec['state']!='IMPORTED':raise RouteError('CP07_IMPORT_REQUIRED')
+    import json
+    rows=store.many("SELECT id,data,request_id FROM proposals WHERE project_id=? AND status='APPLIED'",(pid,))
+    if len(rows)!=1 or rows[0]['request_id']!=owner['request_id']:
+        raise RouteError('CP07_APPLIED_PROPOSAL_MISMATCH')
+    src=json.loads(rows[0]['data']).get('_production_source',{})
+    if src.get('package_file_sha256')!=rec['result_sha256']:
+        raise RouteError('CP07_APPLIED_PACKAGE_HASH')
+    if not script_approval(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
+    if mode=='film':
+        cfg=settings(home,pid)
+        if not (cfg['enabled'] and cfg['auto_muse_qc'] and cfg['unattended']):
+            raise RouteError('CP07_SCRIPT_FIRST_REQUIRED · Bật FIX01J QC Muse và Unattended trong Cài đặt.')
+    return runtime

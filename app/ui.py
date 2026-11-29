@@ -330,7 +330,9 @@ class Studio(QMainWindow):
         if not path:return
         auto=self.r8_auto_import.isChecked() if auto_override is None else bool(auto_override)
         if auto and not authorized and not self.confirm('Sau import hợp lệ, chờ bạn duyệt kịch bản; sau đó tự gửi Muse tạo Master nháp; khi duyệt đủ sẽ tự tạo phim. Tối đa 10 lần tạo mỗi tài nguyên; không gửi lại job chưa rõ kết quả. Bạn đồng ý?'):return
-        allow_local_repair=bool(getattr(self,'gpt_panel',None) and self.gpt_panel.auto_repair.isChecked()) if source in ('GPT2API','MUSE2API') else self.confirm('Cho phép tự sửa cấu trúc Master nếu xác định chắc chắn? Không gọi GPT, không sửa sáng tạo.')
+        from .cp07_studio_candidate import owner_path
+        candidate=owner_path(self.store.path.parent,pid).exists()
+        allow_local_repair=False if candidate else (bool(getattr(self,'gpt_panel',None) and self.gpt_panel.auto_repair.isChecked()) if source in ('GPT2API','MUSE2API') else self.confirm('Cho phép tự sửa cấu trúc Master nếu xác định chắc chắn? Không gọi GPT, không sửa sáng tạo.'))
         def work(report):
             local=Store(self.store.path,recover_progress=False)
             from .production_control import audit_plan,report_zip

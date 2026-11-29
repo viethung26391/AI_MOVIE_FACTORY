@@ -13,7 +13,7 @@ from .hf15_auto import GPTTransport
 
 class GatewayPanel(QWidget):
     def __init__(self,studio,home):
-        super().__init__(studio);self.st=studio;self.home=Path(home);self.active=None;self.inflight=False;self.accounts=[];self.auto=None;self.managed_ready=False
+        super().__init__(studio);self.st=studio;self.home=Path(home);self.active=None;self.inflight=False;self.accounts=[];self.auto=None;self.managed_ready=False;self.cp07_sessions={}
         self.pref_path=self.home/'hf14_gpt_preferences.json';self.prefs=hp.read(self.pref_path);self._loading_catalog=False
         self.expected=link.sha((Path(__file__).resolve().parents[1]/'workflows'/'GPT2API_V86.zip').read_bytes())
         v=QVBoxLayout(self);v.addWidget(QLabel('GPT2API • Workflow V8.6 đã kèm, dùng chung với Muse2API'))
@@ -29,6 +29,7 @@ class GatewayPanel(QWidget):
         self.btn(v,'CHỌN AI DỰ ÁN · GPT + MUSE / MUSE ONLY',self.engine_policy)
         self.btn(v,'TẠO KỊCH BẢN',self.send).setProperty('primary',True)
         self.btn(v,'CP07 · Tạo kịch bản Multi-AI (dự án mới)',self.send_cp07)
+        self.btn(v,'CP07 · Kết nối lại AI cho dự án',self.bind_cp07)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Theo dõi / nhận lại Job',self.resume);self.btn(r,'Nhập ZIP đã nhận',self.import_saved)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Mở thư mục Job',self.open_folder);self.btn(r,'Đóng Job đã xử lý',self.archive)
         r=QHBoxLayout();v.addLayout(r);self.btn(r,'Phục hồi / kiểm định lại bằng chứng (P3.1)',lambda:self.send(recover=True))
@@ -123,6 +124,9 @@ class GatewayPanel(QWidget):
         assert_legacy_allowed(self.home,pid)
         mode,ok=QInputDialog.getItem(self,'AI dự án','Chọn nhà cung cấp AI cho '+pid,list(MODES),MODES.index(policy(self.home,pid)),False)
         if ok:set_policy(self.home,pid,mode);self.status.setText('AI dự án: '+mode)
+    def bind_cp07(self):
+        from .cp07_studio_ui import launch
+        return launch(self,bind_only=True)
     def send_cp07(self,resume=False):
         from .cp07_studio_ui import launch
         return launch(self,resume=resume)
@@ -285,8 +289,12 @@ class GatewayPanel(QWidget):
         snap=review.snapshot(self.st.store,pid,prop['id']) if prop else review.draft_snapshot(self.record(pid),pid,self.st.store.project(pid)['revision'])
         identity=snap['identity'];folder=self.home/'hf16'/pid/'gpt';cached=review.v86_report_path(self.home,snap).is_file() or (not refresh and review.report_path(self.home,snap).is_file())
         if not cached:
-            from .hf16_ai_router import from_studio
-            ai=from_studio(self.st,pid,folder.parent)
+            from .cp07_studio_candidate import owner_path,bound_runtime
+            if owner_path(self.home,pid).exists():
+                ai=bound_runtime(self.home,pid,self.cp07_sessions.get(pid)).doctor()
+            else:
+                from .hf16_ai_router import from_studio
+                ai=from_studio(self.st,pid,folder.parent)
             if not self.st.confirm('Đánh giá kịch bản '+str(identity.get('proposal_id') or identity['request_id'])+' · REV '+str(identity['current_revision'])+'?\nChỉ đánh giá bản kịch bản đã chọn, không sửa, không duyệt và không chạy Muse.'):return
         def work(report):
             return review.doctor(snap,None if cached else ai,self.home,refresh=refresh)
