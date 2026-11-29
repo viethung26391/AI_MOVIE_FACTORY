@@ -126,13 +126,13 @@ def consult(mode,gpt,muse,home,folder,context,notify=lambda _:None):
     out={'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'SPECIALIST_FIX01','gpt_draft':g,'muse_proposal':results,'final_authority':('Muse' if hasattr(gpt,'run_prompt') else 'GPT')+' reviews the supplied draft and scene-specific Muse suggestions, rejects irrelevant/unverified text, preserves user locks and facts, and finalizes screenplay. Never blindly merge. Tool is the sole intermediary.'}
     link.save(p,{'state':'COMPLETED','advice':out,'sha256':digest(out)});return out
 
-def attach_advice(raw,advice):
+def attach_advice(raw,advice,*,authority=AUTHORITY):
     if advice.get('mode')=='FAST':return raw
     m=link.inspect(raw,'REQUEST')
     with zipfile.ZipFile(io.BytesIO(raw)) as z:files={n:z.read(n) for n in z.namelist() if n!='manifest.json'}
     name='context/hf16_collaboration.json'
     if name in files:raise ValueError('Collaboration already attached')
-    files[name]=canonical({'authority':AUTHORITY,'advice':advice}).encode()
+    files[name]=canonical({'authority':authority,'advice':advice}).encode()
     m['files']=[{'path':n,'bytes':len(b),'sha256':link.sha(b)} for n,b in sorted(files.items())]
     out=io.BytesIO()
     with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:

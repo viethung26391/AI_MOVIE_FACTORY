@@ -1,0 +1,87 @@
+"""P4C2B2 prepared screenplay collaboration and audit, offline-testable.
+
+Stages share the enclosing request lock and policy. Muse consultation is
+strictly Muse-only within the selected production mode. No media generation.
+Research acquisition, automatic fact repair and Studio cutover are separate.
+"""
+import io,json,zipfile
+from pathlib import Path
+from . import gpt_gateway_link as link, hf16_research as research
+from . import hf16_collaboration as legacy
+from .cp07_unified_router import RouteError,digest
+
+AUTHORITY=legacy.AUTHORITY.replace(
+    'GPT is final creative authority, Muse advice is not approval or capability evidence.',
+    'The selected final screenplay specialist owns creative decisions. Muse scene advice is advisory, not approval or capability evidence.')
+
+
+def dispatch_stage(client,folder,base_id,stage,task,context,instruction,*,muse_only=False):
+    task_id=base_id+'_'+stage
+    receipt=client.core.root/(task_id+'.json')
+    claim=Path(folder)/(task_id+'.dispatch.json')
+    identity={'task_id':task_id,'payload_sha256':digest({'task':task,'context':context,'instruction':instruction})}
+    if claim.exists():
+        if link.load(claim)!=identity or not receipt.exists():
+            raise RouteError('SCREENPLAY_STAGE_UNRESOLVED_NO_RESEND')
+    elif receipt.exists():
+        raise RouteError('SCREENPLAY_STAGE_ORPHAN_NO_RESEND')
+    else:
+        link.save(claim,identity)
+    policy=client.policy
+    result=client.core.run(task_id,task,context,instruction,mode=policy['mode'],
+                           enabled_providers=policy['enabled_providers'],
+                           priority=['MUSE'] if muse_only else policy['priority'])
+    return result,link.load(receipt)['provider']
+
+
+def collaborate(client,folder,base_id,raw,pack,notify):
+    mode=client.policy['creativity']
+    if mode=='FAST':
+        return None
+    _,ctx=research.request_data(raw)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        ctx['project']=json.loads(z.read('context/project.json'))
+        ctx['task_contract']=json.loads(z.read('task.json'))
+        # Keep complete text planning inputs and delivered skill references.
+        ctx['request_documents']={n:z.read(n).decode('utf-8') for n in z.namelist()
+                                  if n.startswith('context/') and n.endswith(('.json','.md','.txt','.srt'))}
+    ctx['request_identity']={k:pack[k] for k in ('project_id','request_id','base_revision')}
+    ctx['facts']=pack['facts']
+    notify('Unified AI · xây dựng bản nháp')
+    draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',ctx,
+                                       AUTHORITY+'\n'+legacy.DRAFT_CONTRACT)
+    draft=legacy.validate_draft(draft)
+    scenes=draft['scenes'] if mode=='CINEMA MAX' else [s for s in draft['scenes'] if s['priority']]
+    if not scenes:
+        raise RouteError('SCREENPLAY_PRO_REQUIRES_PRIORITY_SCENE')
+    project={k:ctx['project'][k] for k in ('title','idea','style','mode','language','aspect','target_sec') if k in ctx['project']}
+    project['request_identity']=ctx['request_identity']
+    rows=[]
+    for sc in scenes:
+        notify('Muse · làm giàu Scene '+sc['id'])
+        scene_context={'project':project,'user_note':ctx.get('user_note',''),'story':draft['overview']['story'],
+                       'scene':sc,'facts':pack['facts']}
+        advice,provider=dispatch_stage(client,folder,base_id,'SC_'+digest(sc['id'])[:32],
+                                       'SCENE_CONSULTATION',scene_context,
+                                       'Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE,
+                                       muse_only=True)
+        rows.append({'scene_id':sc['id'],'provider':provider,'advice':legacy.validate_advice(advice)})
+    return {'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
+            'draft_provider':draft_provider,'gpt_draft':draft,
+            'muse_proposal':rows,'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}
+
+
+def audit_prepared(client,folder,base_id,raw,pack,notify):
+    if pack['status']=='NOT_REQUIRED':
+        return {'state':'NOT_REQUIRED','result_sha256':link.sha(raw),'evidence_sha256':research.hash_obj(pack)}
+    notify('Unified AI · kiểm định dữ kiện trên gói phim')
+    ctx=research.audit_context(raw,pack)
+    # Tie the stage to exact artifact bytes and evidence, not a free new attempt.
+    ctx['draft_sha256']=link.sha(raw)
+    ctx['evidence_sha256']=research.hash_obj(pack)
+    instruction=research.AUDIT_INSTRUCTION.replace('GPT owns scientific/semantic judgment','The selected AI owns scientific/semantic judgment')
+    value,provider=dispatch_stage(client,folder,base_id,'AUDIT','FACT_AUDIT',ctx,instruction)
+    report=research.assess_audit(raw,pack,value,ctx)
+    report['review_provider']=provider
+    link.save(Path(folder)/'FACT_AUDIT_UNIFIED.json',report)
+    return report

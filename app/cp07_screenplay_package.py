@@ -1,8 +1,8 @@
-"""P4C2B1 — pilot completion of a prepared fictional screenplay request.
+"""P4C2B2 — pilot completion of a prepared screenplay request.
 
 Uses the existing V8.6 local compiler and Studio preflight. Only explicit
 injection into hf16_muse_screenplay.finish is supported. No Studio cutover,
-research bypass, collaboration, paid transport setup, or implicit import.
+research bypass, paid transport setup, or implicit import.
 """
 import io
 import zipfile
@@ -20,11 +20,11 @@ def assert_legacy_owner(folder):
 
 
 class PreparedScreenplayEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST'):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
-        self.policy=normalize(mode,enabled_providers=enabled_providers,priority=priority,creativity='FAST')
+        self.policy=normalize(mode,enabled_providers=enabled_providers,priority=priority,creativity=creativity)
 
 
 def same_documents(a,b,*,ignore_manifest=False):
@@ -50,8 +50,8 @@ def finish_prepared(store,rec,client,notify):
     expected=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
     if folder!=expected or request.name!='REQUEST.zip':
         raise RouteError('SCREENPLAY_PILOT_SCOPE_REQUIRED')
-    if rec.get('cinema_mode')!='FAST':
-        raise RouteError('SCREENPLAY_COLLABORATION_NOT_WIRED')
+    if rec.get('cinema_mode')!=client.policy['creativity']:
+        raise RouteError('SCREENPLAY_COLLABORATION_NOT_WIRED_POLICY_MISMATCH')
     if any(rec.get(k) for k in ('job_id','result_path','gateway_id')):
         raise RouteError('SCREENPLAY_EXISTING_JOB_REQUIRES_RECONCILIATION')
     raw=request.read_bytes()
@@ -59,12 +59,12 @@ def finish_prepared(store,rec,client,notify):
     link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED')
     link.require(all(m[k]==rec[k] for k in ('project_id','request_id','base_revision')),'REQUEST_IDENTITY_MISMATCH')
     link.require(store.project(pid)['revision']==rec['base_revision'] and not store.one('SELECT id FROM proposals WHERE request_id=?',(rid,)),'PROJECT_REVISION_OR_PROPOSAL_CHANGED')
-    # Only a verified no-research plan is supported at this checkpoint.
+    # Only a verified existing research pack may enter this pilot.
     pack=link.load(folder/'research_pack.json')
     link.require(research.hash_obj(pack)==rec['evidence_sha256'],'EVIDENCE_PACK_CHANGED')
     research.validate_pack(pack,m)
-    if pack.get('status')!='NOT_REQUIRED':
-        raise RouteError('SCREENPLAY_RESEARCH_PIPELINE_NOT_WIRED')
+    if pack.get('status') not in ('NOT_REQUIRED','EVIDENCE_READY'):
+        raise RouteError('SCREENPLAY_RESEARCH_INSUFFICIENT')
     enriched=research.attach(raw,pack)  # validates plan, forced research and request hash
     marker=folder/OWNER
     binding={'schema':'CP07_PREPARED_SCREENPLAY_V1','project_id':pid,'request_id':rid,
@@ -82,6 +82,12 @@ def finish_prepared(store,rec,client,notify):
         if receipt.exists() or any(p.name not in allowed for p in folder.iterdir()):
             raise RouteError('SCREENPLAY_EXISTING_ARTIFACTS_RECONCILE')
         link.save(marker,binding)
+    from .cp07_screenplay_collaboration import collaborate, audit_prepared
+    collaboration=collaborate(client,folder,task_id,raw,pack,notify)
+    if collaboration is not None:
+        from .hf16_collaboration import attach_advice
+        from .cp07_screenplay_collaboration import AUTHORITY
+        enriched=attach_advice(enriched,collaboration,authority=AUTHORITY)
     if enriched_path.exists():
         saved=enriched_path.read_bytes()
         if not same_documents(saved,enriched):
@@ -124,10 +130,14 @@ def finish_prepared(store,rec,client,notify):
     dest=Path(prepare_import(store,pid,dest,provider,notify))
     check=preflight(store,pid,dest)
     link.save(folder/'PREFLIGHT_UNIFIED.json',check)
-    return dict(rec,state='DRAFT_READY' if check['ok'] else 'REVIEW_REQUIRED',
-                validation_error='' if check['ok'] else check['error'],
+    audit={'state':'NOT_RUN_TECHNICAL_PREFLIGHT_FAILED','evidence_sha256':research.hash_obj(pack),
+           'result_sha256':link.sha(dest.read_bytes())}
+    if check['ok']:
+        audit=audit_prepared(client,folder,task_id,dest.read_bytes(),pack,notify)
+    ready=check['ok'] and audit['state'] in ('NOT_REQUIRED','AI_REVIEWED_PASS')
+    return dict(rec,state='DRAFT_READY' if ready else 'REVIEW_REQUIRED',
+                validation_error='' if ready else (check['error'] if not check['ok'] else 'FACT_AUDIT_REVIEW_REQUIRED'),
                 result_path=str(dest),result_sha256=link.sha(dest.read_bytes()),
                 creative_provider=provider,routing='CP07_FIX02_P4C2B1',
                 research_version=research.SCHEMA,
-                fact_audit={'state':'NOT_REQUIRED','evidence_sha256':research.hash_obj(pack),
-                            'result_sha256':link.sha(dest.read_bytes())})
+                fact_audit=audit,collaboration=collaboration)
