@@ -49,7 +49,8 @@ source_backups/
 models/*
 !models/*MANIFEST*.json
 
-# Local app metadata
+# Export outputs
+EXPORTS/
 .claude/settings.local.json
 **/.claude/settings.local.json
 *.log
