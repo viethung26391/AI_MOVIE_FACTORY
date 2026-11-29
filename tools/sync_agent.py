@@ -1,4 +1,4 @@
-"""P2: explicit read-only GitHub task intake and durable status reporting."""
+"""P2-P4: owner-bound task intake, locally authorized self-tests and durable reports."""
 from __future__ import annotations
 import argparse
 import contextlib
@@ -19,7 +19,7 @@ REPO = 'viethung26391/AI_MOVIE_FACTORY'
 OWNER_ID = 362676333
 REPO_ID = 1476590570
 TASK_ISSUE, REPORT_ISSUE = 5, 3
-KINDS = frozenset({'STATUS','CHECK_PYTHON','CHECK_FFMPEG','GIT_STATUS','SOURCE_SYNC_STATUS'})
+KINDS = frozenset({'STATUS','CHECK_PYTHON','CHECK_FFMPEG','GIT_STATUS','SOURCE_SYNC_STATUS','RUN_CONTROL_SELFTEST'})
 BASE = 'repos/' + REPO
 MAX_BODY = 4096
 MAX_PAGES = 20
@@ -104,6 +104,7 @@ class Journal:
         if kind: payload['kind']=kind
         if detail is not None: payload['detail']=detail
         self.db.execute('INSERT INTO events(id,payload) VALUES(?,?)',(eid,json.dumps(payload,ensure_ascii=True,separators=(',',':'))))
+        return eid
     def recover(self):
         with self.db:
             for row in self.db.execute("SELECT * FROM tasks WHERE state IN ('RECEIVED','RUNNING')").fetchall():
@@ -129,7 +130,7 @@ class Journal:
     def transition(self,task,state,detail=None):
         with self.db:
             self.db.execute('UPDATE tasks SET state=? WHERE id=?',(state,task['id']))
-            self.event(state,task['id'],task['kind'],detail)
+            return self.event(state,task['id'],task['kind'],detail)
 
 def executable(name):
     p=shutil.which(name+'.exe' if os.name=='nt' else name)
@@ -227,7 +228,35 @@ def flush(journal,remote,limit=20):
             raise AgentError('REPORT_RECEIPT_UNKNOWN')
         with journal.db: journal.db.execute('UPDATE events SET delivered=1 WHERE id=?',(row['id'],))
 
-def serve(root,home,interval,once):
+def execute_task(journal,remote,task,root,allow_selftests=False):
+    from tools.remote_tasks import TASK,run_selftest
+    kind=task['kind']
+    if kind==TASK and not allow_selftests:
+        journal.transition(task,'BLOCKED',{'code':'LOCAL_SELFTEST_DISABLED'})
+        return
+    started=journal.transition(task,'RUNNING')
+    try:
+        flush(journal,remote)
+    except (AgentError,OSError,ValueError,subprocess.SubprocessError):
+        journal.transition(task,'BLOCKED',{'code':'REPORT_UNAVAILABLE_NOT_EXECUTED'})
+        raise
+    if not journal.db.execute('SELECT delivered FROM events WHERE id=?',(started,)).fetchone()[0]:
+        journal.transition(task,'BLOCKED',{'code':'REPORT_BACKLOG_NOT_EXECUTED'})
+        return
+    if now()>=dt.datetime.strptime(task['expires_at'],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=dt.timezone.utc):
+        journal.transition(task,'BLOCKED',{'code':'TASK_EXPIRED_BEFORE_EXECUTION'})
+        return
+    try:
+        detail=run_selftest(True) if kind==TASK else diagnostics(kind,root,remote)
+        if kind==TASK:
+            state='PASS' if detail['code']=='SELFTEST_PASS' else 'FAIL'
+        else:
+            state='FAIL' if detail['code'] in ('PYTHON_MISMATCH','SOURCE_SYNC_BLOCKED') else 'PASS'
+        journal.transition(task,state,detail)
+    except (AgentError,OSError,ValueError,IndexError,subprocess.SubprocessError):
+        journal.transition(task,'FAIL',{'code':'TASK_FAILED'})
+
+def serve(root,home,interval,once,allow_selftests=False):
     with exclusive(home/'agent.lock'):
         journal=Journal(home/'journal.sqlite3')
         remote=GitHub(root); online=False; verified=False; heartbeat=0.0; waiting=False; success=False
@@ -249,12 +278,7 @@ def serve(root,home,interval,once):
                     for comment in remote.comments(TASK_ISSUE):
                         task=journal.claim(comment)
                         if not task: continue
-                        journal.transition(task,'RUNNING')
-                        try:
-                            detail=diagnostics(task['kind'],root,remote)
-                            journal.transition(task,'FAIL' if detail['code'] in ('PYTHON_MISMATCH','SOURCE_SYNC_BLOCKED') else 'PASS',detail)
-                        except (AgentError,OSError,ValueError,IndexError,subprocess.SubprocessError):
-                            journal.transition(task,'FAIL',{'code':'DIAGNOSTIC_FAILED'})
+                        execute_task(journal,remote,task,root,allow_selftests)
                         flush(journal,remote)
                     flush(journal,remote)
                     success=True
@@ -293,6 +317,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('mode',choices=['run','once','monitor','watch'])
     parser.add_argument('--interval',type=int,default=30)
+    parser.add_argument('--allow-self-tests',action='store_true',help='Allow only the installed Control Center self-test suite; default off')
     parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[1])
     args=parser.parse_args()
     home=state_home().resolve();home.mkdir(parents=True,exist_ok=True)
@@ -302,7 +327,7 @@ def main():
             if os.name!='nt' or sys.version_info[:2]!=(3,12) or struct.calcsize('P')!=8:
                 raise AgentError('WINDOWS_PYTHON_312_X64_REQUIRED')
             if not 15<=args.interval<=300: raise AgentError('INTERVAL_OUT_OF_RANGE')
-            if not serve(args.root.resolve(),home,args.interval,args.mode=='once'): return 1
+            if not serve(args.root.resolve(),home,args.interval,args.mode=='once',args.allow_self_tests): return 1
     except KeyboardInterrupt: pass
     except AgentError as exc: print('SYNC_BLOCKED',str(exc));return 1
     return 0
