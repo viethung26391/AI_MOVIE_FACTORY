@@ -321,7 +321,7 @@ class GatewayPanel(QWidget):
                     try:return revision_preview(local,pid,rt,snap,report,indices,note)
                     finally:local.close()
             def done(value):
-                path,result=value;self.status.setText('CP07 · Bản sửa riêng '+result['audit']['state']+' · chưa cho áp dụng')
+                path,result=value;self.status.setText('CP07 · Bản sửa riêng '+result['audit']['state']+' · chưa áp dụng')
                 if self.st.pid==pid:self.st.hf14_screenplay.show_candidate(path,result)
             self.run(pid,'CP07 · Tạo bản sửa riêng',work,done)
             return

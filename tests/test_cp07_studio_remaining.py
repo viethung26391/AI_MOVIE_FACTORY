@@ -24,12 +24,16 @@ def test_candidate_evidence_and_revision_preview(tmp_path,candidate,monkeypatch)
     path,out=revision_preview(db,pid,rt,snap,report,[0],'fixture')
     assert out['audit']['state']=='NOT_REQUIRED' and len(calls)==1
     assert revision_preview(db,pid,rt,snap,report,[0],'fixture')==(path,out) and len(calls)==1
-    with pytest.raises(ValueError,match='OWNS_PROJECT'):rev.apply(db,path)
+    with pytest.raises(ValueError,match='RUNTIME_SESSION_REQUIRED'):rev.apply(db,path)
     assert db.project(pid)['revision']==snap['identity']['current_revision']
     new=rev.apply(db,path,runtime=rt)
     from app.cp07_revision_chain import verify_chain
     from app.cp07_studio_candidate import authorize_production
     assert verify_chain(db,pid)==new
+    original_bytes=path.read_bytes()
+    path.write_bytes(original_bytes+b' ')
+    with pytest.raises(RouteError,match='CHAIN_MISMATCH'):verify_chain(db,pid)
+    path.write_bytes(original_bytes)
     assert db.project(pid)['revision']==snap['identity']['current_revision']+1
     rolled=rev.rollback(db,pid,new,runtime=rt)
     assert verify_chain(db,pid)==rolled

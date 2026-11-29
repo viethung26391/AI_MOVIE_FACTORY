@@ -78,7 +78,7 @@ def verify_chain(store,pid):
         path=Path(data.get('_hf16_revision_receipt','')).resolve()
         need(t.get('schema')=='CP07_REVISION_TRANSITION_V1' and t.get('owner_sha256')==owner['sha256'] and
              data.get('_hf16_revision_parent')==previous['id'] and type(t.get('parent_revision')) is int and
-             (last_revision is None or t['parent_revision']==last_revision+1) and
+             (last_revision is None or t['parent_revision']>last_revision) and
              path.is_file() and link.sha(path.read_bytes())==t.get('receipt_sha256'),
              'CP07_REVISION_CHAIN_MISMATCH')
         candidate=verify_receipt(store,pid,path,link.load(path))
