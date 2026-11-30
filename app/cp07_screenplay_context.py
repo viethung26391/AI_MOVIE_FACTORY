@@ -34,7 +34,12 @@ def restore(ctx,rules):
     aliases=out.pop(KEY,None)
     if aliases is None:return out
     if aliases.get('version')!=VERSION:raise RouteError('DRAFT_CONTEXT_ALIAS_VERSION')
-    docs=out['request_documents']
+    docs=out.get('request_documents')
+    # Project-field aliases do not require any document container. Preserve
+    # missing, empty and non-mapping document values exactly unless a document
+    # alias actually needs reconstruction. Never create an artificial field.
+    if (aliases['documents'] or aliases['rule_list']) and not isinstance(docs,dict):
+        raise RouteError('DRAFT_CONTEXT_ALIAS_DOCUMENT_CONTAINER')
     for field in aliases['project_fields']:
         if field not in FIELDS or field in out:raise RouteError('DRAFT_CONTEXT_ALIAS_FIELD')
         out[field]=deepcopy(out['project'][field])

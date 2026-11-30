@@ -77,3 +77,28 @@ def test_new_muse_draft_and_unchanged_final_compiler(tmp_path,prepared):
 def test_version_not_enabled_for_mixed_mode(tmp_path):
     with pytest.raises(RouteError,match='DRAFT_CONTEXT_POLICY'):
         PreparedScreenplayEndpoint(tmp_path,'MOV_TEST',{},mode='GPT + MUSE',creativity='PRO',draft_context_version=VERSION)
+
+
+@pytest.mark.parametrize('documents',[None,[],{},'opaque reference'])
+def test_project_aliases_preserve_optional_document_container(documents):
+    src={'project':{'idea':'A gardener plants flowers. '*100},'request_documents':documents}
+    src['idea']=src['project']['idea']
+    out,report=compact(src,'Write draft')
+    assert report['saved_bytes']>0
+    assert out['request_documents']==documents
+    assert restore(out,route('SCREENPLAY')['rules'])==src
+
+def test_project_aliases_without_document_container():
+    src={'project':{'idea':'A gardener plants flowers. '*100}}
+    src['idea']=src['project']['idea']
+    out,report=compact(src,'Write draft')
+    assert report['saved_bytes']>0 and KEY in out
+    assert 'request_documents' not in out
+    assert restore(out,route('SCREENPLAY')['rules'])==src
+
+def test_document_alias_requires_original_container():
+    out,report=compact(context(),'Write draft')
+    assert report['deduplicated_documents']
+    del out['request_documents']
+    with pytest.raises(RouteError,match='ALIAS_DOCUMENT_CONTAINER'):
+        restore(out,route('SCREENPLAY')['rules'])
