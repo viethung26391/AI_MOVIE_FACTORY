@@ -1,0 +1,91 @@
+"""Read-only Native Muse TEXT status, not server heartbeat or media approval."""
+import json,re,os
+from pathlib import Path
+from .cp07_unified_router import digest,require_id
+from .cp07_native_output import VERSION,PROTOCOL,LIMIT,strict_object
+from . import gpt_gateway_link as link
+from .hf16_ai_router import TASK_CAPABILITIES
+from .cp07_live_snapshot import safe_id
+
+HEX=re.compile(r'[0-9a-f]{64}\Z')
+STATES={'SUBMIT_PENDING','QUEUED','RUNNING','COMPLETED','FAILED','UNKNOWN'}
+
+def read(path,limit):
+    if path.resolve()!=path.absolute() or path.is_symlink() or not path.is_file():raise ValueError('NATIVE_MONITOR_PATH')
+    with path.open('rb') as f:raw=f.read(limit+1)
+    if not 0<len(raw)<=limit:raise ValueError('NATIVE_MONITOR_SIZE')
+    return raw
+
+def load(path,limit=2_000_000):
+    obj=json.loads(read(path,limit))
+    if not isinstance(obj,dict):raise ValueError('NATIVE_MONITOR_OBJECT')
+    return obj
+
+def one(folder,router):
+    tid=require_id(folder.name)
+    claim=load(folder/'request.json')
+    body={k:v for k,v in claim.items() if k!='sha256'}
+    if set(body)!={'identity','request'} or digest(body)!=claim.get('sha256'):raise ValueError('NATIVE_MONITOR_CLAIM')
+    ident=body['identity'];q=body['request'];c=q['output_contract']
+    if not isinstance(ident,str) or not HEX.fullmatch(ident):raise ValueError('NATIVE_MONITOR_IDENTITY')
+    route=load(router/(tid+'.json'))
+    plan=route['plan'];task=plan['task']
+    if (route.get('schema')!='CP07_UNIFIED_TEXT_V1' or route.get('task_id')!=tid
+        or route.get('provider')!='MUSE' or task not in TASK_CAPABILITIES or TASK_CAPABILITIES[task]['kind']!='TEXT'
+        or route.get('state') not in ('SEND_CLAIMED','COMPLETED','UNKNOWN','REFUSED')):
+        raise ValueError('NATIVE_MONITOR_ROUTE')
+    expected={'protocol':PROTOCOL,'format':'JSON_OBJECT','filename':task.lower()+'_'+ident[:16]+'.json','marker':'HF16_NATIVE_'+ident[:32]}
+    if (c!=expected or q.get('account_id') is not None or link.sha(q['prompt'].encode())!=q['prompt_sha256']
+        or q['id']!=digest({'version':VERSION,'identity':ident,'prompt_sha256':q['prompt_sha256']})):
+        raise ValueError('NATIVE_MONITOR_REQUEST')
+    row={'id':q['id'],'task':task,'state':'SUBMIT_PENDING','semantic_state':None,'account_id':None,
+         'stage':None,'native':True,'updated_at':(folder/'request.json').stat().st_mtime}
+    p=folder/'status.json'
+    if not p.exists():
+        if route['state']!='SEND_CLAIMED':row.update(state='UNKNOWN',semantic_state='RECEIPT_INCOMPLETE')
+        return row
+    s=load(p,64_000)
+    if s.get('id')!=q['id'] or s.get('prompt_sha256')!=q['prompt_sha256'] or s.get('state') not in STATES:
+        row.update(state='UNKNOWN',semantic_state='RECEIPT_CONFLICT');return row
+    row.update(state=s['state'],account_id=safe_id(s.get('account_id')),stage=safe_id(s.get('stage')),
+               updated_at=p.stat().st_mtime)
+    semantic=s.get('semantic_state')
+    if row['state']=='COMPLETED':
+        if semantic=='JSON_RECEIVED':
+            try:
+                if s.get('filename')!=c['filename'] or s.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK'):
+                    raise ValueError('SOURCE')
+                raw=read(folder/c['filename'],LIMIT)
+                text,obj=strict_object(raw)
+                if (type(s.get('artifact_bytes')) is not int or s['artifact_bytes']!=len(raw)
+                    or link.sha(raw)!=s.get('artifact_sha256') or link.sha(text.encode())!=s.get('output_sha256')):
+                    raise ValueError('HASH')
+                if route['state']=='COMPLETED' and digest(obj)!=route.get('result_sha256'):
+                    raise ValueError('ROUTER_RESULT_HASH')
+                row['semantic_state']='JSON_RECEIVED'
+            except (ValueError,OSError,TypeError,KeyError,OverflowError):row['semantic_state']='INTEGRITY_ERROR'
+        elif semantic=='REFUSED':
+            if (s.get('response_source')=='CHAT_REFUSAL' and route.get('state')=='REFUSED'
+                and route.get('refusal_job_id')==q['id'] and route.get('refusal_output_sha256')==s.get('output_sha256')):
+                row['semantic_state']='REFUSED'
+            else:row.update(state='UNKNOWN',semantic_state='RECEIPT_INCOMPLETE')
+        else:row.update(state='UNKNOWN',semantic_state='RECEIPT_INCOMPLETE')
+    return row
+
+def rows(home,pid,*,scan_limit=4000):
+    pid=require_id(pid);home=Path(home).resolve();base=home/'hf16'/pid
+    root=base/'native_text_v1';router=base/'unified_text_v1'
+    if root.resolve()!=root.absolute() or router.resolve()!=router.absolute() or not root.is_dir():return []
+    out=[]
+    try:
+        with os.scandir(root) as entries:
+            for i,e in enumerate(entries):
+                if i>=scan_limit:break
+                try:
+                    if not e.is_dir(follow_symlinks=False):continue
+                    folder=Path(e.path)
+                    if folder.resolve()!=folder.absolute():continue
+                    out.append(one(folder,router))
+                except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):continue
+    except OSError:pass
+    return sorted(out,key=lambda r:r['updated_at'],reverse=True)[:100]

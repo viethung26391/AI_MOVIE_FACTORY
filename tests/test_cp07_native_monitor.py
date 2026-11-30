@@ -1,0 +1,66 @@
+"""Native status in existing Muse TEXT monitor. No network or mutation."""
+import json
+import pytest
+from app import cp07_native_output as n,gpt_gateway_link as link
+from app.cp07_native_monitor import rows
+from app.cp07_muse_monitor_rows import text_monitor_rows
+from app.cp07_unified_router import digest
+
+def fixture(home,pid='P',state='RUNNING'):
+    tid='T';task='SCREENPLAY'
+    ident='a'*64;prompt='local fixture HF16_NATIVE_'+ident[:32]
+    sha=link.sha(prompt.encode())
+    c={'protocol':n.PROTOCOL,'format':'JSON_OBJECT','filename':'screenplay_'+ident[:16]+'.json','marker':'HF16_NATIVE_'+ident[:32]}
+    q={'id':digest({'version':n.VERSION,'identity':ident,'prompt_sha256':sha}), 'prompt':prompt,'prompt_sha256':sha,'account_id':None,'output_contract':c}
+    claim={'identity':ident,'request':q}
+    root=home/'hf16'/pid;folder=root/'native_text_v1'/tid
+    link.save(folder/'request.json',dict(claim,sha256=digest(claim)))
+    route={'schema':'CP07_UNIFIED_TEXT_V1','task_id':tid,'plan':{'task':task},'provider':'MUSE','state':'SEND_CLAIMED'}
+    raw=b'{"ok":true}'
+    status={'id':q['id'],'prompt_sha256':sha,'state':state,'account_id':'A','stage':'ARTIFACT_DOWNLOAD','response_source':'BROWSER_DOWNLOAD'}
+    if state=='COMPLETED':
+        route.update(state='COMPLETED',result_sha256=digest(json.loads(raw)))
+        status.update(semantic_state='JSON_RECEIVED',filename=c['filename'],artifact_sha256=link.sha(raw),artifact_bytes=len(raw),output_sha256=link.sha(raw))
+        link.atomic(folder/c['filename'],raw)
+    link.save(root/'unified_text_v1'/(tid+'.json'),route)
+    link.save(folder/'status.json',status)
+    return folder,q
+
+def test_active_account_and_stage(tmp_path):
+    folder,q=fixture(tmp_path)
+    fixture(tmp_path,'OTHER')
+    before=(folder/'status.json').read_bytes()
+    r,s=text_monitor_rows(tmp_path,'P',[{'gateway_account_id':'A','label':'Muse 4'}])
+    assert len(r)==1 and r[0]['id']==q['id'] and r[0]['profile']=='Muse 4'
+    assert 'ARTIFACT_DOWNLOAD' in r[0]['status'] and 'Native JSON' in r[0]['error']
+    assert 'Chờ/đang xử lý theo receipt: 1' in s
+    assert before==(folder/'status.json').read_bytes()
+    assert 'local fixture' not in str(r)
+
+def test_native_completed_and_hash_conflict(tmp_path):
+    folder,q=fixture(tmp_path,state='COMPLETED')
+    r,s=text_monitor_rows(tmp_path,'P',[])
+    assert 'JSON: 1' in s
+    (folder/q['output_contract']['filename']).write_bytes(b'{"ok":false}')
+    r,s=text_monitor_rows(tmp_path,'P',[])
+    assert 'INTEGRITY_ERROR' in r[0]['status'] and 'JSON: 0' in s and 'Lỗi: 1' in s
+
+def test_pending_without_status(tmp_path):
+    folder,q=fixture(tmp_path)
+    (folder/'status.json').unlink()
+    assert rows(tmp_path,'P')[0]['state']=='SUBMIT_PENDING'
+
+def test_mismatched_identity_never_success(tmp_path):
+    folder,q=fixture(tmp_path,state='COMPLETED')
+    p=folder/'status.json';r=link.load(p);r['id']='b'*64;link.save(p,r)
+    assert rows(tmp_path,'P')[0]['state']=='UNKNOWN'
+    p=folder/'request.json';r=link.load(p);r['identity']='b'*64;link.save(p,r)
+    assert not rows(tmp_path,'P')
+
+def test_refusal_exact_router(tmp_path):
+    folder,q=fixture(tmp_path)
+    p=folder/'status.json';s=link.load(p);s.update(state='COMPLETED',semantic_state='REFUSED',response_source='CHAT_REFUSAL',output_sha256='a'*64);link.save(p,s)
+    assert rows(tmp_path,'P')[0]['state']=='UNKNOWN'
+    p=tmp_path/'hf16'/'P'/'unified_text_v1'/'T.json'
+    r=link.load(p);r.update(state='REFUSED',refusal_job_id=q['id'],refusal_output_sha256='a'*64);link.save(p,r)
+    assert rows(tmp_path,'P')[0]['semantic_state']=='REFUSED'
