@@ -510,11 +510,17 @@ class Shell(QWidget):
         button(v,'AI CONNECTION MANAGER · Claude / Gemini',lambda:st.safe(lambda:open_manager(st)))
         button(v,'XUẤT ZIP CHẨN ĐOÁN HF16 (kể cả đang chạy)',st.r8.export_direction);button(v,'Kiểm tra trạng thái Gateway',lambda:st.safe(st.gateway_control.refresh));button(v,'FIX01K · MODEL / QC / NHỊP PHIM',lambda:st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(st)));button(v,'Cài đặt đầy đủ / Classic',lambda:self.go(4));v.addStretch();self.stack.addWidget(sys_page)
         monitor=QWidget();v=QVBoxLayout(monitor);v.setContentsMargins(12,10,12,10);v.setSpacing(6)
-        heading(v,'Live Production Center','GPT toàn hệ thống · Media / hậu kỳ · Nghiên cứu dự án hiện tại · Chỉ đọc');self.live_health=label('Chờ kiểm tra');v.addWidget(self.live_health)
+        heading(v,'Live Production Center PRO','GPT / Muse / Claude / Gemini · Media / hậu kỳ · Receipt và Gateway tách biệt · Chỉ đọc');self.live_health=label('Chờ kiểm tra');v.addWidget(self.live_health)
         from .hf16_live import Poller
         from .hf10_monitor import MonitorPane
         from .hf16_adaptive_ui import ResearchPanel
         self.gpt_jobs_poll=Poller();self.live_gpt_status=label('Chưa kiểm tra GPT');v.addWidget(self.live_gpt_status)
+        self.unified_poll=Poller(interval=5,label='Receipt Multi-AI');self.unified_scope=None
+        filters=QHBoxLayout();v.addLayout(filters);filters.addWidget(QLabel('Phạm vi'))
+        self.live_scope=QComboBox();self.live_scope.setObjectName('cp07LiveScope');self.live_scope.addItem('Dự án hiện tại',False);self.live_scope.addItem('Toàn hệ thống',True);filters.addWidget(self.live_scope)
+        filters.addWidget(QLabel('AI'));self.live_provider=QComboBox();self.live_provider.setObjectName('cp07LiveProvider')
+        for name,key in (('Tất cả','ALL'),('GPT','GPT'),('Muse','MUSE'),('Claude','CLAUDE'),('Gemini','GEMINI'),('Tool / chưa gán','UNASSIGNED')):self.live_provider.addItem(name,key)
+        filters.addWidget(self.live_provider);filters.addStretch()
         split=QSplitter(Qt.Horizontal);split.setChildrenCollapsible(False);v.addWidget(split,1)
         self.jobs=QTableWidget(0,5);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.jobs.horizontalHeader().setStretchLastSection(True);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
         self.jobs.setColumnWidth(0,150);self.jobs.setColumnWidth(1,150);self.jobs.setColumnWidth(2,155);self.jobs.setColumnWidth(3,145);self.jobs.setColumnHidden(4,True);split.addWidget(self.jobs)
@@ -588,15 +594,17 @@ class Shell(QWidget):
             safe_diagnostic(self.st.store.path.parent/'hf15'/pid,path);self.st.statusBar().showMessage('Đã xuất ZIP chẩn đoán HF15',8000)
     def open_selected_gpt_if_any(self):
         row=self.jobs.currentRow();item=self.jobs.item(row,1) if row>=0 else None
-        if item and item.text().startswith('GPT ·'):self.st.safe(self.open_selected_gpt)
+        if item and item.text().startswith('GPT ·') and not item.text().startswith(('GPT · ROUTER ·','GPT · EXCHANGE ·')):self.st.safe(self.open_selected_gpt)
     def select_live_job(self):
         row=self.jobs.currentRow();kind=self.jobs.item(row,1) if row>=0 else None;item=self.jobs.item(row,4) if row>=0 else None
-        self.live_reader.set_job(item.text() if kind and item and kind.text().startswith('GPT ·') else None)
+        self.live_reader.set_job(item.text() if kind and item and kind.text().startswith('GPT ·') and not kind.text().startswith(('GPT · ROUTER ·','GPT · EXCHANGE ·')) else None)
         if kind and item and kind.text().startswith('MUSE TEXT'):
             self.muse_receipts.show_job(item.text());self.live_details.setCurrentWidget(self.muse_receipts)
+        elif kind and any(kind.text().startswith(p+' · '+layer+' ·') for p in ('GPT','MUSE','CLAUDE','GEMINI','UNASSIGNED') for layer in ('ROUTER','EXCHANGE')):
+            self.live_reader.set_job(None);self.live_details.setCurrentWidget(self.multi_ai)
     def open_selected_job(self):
         row=self.jobs.currentRow();kind=self.jobs.item(row,1) if row>=0 else None
-        if kind and kind.text().startswith('MUSE TEXT'):
+        if kind and (kind.text().startswith('MUSE TEXT') or any(kind.text().startswith(p+' · '+layer+' ·') for p in ('GPT','MUSE','CLAUDE','GEMINI','UNASSIGNED') for layer in ('ROUTER','EXCHANGE'))):
             self.select_live_job();return
         self.open_selected_gpt()
     def open_selected_gpt(self):
@@ -652,21 +660,40 @@ class Shell(QWidget):
         if self.stack.currentIndex()==5:
             from .production_control import identity
             from .hf15_auto import receipt_rows
-            extra=(receipt_rows(st.store.path.parent/'hf15'/pid)+receipt_rows(st.store.path.parent/'fix01j'/pid)) if pid else []
-            progress=st.store.progress_rows('',100)
-            from .hf16_live import job_rows
-            self.live_gpt_status.setText(self.gpt_jobs_poll.state+(' · dữ liệu chưa xác minh hiện tại' if self.gpt_jobs_poll.stale else ' · tự làm mới khoảng 5 giây'))
-            rows=job_rows(self.gpt_jobs_poll.snapshot,projects)
-            if self.gpt_jobs_poll.stale:
-                rows=[(*r[:3],'[CŨ] '+r[3],r[4]) for r in rows]
-            rows.extend((x['project_id']+' / '+x['item_id'],x['category'],x.get('account_id') or '—',x['state']+' · '+x['stage'],x['work_id']) for x in progress[:60])
-            rows.extend((x.get('input_sha256','')[:12],x.get('mode','MEDIA'),x.get('account_id') or '—',x['state']+' · '+x.get('stage','')+(' · '+x['error'] if x.get('error') else ''),x['id']) for x in extra[:100])
+            from .cp07_unified_monitor import local_snapshot,table_rows,account_label
+            all_projects=bool(self.live_scope.currentData());provider=self.live_provider.currentData()
+            scope=tuple(sorted(x['id'] for x in projects if all_projects or x['id']==pid))
+            profiles=st.store.login_profiles()
+            # Only immutable profile mapping crosses the worker boundary.
+            mapped=tuple({'gateway_account_id':x.get('gateway_account_id'),'label':x.get('label')} for x in profiles)
+            home=st.store.path.parent
+            scope_key=(str(home),scope,tuple((x['gateway_account_id'],x['label']) for x in mapped))
+            if scope_key!=self.unified_scope:
+                self.unified_scope=scope_key;self.unified_poll=Poller(interval=5,label='Receipt Multi-AI')
+            self.unified_poll.tick(lambda:local_snapshot(home,scope,mapped))
+            data=self.unified_poll.snapshot
+            self.live_gpt_status.setText(self.gpt_jobs_poll.state+' · '+self.unified_poll.state+
+                ' · Receipt không phải heartbeat, Router/Exchange là lớp riêng'+
+                (' · Dữ liệu bị giới hạn' if data.get('truncated') else '')+
+                (' · Receipt lỗi: '+str(data['invalid_receipts']) if data.get('invalid_receipts') else ''))
+            other=[]
+            for x in st.store.progress_rows('',100):
+                if x['project_id'] in scope:
+                    other.append(dict(project=x['project_id'],kind=x['category']+' · '+x['item_id'],
+                        profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x['stage'],id=x['work_id'],provider='UNASSIGNED'))
             for project in projects:
-                rows.extend((project['title']+' / '+j['shot_id'],j['kind'],identity(st.store,j['id'])['profile_label'],j['status'],j['id']) for j in st.store.jobs(project['id'])[:50])
-                from .hf16_ai_router import text_receipt_rows
-                text_rows=[(project['title'], 'MUSE TEXT · '+x['task'], x.get('account_id') or 'Chưa xác minh',' · '.join(str(v) for v in (x['state'],x.get('semantic_state'),x.get('stage'),x.get('error')) if v),x['id']) for x in text_receipt_rows(st.store.path.parent,project['id'])]
-                if project['id']==pid:rows[0:0]=text_rows
-                else:rows.extend(text_rows)
+                project_id=project['id']
+                if project_id not in scope:continue
+                extra=receipt_rows(home/'hf15'/project_id)+receipt_rows(home/'fix01j'/project_id)
+                for x in extra[:100]:
+                    other.append(dict(project=project_id,kind='MUSE MEDIA · '+x.get('mode','MEDIA'),
+                        profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x.get('stage',''),
+                        id=x['id'],provider='MUSE'))
+                for j in st.store.jobs(project_id)[:50]:
+                    other.append(dict(project=project_id,kind=j['kind']+' · '+j['shot_id'],
+                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='UNASSIGNED'))
+            rows=table_rows(projects,pid,all_projects,provider,self.gpt_jobs_poll.snapshot,self.gpt_jobs_poll.stale,
+                data,self.unified_poll.stale,other)
             sig=(pid,tuple(rows))
             if sig!=self.monitor_signature:
                 selected=self.jobs.item(self.jobs.currentRow(),4) if self.jobs.currentRow()>=0 else None

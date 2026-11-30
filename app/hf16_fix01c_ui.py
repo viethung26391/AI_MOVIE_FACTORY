@@ -50,4 +50,8 @@ class MuseReceiptPane(QWidget):
         for p in self.st.store.projects():
             for r in text_receipts(self.st.store.path.parent,p['id']):
                 if r['id']==jid:self.out.setPlainText(json.dumps(receipt_detail(r),ensure_ascii=False,indent=2));return
-        self.out.setPlainText('Không tìm thấy receipt cục bộ.')
+        from .cp07_native_monitor import rows
+        matches=[r for p in self.st.store.projects() for r in rows(self.st.store.path.parent,p['id']) if r['id']==jid]
+        if len(matches)==1:
+            self.out.setPlainText(json.dumps(matches[0],ensure_ascii=False,indent=2));return
+        self.out.setPlainText('Không tìm thấy receipt cục bộ duy nhất.')
