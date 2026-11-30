@@ -268,6 +268,7 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
             if thread and (not pending or s.get('thread')!=thread or s.get('users') not in (len(c.get('_markers',[c['marker']]))-1,len(c.get('_markers',[c['marker']])))):
                 raise ValueError('ARTIFACT_TURN_CHANGED')
             continue
+        if thread and s.get('thread')!=thread:raise ValueError('ARTIFACT_TURN_CHANGED')
         thread=s['thread'];pending=False
         require_bound(s,thread,c) if not s.get('stop') and not s.get('approval') else None
         if s.get('approval'):raise ValueError('ARTIFACT_APPROVAL_REQUIRED')
@@ -292,7 +293,7 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
             progress(stage='ARTIFACT_DOWNLOAD')
             return finish_artifact(engine,c,thread,download(engine,c,thread),'BROWSER_DOWNLOAD')
         if conversation is not None and not pending and not review_reason and clock()-stable>=15:
-            q=convo.question(texts)
+            q=convo.exact_question(texts,conversation)
             if q is not None:
                 reply=convo.reply(conversation,q,original,turns,seen)
                 if reply is None:

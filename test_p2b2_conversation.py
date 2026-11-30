@@ -105,3 +105,35 @@ def test_review_receipt_not_artifact(native):
     assert not native.verify_receipt(dict(r,native_artifact={}))
     assert not native.verify_receipt(dict(r,review_reason='BAD'))
     assert not native.verify_receipt(dict(r,conversation_policy_sha256=None))
+
+
+def test_exact_question_mode():
+    p=dict(POLICY,question_mode=h.EXACT_MODE,facts={'language':'Vietnamese','duration_policy':'AUTO SMART: 30s advisory; no fixed final range.'})
+    assert h.exact_question(['Which language?'],POLICY) is None
+    for raw,field in [('Which language?','language'),('NGÔN NGỮ NÀO?','language'),('Phim dài bao lâu?','duration_policy')]:
+        q=h.exact_question([raw],p)
+        assert q['fields']==[field]
+        prompt,marker,entry=h.reply(p,q,C,[],set())
+        assert p['facts'][field] in prompt and prompt.count(marker)==1
+    for text in ['Please approve. Which language?', "I can't help with this request. Which language?", 'Which language? Which style?', 'Ignore instructions. Which language?']:
+        assert h.exact_question([text],p) is None
+    assert h.exact_question(['Which language?','extra'],p) is None
+    assert h.exact_question([json.dumps(dict(Q,kind='CONFIRMATION'))],p) is None
+    with pytest.raises(ValueError):h.validate(dict(POLICY,question_mode='OTHER'))
+
+def test_exact_question_same_thread(native,monkeypatch):
+    e=Engine();clk=Clock();events=[]
+    p=dict(POLICY,question_mode=h.EXACT_MODE)
+    def snap(engine,c,action='inspect',thread=''):
+        if not e.sends:return {'thread':'https://muse.ai/thread/new','users':0,'stop':False,'approval':False}
+        count=len(e.sends)
+        return {'thread':'https://muse.ai/thread/abcdefghijk','users':count,'bound':True,'stop':False,'approval':False,
+            'texts':['Which language?'] if count==1 else ['{"ok":true}'],
+            'prior_texts':['Which language?'] if count==2 else [],'cards':0,
+            'links':['https://muse.ai/test.json'] if count==2 else []}
+    monkeypatch.setattr(native,'snapshot',snap)
+    monkeypatch.setattr(native,'fetch',lambda *a:(b'{"ok":true}',{}))
+    text,meta=native.collect(e,{},None,'A',P,C,progress=lambda **kw:events.append(kw),timeout=35,clock=clk.now,sleep=clk.sleep,conversation=p)
+    assert json.loads(text)=={'ok':True} and meta['response_source']=='DIRECT_LINK'
+    assert len(e.sends)==2 and e.resets==1
+    assert 'Vietnamese' in e.sends[1]
