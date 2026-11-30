@@ -195,3 +195,9 @@ mindmap
 [Trang tiến độ đơn giản](ROADMAP_COMPLETE_PRO.md) · [Chi tiết kỹ thuật và bằng chứng](ROADMAP_COMPLETE_PRO_TECHNICAL.md)
 
 Cập nhật đồng bộ các bản đồ khi có commit hoặc bằng chứng kiểm thử mới; không đánh dấu hoàn thành dựa vào số lượng commit.
+
+
+## Cập nhật nhánh 01 — sửa nhận kịch bản (30/11/2026)
+- Đang làm: kiểm tra toàn bộ composer trước một lần click native text; chờ tài liệu sau lời dẫn bình thường trong timeout cũ 1.200 giây, không kéo dài sau từ chối/approval. Không tự gửi lại REFUSED/UNKNOWN; không xác định đây là nguyên nhân Muse từ chối.
+- Đã chạy lại 35/35 test mô phỏng trên Linux Python 3.13, gồm 6 trường hợp JS bằng Node; hash bản sửa engine và native HF02 được ghim. Chưa nghiệm thu Windows/Gateway thật. Trình update kiểm tra SHA-256, sao lưu, chạy test rồi mới dừng an toàn Gateway, không động dữ liệu phim.
+- Tiếp theo: chạy một lần update Gateway + test, sau đó nghiệm thu một dự án mới theo chế độ đã chọn. Nhánh 01 vẫn Đang làm; bộ đếm 0/6.

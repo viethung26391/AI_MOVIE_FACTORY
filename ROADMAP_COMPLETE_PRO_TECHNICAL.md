@@ -136,3 +136,9 @@ Bản đồ dễ đọc: [ROADMAP_COMPLETE_PRO.md](ROADMAP_COMPLETE_PRO.md). Gi�
 - Suite: test_cp07_telegram_local, telegram_projects, telegram_files, telegram_delivery, supplemental_draft, creative_workflow, native_output, native_recovery, studio_candidate, unified_monitor.
 - Đã gọi app.main, chưa xác minh GUI hoạt động. Không có chứng cứ live Telegram, phim hoàn chỉnh hoặc tự nhận bản thảo đến muộn. E08 vẫn BLOCKED; T01–T05 có test offline nhưng chưa LIVE.
 - Chỉ cập nhật hồ sơ bằng chứng. Bộ đếm bàn giao 0/6.
+
+
+## Cập nhật nhánh 01 — sửa nhận kịch bản (30/11/2026)
+- Đang làm: kiểm tra toàn bộ composer trước một lần click native text; chờ tài liệu sau lời dẫn bình thường trong timeout cũ 1.200 giây, không kéo dài sau từ chối/approval. Không tự gửi lại REFUSED/UNKNOWN; không xác định đây là nguyên nhân Muse từ chối.
+- Đã chạy lại 35/35 test mô phỏng trên Linux Python 3.13, gồm 6 trường hợp JS bằng Node; hash bản sửa engine và native HF02 được ghim. Chưa nghiệm thu Windows/Gateway thật. Trình update kiểm tra SHA-256, sao lưu, chạy test rồi mới dừng an toàn Gateway, không động dữ liệu phim.
+- Tiếp theo: chạy một lần update Gateway + test, sau đó nghiệm thu một dự án mới theo chế độ đã chọn. Nhánh 01 vẫn Đang làm; bộ đếm 0/6.
