@@ -5,13 +5,14 @@ from . import gpt_gateway_link as link
 from .cp07_unified_router import digest,RouteError
 VERSION='HF16_FACT_CLARIFICATION_V1'
 FIELDS={'language','aspect','style','subtitles','target_sec'}
+EXACT_MODE='KNOWN_FACTS_EXACT_V2'
 TASKS={'SCREENPLAY','SCREENPLAY_MARKDOWN','SCREENPLAY_PACKAGE'}
 SHA=re.compile('[a-f0-9]{64}\\Z')
 
 def pilot_enabled():
     return os.environ.get('HUNGPV_CP07_FACT_CONVERSATION_PILOT')=='1'
 
-def facts_from(project,task):
+def facts_from(project,task,*,enhanced=False):
     facts={}
     for k in sorted(FIELDS):
         v=project.get(k)
@@ -26,6 +27,13 @@ def facts_from(project,task):
         v=validate(task['smart_duration_policy'])
         if v['mode']!='FIXED' or v['min_final_ms']!=v['max_final_ms'] or facts.get('target_sec',0)*1000!=v['target_ms']:
             facts.pop('target_sec',None)
+        if enhanced:
+            target=v['target_ms']/1000
+            if v['mode']=='AUTO SMART':
+                desc=f"AUTO SMART: {target:g} seconds is a pacing preference, not a fixed duration. AI selects necessary coverage; no filler or mandatory buffer."
+            else:
+                desc=f"{v['mode']}: target {target:g} seconds; explicit final interval {v['min_final_ms']/1000:g} to {v['max_final_ms']/1000:g} seconds. Protect dialogue; no filler or stretching."
+            facts['duration_policy']=desc
     return facts
 
 def verified_policy(home,pid,task,context):
@@ -48,19 +56,26 @@ def verified_policy(home,pid,task,context):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         project=json.loads(z.read('context/project.json'));contract=json.loads(z.read('task.json'))
     if project.get('id')!=pid or project.get('revision')!=expected['base_revision']:raise RouteError('CONVERSATION_PROJECT_IDENTITY')
-    facts=facts_from(project,contract)
+    enhanced=owner.get('conversation_question_mode')==EXACT_MODE
+    facts=facts_from(project,contract,enhanced=enhanced)
     if not facts:return None
-    return {'protocol':VERSION,'facts':facts,'max_turns':3}
+    result={'protocol':VERSION,'facts':facts,'max_turns':3}
+    if enhanced:result['question_mode']=EXACT_MODE
+    return result
 
 def decorate(req,identity,policy,caps):
     if not policy:return req
     if caps.get('conversation_protocol')!=VERSION or type(caps.get('conversation_max_turns')) is not int or caps['conversation_max_turns']<policy['max_turns']:
         raise RouteError('CONVERSATION_GATEWAY_CAPABILITY_REQUIRED')
+    if policy.get('question_mode')==EXACT_MODE and (caps.get('conversation_exact_questions_v2') is not True or caps.get('conversation_review_receipt_v1') is not True):
+        raise RouteError('CONVERSATION_MEGA_GATEWAY_CAPABILITY_REQUIRED')
     prompt=req['prompt']+('\\nIf essential existing project facts are missing, you may ask exactly one structured inline JSON question: '
         '{"schema":"CP07_CONVERSATION_QUESTION_V1","kind":"CLARIFICATION","question_id":"unique_id","fields":["language"],"question":"Your question"}. '
         'Allowed fields: '+', '.join(sorted(policy['facts']))+'. Do not ask if unnecessary. '
         'Do not ask for approval, new creative choices or a change to the original task through this mechanism. '
         'Otherwise deliver the original artifact exactly as requested. Duration targets are not fixed unless explicitly specified.')
+    if policy.get('question_mode')==EXACT_MODE:
+        prompt+=' A single standalone factual question in English or Vietnamese is also supported. For duration, request duration_policy when available; it includes the actual range or advisory meaning.'
     out=dict(req,prompt=prompt,prompt_sha256=link.sha(prompt.encode()),conversation_policy=policy)
     from .cp07_native_output import VERSION as NATIVE
     out['id']=digest({'version':NATIVE,'identity':identity,'prompt_sha256':out['prompt_sha256']})

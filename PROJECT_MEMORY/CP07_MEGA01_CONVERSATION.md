@@ -1,0 +1,6 @@
+# CP07 MEGA01 conversation release candidate
+- P2B3 Windows baseline: Studio 0d33931 678 passed / 173.65s; Gateway a425386 13 passed / 0.11s. No live requests; installed gateway unchanged.
+- Gateway candidate 9a278404: opt-in exact standalone English/Vietnamese factual questions, structured questions, Smart Duration facts, same-thread guard. Existing V1 policy unchanged. No approvals, free-text interpretation, refusal replay or account switching.
+- Studio immutable new-owner enhanced mode and capability negotiation. Smart Duration answer explicitly advisory or interval; no forced timing.
+- Release helper verifies pinned Git blobs and original installed source SHA256, graceful managed drain, backs up touched sources, restarts and checks capabilities; rollback on controlled startup failure, never forcibly stops unknown process. Explicit --apply and --live only. Live probe synthetic text-only, persistent single claim, GET-only resume, no paid retries. Expected result requires verified one followup and artifact content. No production project.
+- Offline tests pending. No live success claimed. No reopening closed threads or automatic creative decision routing. Production pilot remains off unless explicitly enabled for new candidate. Monitor UI not modified.
