@@ -258,7 +258,9 @@ def validate_edit(inv,plan,frame_offsets=None):
                 if match is None:raise ValueError('Cut touches protected dialogue')
                 a,b,o=match;mapped.append((o+x-a,o+y-a))
             subs.append(dict(line,start_ms=mapped[0][0],end_ms=mapped[-1][1]))
-    if not inv.get('p1_best_effort') and not inv['target_ms']<=total<=inv['target_ms']*2:raise ValueError(f'Duration {total}ms outside final range; revise EDL or produce additional footage')
+    from .cp07_smart_duration import enforce_edit
+    if 'smart_duration_policy' in inv:enforce_edit(inv,total)
+    elif not inv.get('p1_best_effort') and not inv['target_ms']<=total<=inv['target_ms']*2:raise ValueError(f'Duration {total}ms outside final range; revise EDL or produce additional footage')
     if inv.get('part_targets'):raise ValueError('Legacy locked part budgets require existing editor')
     return result,subs,total
 
@@ -318,14 +320,16 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
         if best and obj['visual_status']!='PASS':warnings.append(sh['shot_id']+' — Muse có ghi chú hình ảnh; kiểm tra EDL riêng')
         try:
             proposed=partition(sh,obj)
-            if best:validate_edit(dict(inv,shots=[sh],p1_best_effort=True,part_targets={}),{k:inv[k] for k in ('schema','project_id','episode','revision')}|{'clips':proposed})
+            if best:
+                one=dict(inv,shots=[sh],p1_best_effort=True,part_targets={});one.pop('smart_duration_policy',None)
+                validate_edit(one,{k:inv[k] for k in ('schema','project_id','episode','revision')}|{'clips':proposed})
             clips.extend(proposed)
         except ValueError:
             if not best:raise
             from .hf16_fix01k_p1 import full_clip
             clips.append(full_clip(sh,'Invalid AI cut partition; retain source'));warnings.append(sh['shot_id']+' — EDL chưa hợp lệ')
     plan={k:inv[k] for k in ('schema','project_id','episode','revision')}|{'clips':clips}
-    if best and warnings:inv['p1_best_effort']=True
+    if best and (warnings or 'smart_duration_policy' in inv):inv['p1_best_effort']=True
     try:validate_edit(inv,plan)
     except ValueError:
         if not best:raise
@@ -336,8 +340,12 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
     ref=folder/'draft_ref.json';rec=load(ref) if ref.is_file() else None
     caption_hash=a.hash_obj([{'shot_id':x['shot_id'],'aligned':x['aligned_dialogue']} for x in inv['shots']])
     from .hf16_cp07 import valid_draft
-    if not valid_draft(rec) or rec.get('requested_plan_hash')!=a.hash_obj(plan) or rec.get('caption_evidence_hash')!=caption_hash:
+    from .cp07_smart_duration import record_measured
+    if not valid_draft(rec) or rec.get('requested_plan_hash')!=a.hash_obj(plan) or rec.get('caption_evidence_hash')!=caption_hash or (rec.get('smart_duration_report') or {}).get('policy')!=inv.get('smart_duration_policy'):
         rec=fr.render(store,inv,plan,mode='RANGE');rec['requested_plan_hash']=a.hash_obj(plan);rec['caption_evidence_hash']=caption_hash;save(ref,rec)
+    duration_report=record_measured(inv,rec)
+    if duration_report and duration_report['status']=='OUTSIDE_RANGE':
+        warnings.append('SMART DURATION: ngoài khoảng thành phẩm đã đặt; giữ bản dựng và NOTE, không tự kéo dài.')
     # Draft is never promoted to approved by this P0 path. Review actual draft via Muse.
     att=attachment(rec['picture'],'FINAL_DRAFT',rec['sha256']);ctx={'attachment_sha256':att['sha256'],'duration_ms':att['duration_ms'],'expected_dialogue':[x for s in inv['shots'] for x in s['locked_dialogue']]}
     prompt=('FIX01K_CONTEXT_V1\nInspect actual rendered film. Do not download or install ASR; use provided dialogue and actual video evidence. for cut seams, protected pauses, speech, story continuity, camera and pacing. Return JSON sha256, status PASS|REPAIR|UNCERTAIN, issues [{start_ms,end_ms,observation}]. No guess.\n'+a.canonical(ctx))
@@ -368,7 +376,7 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
         for sh in inv['shots']:
             status=rec['shot_editor_reviews'].get(sh['shot_id'],{}).get('status','REVIEW_NOT_COMPLETED')
             if status!='AI_ACCEPT':warnings.append(sh['shot_id']+' — '+status+'; xem NOTE/QC từng Shot.')
-        if rec['duration_ms']<inv['target_ms']:warnings.append('Thời lượng dưới mục tiêu; cần AI chỉ đạo bổ sung nếu cần, không kéo dài tự động.')
+        if 'smart_duration_policy' not in inv and rec['duration_ms']<inv['target_ms']:warnings.append('Thời lượng dưới mục tiêu; cần AI chỉ đạo bổ sung nếu cần, không kéo dài tự động.')
         rec['warnings']=list(dict.fromkeys(rec.get('warnings',[])+warnings))
     if (obj['status']=='PASS' or best) and cfg['burn_subtitles']:
         from .media import burn_subtitles

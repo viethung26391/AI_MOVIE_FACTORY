@@ -255,8 +255,10 @@ def auto_edit(store,pid,ep,muse,gpt,cap,notify=lambda x:None,model_path="",repai
         return {'state':'REVIEW_REQUIRED' if assessment.get('decision')=='REVIEW_REQUIRED' or required-confirmed else 'REPAIR_REQUIRED','report':report,'review':assessment,'folder':str(root),'required':sorted(required)}
     notify('GPT: lập phương án dựng theo mili giây')
     from . import hf15_render as fr
-    strict=bool(d.planning_contract(store,pid) or inv.get('part_targets'))
-    if not strict:req['instructions']=req['instructions'].replace('Aim at target_ms, do not add filler.','target_ms is a planning reference only; decide the best actual duration for the story. Do not add filler.')
+    smart='smart_duration_policy' in inv
+    strict=not smart and bool(d.planning_contract(store,pid) or inv.get('part_targets'))
+    if smart:pass # director_request already contains the immutable duration policy.
+    elif not strict:req['instructions']=req['instructions'].replace('Aim at target_ms, do not add filler.','target_ms is a planning reference only; decide the best actual duration for the story. Do not add filler.')
     else:req['instructions']+=' The configured target_ms is the final part budget; vary individual clip lengths and retain actual dialogue. Do not stretch media.'
     plan=gpt.run('EDIT_DECISION',req,req['instructions']+' Return the example schema, not a wrapper. Use integer milliseconds, preserve natural performance and protected dialogue.')
     g.save(root/'edit.json',plan)
@@ -264,7 +266,7 @@ def auto_edit(store,pid,ep,muse,gpt,cap,notify=lambda x:None,model_path="",repai
     notify('Tool: dựng nháp cục bộ')
     ref=root/'draft_ref.json'
     rec=g.load(ref) if ref.exists() else None
-    if not rec or rec.get('requested_plan_hash')!=hash_obj(plan) or not Path(rec['picture']).is_file() or file_sha256(rec['picture'])!=rec['sha256']:
+    if not rec or rec.get('requested_plan_hash')!=hash_obj(plan) or not Path(rec['picture']).is_file() or file_sha256(rec['picture'])!=rec['sha256'] or (rec.get('smart_duration_report') or {}).get('policy')!=inv.get('smart_duration_policy'):
         rec=fr.render(store,inv,plan,mode='STRICT' if strict else 'AI_RECOMMENDED');rec['requested_plan_hash']=hash_obj(plan);g.save(ref,rec)
     return {'state':'DRAFT_READY','report':report,'plan':rec['plan'],'draft':rec,'folder':str(root)}
 
@@ -398,7 +400,7 @@ def auto_postproduction(store,pid,ep,muse,gpt,cap,notify,model,repair,include_mu
     if mr['status']!='PASS' or gr['decision']!='PASS':
         plan=gr.get('edit_plan')
         if isinstance(plan,dict):
-            inv=d.inventory(store,pid,ep);notify('GPT → Tool: sửa EDL một vòng');rec=fr.render(store,inv,plan,mode='STRICT' if d.planning_contract(store,pid) or inv.get('part_targets') else 'AI_RECOMMENDED');r.update(draft=rec,plan=rec['plan'])
+            inv=d.inventory(store,pid,ep);notify('GPT → Tool: sửa EDL một vòng');rec=fr.render(store,inv,plan,mode='STRICT' if 'smart_duration_policy' not in inv and (d.planning_contract(store,pid) or inv.get('part_targets')) else 'AI_RECOMMENDED');r.update(draft=rec,plan=rec['plan'])
             mr,gr=review_video(muse,gpt,rec['picture'],{'plan':rec['plan'],'report':r['report']},root/'picture_review'/rec['sha256'],'PICTURE_REVIEW')
         if mr['status']!='PASS' or gr['decision']!='PASS':return r|{'state':'DRAFT_REVIEW_REQUIRED','review':gr}
     if not include_music:return r

@@ -99,8 +99,12 @@ def inventory(store,pid,ep,shot_ids=None,editorial=False):
     if not rows:raise ValueError('Chưa có Shot của tập')
     from .hf16_dynamic import part_targets
     if shot_ids is not None and set(shot_ids)!={s['shot_id'] for s in rows}:raise ValueError('Phạm vi Shot không khớp tập phim')
-    targets=part_targets(pid,list(dict.fromkeys(s['scene_id'] for s in rows)),p['target_sec']*1000) if shot_ids is None else {}
-    return {'part_targets':targets,'schema':'HF12_EDIT_V1','project_id':pid,'episode':ep,'revision':p['revision'],'target_ms':p['target_sec']*1000,'aspect':p['aspect'],'subtitles':p['subtitles'],'shots':rows}
+    from .cp07_smart_duration import imported_policy
+    smart=imported_policy(store,pid) if shot_ids is None else None
+    targets=part_targets(pid,list(dict.fromkeys(s['scene_id'] for s in rows)),p['target_sec']*1000) if shot_ids is None and smart is None else {}
+    inv={'part_targets':targets,'schema':'HF12_EDIT_V1','project_id':pid,'episode':ep,'revision':p['revision'],'target_ms':p['target_sec']*1000,'aspect':p['aspect'],'subtitles':p['subtitles'],'shots':rows}
+    if smart is not None:inv.update(smart_duration_policy=smart,target_ms=smart['target_ms'])
+    return inv
 
 
 def director_request(inv):
@@ -108,8 +112,9 @@ def director_request(inv):
     return {'context':safe,'instructions':('Act as a cinematic editor. Use the actual Muse video-analysis report (if supplied) and these verified source records. '
         'Do not claim visual inspection from text alone. Retain essential story, dialogue and continuity. Source timestamps are local milliseconds. '
         'Return JSON matching example, one contiguous interval per retained shot, original order, preserve all locked dialogue with a 120ms handle where possible. '
-        'Uncertain audio must retain the full shot; do not guess. A silent shot may be omitted only if justified in an omitted object mapping shot_id to reason. '
-        'Aim at target_ms, do not add filler. If impossible, return a reason instead of inventing footage. No file paths or commands.'),
+        'Uncertain audio must retain the full shot; do not guess. A silent shot may be omitted only if justified in an omitted object mapping shot_id to reason. '+
+        (inv['smart_duration_policy']['instruction'] if 'smart_duration_policy' in inv else 'Aim at target_ms, do not add filler.')+
+        ' If impossible, return a reason instead of inventing footage. No file paths or commands.'),
         'example':{'schema':'HF12_EDIT_V1','project_id':inv['project_id'],'episode':inv['episode'],'revision':inv['revision'],'clips':[{'shot_id':sh['shot_id'],'sha256':sh['sha256'],'in_ms':0,'out_ms':sh['duration_ms'],'reason':'Review actual source before selecting.'} for sh in inv['shots']]}}
 
 
@@ -135,7 +140,9 @@ def validate_edit(inv,plan):
     for scene,goal in inv.get('part_targets',{}).items():
         retained=sum(c['out_ms']-c['in_ms'] for c in clips if by[c['shot_id']]['scene_id']==scene)
         if abs(retained-goal)>100:raise ValueError('Thời lượng Part chưa đạt: '+scene)
-    if abs(total-inv['target_ms'])>100:raise ValueError(f'Timeline {total/1000:.3f}s chưa đạt mục tiêu {inv["target_ms"]/1000:.3f}s; không tự kéo chậm hoặc gọi Muse')
+    from .cp07_smart_duration import enforce_edit
+    if 'smart_duration_policy' in inv:enforce_edit(inv,total)
+    elif abs(total-inv['target_ms'])>100:raise ValueError(f'Timeline {total/1000:.3f}s chưa đạt mục tiêu {inv["target_ms"]/1000:.3f}s; không tự kéo chậm hoặc gọi Muse')
     return result,subs,total
 
 
@@ -155,6 +162,8 @@ def render_draft(store,pid,ep,plan,notify=None):
                     path=export_subtitles(subs,root/f'{lang}.srt',lang);subfiles[lang]={'path':str(path),'sha256':file_sha256(path)}
                 except MediaError as ex:warnings.append(str(ex))
     record={'schema':'HF12_DRAFT_V1','project_id':pid,'episode':ep,'revision':inv['revision'],'picture':str(dest),'sha256':file_sha256(dest),'duration_ms':round(meta['duration_seconds']*1000),'plan':plan,'subtitles':subfiles,'warnings':warnings,'artistic_review':'REQUIRED','status':'DRAFT_NOT_APPROVED'}
+    from .cp07_smart_duration import record_measured
+    record_measured(inv,record)
     atomic_json(root/'draft.json',record);return record
 
 

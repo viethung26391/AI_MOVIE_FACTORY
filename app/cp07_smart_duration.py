@@ -59,3 +59,50 @@ def check_plan(plan,contract):
         lo,hi=v['min_final_ms'],v['max_final_ms']
         if lo is not None and not lo<=g['keep_ms']<=hi:raise ValueError('SMART_DURATION_FINAL_RANGE: '+ep)
     return report
+
+
+def imported_policy(store,pid):
+    """Use the verified imported CP07 REQUEST, not mutable settings."""
+    import io,json,zipfile
+    from pathlib import Path
+    from . import cp07_studio_candidate as candidate, gpt_gateway_link as link
+    home=store.path.parent
+    if not candidate.owner_path(home,pid).exists():return None
+    _,checkpoint=candidate.verified_checkpoint(home,pid)
+    if checkpoint.get('state')!='IMPORTED':return None
+    _,rec=candidate.verified_draft(home,pid)
+    raw=Path(rec['request_path']).read_bytes()
+    if link.sha(raw)!=rec['request_sha256']:raise ValueError('SMART_DURATION_REQUEST_HASH')
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        task=json.loads(z.read('task.json'))
+    contract=task.get('smart_duration_policy')
+    return validate(contract) if contract is not None else None
+
+
+def edit_report(inv,duration_ms,basis):
+    """Objective duration evidence; never a semantic QC verdict."""
+    if 'smart_duration_policy' not in inv:return None
+    v=validate(inv['smart_duration_policy'])
+    if inv['target_ms']!=v['target_ms']:raise ValueError('SMART_DURATION_EDIT_TARGET')
+    if type(duration_ms) is not int or duration_ms<=0:raise ValueError('SMART_DURATION_EDIT_LENGTH')
+    lo,hi=v['min_final_ms'],v['max_final_ms']
+    state='ADVISORY' if lo is None else ('IN_RANGE' if lo<=duration_ms<=hi else 'OUTSIDE_RANGE')
+    return {'policy':v,'basis':basis,'duration_ms':duration_ms,'delta_ms':duration_ms-v['target_ms'],'status':state}
+
+
+def enforce_edit(inv,total):
+    report=edit_report(inv,total,'EDL_PLANNED')
+    if report and report['status']=='OUTSIDE_RANGE' and not inv.get('p1_best_effort'):
+        raise ValueError('SMART_DURATION_FINAL_RANGE: '+str(total)+'ms')
+    return report
+
+
+def record_measured(inv,record):
+    report=edit_report(inv,record['duration_ms'],'FFPROBE_RENDERED_DRAFT')
+    if report is not None:
+        record['smart_duration_report']=report
+        if report['status']=='OUTSIDE_RANGE':
+            note='SMART DURATION: rendered draft outside explicit final range; review required. No automatic stretching or filler.'
+            warnings=record.setdefault('warnings',[])
+            if note not in warnings:warnings.append(note)
+    return report

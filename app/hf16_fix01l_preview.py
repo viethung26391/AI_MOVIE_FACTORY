@@ -31,7 +31,7 @@ def scoped_plan(inv,reports):
                         notes.append(sid+' — giữ '+str(interval['start_ms'])+'–'+str(interval['end_ms'])+'ms vì giao vùng thoại.')
                     else:timeline.append(interval)
                 proposed=j.partition(sh,dict(video,timeline=timeline))
-                one=dict(inv,shots=[sh],part_targets={});j.validate_edit(one,keys|{'clips':proposed})
+                one=dict(inv,shots=[sh],part_targets={});one.pop('smart_duration_policy',None);j.validate_edit(one,keys|{'clips':proposed})
                 # Verify actual frame-snapped EDL before rendering; no silent loss at seams.
                 r.prepare(one,keys|{'clips':proposed},mode='RANGE')
             except (ValueError,KeyError,TypeError,MediaError) as ex:

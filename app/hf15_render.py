@@ -63,11 +63,11 @@ def prepare(inv,plan,mode='AI_RECOMMENDED'):
         for f in frames:
             offsets.append(round(Fraction(nframes)*1000/rate));nframes+=f['end_frame_exclusive']-f['start_frame']
         _,subs,_=validate_edit(inv,normalized,offsets)
-    else:_,subs,_=d.validate_edit(dict(inv,target_ms=target),normalized)
+    else:_,subs,_=d.validate_edit(inv if 'smart_duration_policy' in inv else dict(inv,target_ms=target),normalized)
     for scene,goal in inv.get('part_targets',{}).items():
         count=sum(f['end_frame_exclusive']-f['start_frame'] for f in frames if shs[f['shot_id']]['scene_id']==scene)
         if abs(Fraction(count)*1000/rate-goal)>Fraction(1000,1)/rate:raise ValueError('Part frame budget mismatch: '+scene)
-    if mode=='STRICT' and abs(Fraction(sum(f['end_frame_exclusive']-f['start_frame'] for f in frames))*1000/rate-target)>Fraction(1000,1)/rate:raise ValueError('Final frame budget mismatch')
+    if 'smart_duration_policy' not in inv and mode=='STRICT' and abs(Fraction(sum(f['end_frame_exclusive']-f['start_frame'] for f in frames))*1000/rate-target)>Fraction(1000,1)/rate:raise ValueError('Final frame budget mismatch')
     return normalized,frames,rate,subs,total
 
 def render(store,inv,plan,mode='AI_RECOMMENDED'):
@@ -132,6 +132,8 @@ def render(store,inv,plan,mode='AI_RECOMMENDED'):
         for part in partfiles:part.unlink(missing_ok=True)
     # Existing final-version reader understands HF12 draft manifests.
     record={'schema':'HF12_DRAFT_V1','project_id':pid,'episode':ep,'revision':inv['revision'],'picture':str(dest),'sha256':file_sha256(dest),'duration_ms':actual,'plan':plan,'subtitles':{},'warnings':['Frame count verified; semantic boundaries and lip-sync still require independent review.'],'artistic_review':'REQUIRED','status':'DRAFT_NOT_APPROVED','duration_mode':mode,'planned_duration_ms':inv['target_ms'],'accepted_duration_ms':total,'frame_qc':{'fps':str(rate),'render_parts':len(parts),'expected_frames':total_frames,'actual_frames':n,'audio_samples_before_encoding':sample_total,'clips':[{k:v for k,v in x.items() if k!='path'} for x in frames]}}
+    from .cp07_smart_duration import record_measured
+    record_measured(inv,record)
     for lang in ('vi','en'):
         if lang.upper() in inv['subtitles'] and subs:
             selected=subs
