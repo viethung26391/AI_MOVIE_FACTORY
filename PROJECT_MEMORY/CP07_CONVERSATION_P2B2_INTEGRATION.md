@@ -1,0 +1,6 @@
+# CP07 P2B2 Studio integration pilot
+- Studio baseline 580c29d (85 passed in 17.88s), Gateway pilot 4217805 (11 passed in 0.08s). Both offline; no actual Muse requests. Installed gateway unchanged.
+- New CP07 candidate only: explicit environment flag HUNGPV_CP07_FACT_CONVERSATION_PILOT=1; requires native Muse text and records immutable owner version. Existing owner and claims remain unchanged. Default off. No retries of previous explicit refusals.
+- Verify original REQUEST hash, project/revision and identity before projecting only allowlisted facts. AUTO/FLEXIBLE and nonzero-tolerance FIXED targets are not sent as scalar facts. Do not interpret arbitrary question prose or approve new decisions.
+- Fresh native screenplay claims decorate request only if gateway advertises exact protocol; preserve old claim/fingerprint on resume. Gateway sends only structured known facts while same thread/lease is held. Status records claimed follow-up count (not proof of delivery). No creative choices or provider refusal bypass.
+- Gateway must be deployed and separately validated on real Muse before opt-in. P2B3 late artifacts after session close, creative clarification, UI and end-to-end film remain pending. New tests authored; Windows pending.

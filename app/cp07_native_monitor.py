@@ -60,6 +60,16 @@ def one(folder,router):
         row['history']=[{k:safe_id(h.get(k)) for k in ('account_id','state','stage','error')}
                         | {'attempt':h.get('attempt') if type(h.get('attempt')) is int and 1<=h['attempt']<=3 else None}
                         for h in history[-3:] if isinstance(h,dict)]
+    if 'conversation_policy' in q:
+        from .cp07_conversation_integration import turn_summary,VERSION as CV
+        try:
+            if s.get('conversation_policy_version')!=CV:raise ValueError('CONVERSATION_VERSION')
+            turns=turn_summary(q,s)
+            row['conversation_followup_claims']=len(turns)
+            row['conversation_max_turns']=q['conversation_policy']['max_turns']
+            row['conversation_state']='FOLLOWUP_CLAIMED' if turns else 'INITIAL_REQUEST'
+        except (ValueError,KeyError,TypeError):
+            row.update(state='UNKNOWN',semantic_state='CONVERSATION_RECEIPT_CONFLICT');return row
     semantic=s.get('semantic_state')
     if row['state']=='COMPLETED':
         if semantic in ('JSON_RECEIVED','MARKDOWN_RECEIVED'):
@@ -82,6 +92,8 @@ def one(folder,router):
                     raise ValueError('ROUTER_RESULT_HASH')
                 row['semantic_state']=semantic
             except (ValueError,OSError,TypeError,KeyError,OverflowError):row['semantic_state']='INTEGRITY_ERROR'
+        elif semantic=='RESPONSE_REVIEW_REQUIRED':
+            row['semantic_state']='RESPONSE_REVIEW_REQUIRED'
         elif semantic=='REFUSED':
             if (s.get('response_source')=='CHAT_REFUSAL' and route.get('state')=='REFUSED'
                 and route.get('refusal_job_id')==q['id'] and route.get('refusal_output_sha256')==s.get('output_sha256')):

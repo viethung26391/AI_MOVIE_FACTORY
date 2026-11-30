@@ -152,7 +152,8 @@ def retry_claim(folder,req,r):
 class NativeMuseJSON:
     def __init__(self,client,home,pid):
         self.client=client;self.pid=require_id(pid)
-        self.root=Path(home).resolve()/'hf16'/pid/'native_text_v1'
+        self.home=Path(home).resolve()
+        self.root=self.home/'hf16'/pid/'native_text_v1'
         if self.root.resolve()!=self.root.absolute():raise RouteError('NATIVE_SCOPE')
     def capabilities(self):
         c=self.client._request('GET','/v1/hf16/text/capabilities',timeout=10)
@@ -200,6 +201,9 @@ class NativeMuseJSON:
                 if any(p.name!='task.lock' for p in folder.iterdir()):raise RouteError('NATIVE_ORPHAN_NO_SEND')
                 identity,req=self.request_for(task_id,task,context,instruction)
                 caps=self.capabilities()
+                from .cp07_conversation_integration import verified_policy,decorate
+                policy=verified_policy(self.home,self.pid,task,context)
+                req=decorate(req,identity,policy,caps)
                 if len(req['prompt'].encode())>caps['max_prompt_bytes']:raise RouteError('NATIVE_PROMPT_CAP')
                 envelope={'identity':identity,'request':req}
                 link.save(claim,dict(envelope,sha256=digest(envelope)))
@@ -226,6 +230,15 @@ class NativeMuseJSON:
                 state=r.get('state')
                 status={k:r.get(k) for k in ('id','prompt_sha256','state','stage','account_id','native_error','response_source','output_sha256',
                     'error','attempt','send_boundary','safe_retry','cleanup_pending','updated_at')}
+                from .cp07_conversation_integration import turn_summary
+                turns=turn_summary(req,r)
+                if 'conversation_policy' in req:
+                    previous=link.load(folder/'status.json') if (folder/'status.json').is_file() else {}
+                    earlier=previous.get('conversation_turns',[])
+                    if earlier!=turns[:len(earlier)]:
+                        raise RouteError('CONVERSATION_TURN_HISTORY_CHANGED_NO_RESEND')
+                    status['conversation_turns']=turns
+                    status['conversation_policy_version']=req['conversation_policy']['protocol']
                 # Only bounded structural failure history, never raw errors or credentials.
                 history=r.get('history')
                 if isinstance(history,list):

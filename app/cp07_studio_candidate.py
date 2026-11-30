@@ -42,6 +42,10 @@ def read_owner(home,pid):
     from .cp07_native_output import VERSION as NATIVE_VERSION
     if 'native_output_version' in rec and (rec['native_output_version']!=NATIVE_VERSION or 'MUSE' not in rec['policy']['enabled_providers']):
         raise RouteError('NATIVE_OUTPUT_OWNER_INVALID')
+    if 'conversation_version' in rec:
+        from .cp07_conversation_integration import VERSION as CONVERSATION_VERSION
+        if rec['conversation_version']!=CONVERSATION_VERSION or rec.get('native_output_version')!=NATIVE_VERSION:
+            raise RouteError('CONVERSATION_OWNER_INVALID')
     if 'creative_output_version' in rec:
         from .cp07_creative_workflow import VERSION as CREATIVE_VERSION,check_policy
         if rec['creative_output_version']!=CREATIVE_VERSION or 'draft_context_version' in rec:
@@ -148,6 +152,11 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             if getattr(runtime,'native_screenplay',False):
                 from .cp07_native_output import VERSION as NATIVE_VERSION
                 body['native_output_version']=NATIVE_VERSION
+            from .cp07_conversation_integration import VERSION as CONVERSATION_VERSION,pilot_enabled
+            if pilot_enabled():
+                if not getattr(runtime,'native_screenplay',False):
+                    raise RouteError('CONVERSATION_PILOT_REQUIRES_NATIVE_MUSE')
+                body['conversation_version']=CONVERSATION_VERSION
             if getattr(runtime,'creative_markdown',False):
                 from .cp07_creative_workflow import VERSION as CREATIVE_VERSION,check_policy
                 check_policy(runtime.policy,getattr(runtime,'native_screenplay',False),True)
