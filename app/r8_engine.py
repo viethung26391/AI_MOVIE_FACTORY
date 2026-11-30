@@ -94,7 +94,7 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
     return r
 
 class Engine:
-    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None,strict_scene_pool=False):
+    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None,strict_scene_pool=False,shared_muse_health=None):
         from .cp07_studio_candidate import owner_path,authorize_production
         if owner_path(home,pid).exists() and mode!='export':
             runtime=authorize_production(store,pid,production_runtime,mode)
@@ -105,6 +105,15 @@ class Engine:
         self.production_runtime=production_runtime
         if type(strict_scene_pool) is not bool or (strict_scene_pool and not autonomous):raise ValueError('SCENE_POOL_REQUIRES_AUTONOMOUS')
         self.strict_scene_pool=strict_scene_pool;self.scene_pool=None;self.scene_pool_admissions=0
+        runtime_health=getattr(production_runtime,'muse_health',None)
+        if strict_scene_pool and runtime_health is not None:
+            if shared_muse_health is not None and shared_muse_health is not runtime_health:raise ValueError('SHARED_MUSE_HEALTH_CONFLICT')
+            shared_muse_health=runtime_health
+        if shared_muse_health is not None:
+            from .cp07_shared_muse_health import SharedMuseHealth
+            if not strict_scene_pool or not isinstance(shared_muse_health,SharedMuseHealth):raise ValueError('SHARED_MUSE_HEALTH_REQUIRES_SCENE_POOL')
+            shared_muse_health.verify_client(client)
+        self.shared_muse_health=shared_muse_health
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
         self.post_endpoint=post_endpoint
         if post_endpoint is not None:
@@ -323,17 +332,25 @@ class Engine:
             if time.monotonic()-self.pool_checked<5:return
             self.pool_checked=time.monotonic()
             try:
-                cl=self.client.fork() if hasattr(self.client,'fork') else self.client
-                try:
-                    if cl is not self.client:cl.timeout=5
-                    accounts=cl.accounts();health=cl.pool_health()
-                finally:
-                    if cl is not self.client:cl.session.close()
-                self.pool_view=autonomous_engine.pool_view(accounts,health)
-                if self.strict_scene_pool:
-                    from .cp07_scene_pool import observe
-                    self.scene_pool=observe(accounts,health)
+                if self.shared_muse_health is not None:
+                    from .cp07_shared_muse_health import legacy_view
+                    report=self.shared_muse_health.refresh()
+                    self.scene_pool=report['observation']
+                    self.pool_view=legacy_view(self.scene_pool)
                     self.scene_pool_admissions=0
+                    self.state['shared_muse_health']=report
+                else:
+                    cl=self.client.fork() if hasattr(self.client,'fork') else self.client
+                    try:
+                        if cl is not self.client:cl.timeout=5
+                        accounts=cl.accounts();health=cl.pool_health()
+                    finally:
+                        if cl is not self.client:cl.session.close()
+                    self.pool_view=autonomous_engine.pool_view(accounts,health)
+                    if self.strict_scene_pool:
+                        from .cp07_scene_pool import observe
+                        self.scene_pool=observe(accounts,health)
+                        self.scene_pool_admissions=0
             except Exception:
                 self.pool_view=None;self.scene_pool=None
             if self.pool_view is not None:
@@ -512,7 +529,17 @@ class Engine:
                 with closing(sqlite3.connect(journal.dbpath)) as db:
                     old=db.execute("SELECT state FROM attempts WHERE project=? AND shot=? AND input_sha<>? AND state IN ('REFUSED','REQUESTED')",(self.pid,sh['id'],key)).fetchone()
                 if old:raise ValueError('HF16 prior '+old[0]+' on changed input; review old Job, no automatic resend')
-            self.direction_cache[key]=journal.run(ctx,self.direction_gpt,lambda m:self.say(m),self.check_stop)
+            try:
+                self.direction_cache[key]=journal.run(ctx,self.direction_gpt,lambda m:self.say(m),self.check_stop)
+            except Exception as ex:
+                # Unified core explicitly persists WAITING_PROVIDER before
+                # returning this pre-send error. Retry only the same logical
+                # journal attempt, never an unknown/refused request.
+                from .cp07_unified_router import RouteError
+                if self.autonomous and self.shared_muse_health is not None and isinstance(ex,RouteError) and str(ex)=='NO_READY_PROVIDER_PRE_SEND':
+                    self.resource_wait=True
+                    raise autonomous_engine.Deferred('Chờ AI khả dụng; giữ Direction Job') from None
+                raise
         return self.direction_cache[key]
     def _image(self,slot):
         if self.auto_draft and pro_master.is_sheet(slot):

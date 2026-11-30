@@ -15,7 +15,7 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -26,7 +26,9 @@ class RuntimeEndpoints:
         if not pooled and (_pool is not None or models):raise RouteError('RUNTIME_POOL_CONFIGURATION_REQUIRED')
         if set(connections)|set(models)!=set(self.policy['enabled_providers']):
             raise RouteError('RUNTIME_SELECTED_CONNECTIONS_REQUIRED')
-        self.endpoints={};self.muse_transport=None
+        if type(shared_muse_health) is not bool:raise RouteError('SHARED_MUSE_HEALTH_CONFIG')
+        if shared_muse_health and 'MUSE' not in connections:raise RouteError('SHARED_MUSE_CONNECTION_REQUIRED')
+        self.endpoints={};self.muse_transport=None;self.muse_health=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
                 raise RouteError('RUNTIME_CONNECTION_SCHEMA')
@@ -36,8 +38,20 @@ class RuntimeEndpoints:
                     raise RouteError('RUNTIME_GATEWAY_PROJECT_MISMATCH')
                 if self.home not in t.folder.resolve().parents:
                     raise RouteError('RUNTIME_GATEWAY_FOLDER_MISMATCH')
+                if provider=='MUSE':
+                    self.muse_transport=t
+                    if shared_muse_health:
+                        from .cp07_shared_muse_health import SharedMuseHealth
+                        self.muse_health=SharedMuseHealth(t.client)
+                        if not callable(ready):raise RouteError('READINESS_CALLBACK_REQUIRED')
+                        # Preserve existing capability/readiness callback. A
+                        # false observation is pre-send only, not job failure.
+                        def observed_ready(original=ready,health=self.muse_health):
+                            value=original()
+                            if type(value) is not bool:raise RouteError('INVALID_READINESS_RESULT')
+                            return value and health.ready('text')
+                        ready=observed_ready
                 self.endpoints[provider]=gateway_endpoint(provider,cid,t,ready=ready)
-                if provider=='MUSE':self.muse_transport=t
             else:
                 if not isinstance(t,ClaudeTextAdapter if provider=='CLAUDE' else GeminiTextAdapter) or t.project_id!=pid or t.ledger.root.resolve()!=self.home/'ai_exchanges'/pid:
                     raise RouteError('RUNTIME_DIRECT_PROJECT_MISMATCH')
@@ -75,7 +89,7 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
@@ -85,12 +99,12 @@ class RuntimeEndpoints:
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
         if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct:return cls(home,pid,normalized,gateway_connections)
+        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health)
 
     def envelope(self,provider):
         def build(task,ctx,instruction):
