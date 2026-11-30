@@ -175,7 +175,12 @@ class MuseText:
                     return completed(p,rec)
             caps=self.check();link.require(len(raw)<=caps['max_prompt_bytes'],'MUSE_CONTEXT_PREFLIGHT')
             if not p.exists():
-                rec={'id':jid,'prompt_sha256':sha,'provider':'MUSE','task':task,'state':'SUBMIT_PENDING','outbound_prompt':prompt};rec.update(metadata or {});link.save(p,rec)
+                rec={'id':jid,'prompt_sha256':sha,'provider':'MUSE','task':task,'state':'SUBMIT_PENDING','outbound_prompt':prompt};rec.update(metadata or {})
+                # Measurement only; do not change prompt, job ID or provider policy.
+                from .cp07_muse_prompt_audit import measure_prompt
+                rec['prompt_measurement']=measure_prompt(prompt)
+                rec['effective_max_prompt_bytes']=min(512000,caps['max_prompt_bytes'])
+                link.save(p,rec)
                 self.client._request('POST','/v1/hf16/text/jobs',json={'id':jid,'prompt':prompt,'prompt_sha256':sha,'account_id':account},timeout=30)
             def poll():
                 r=self.client._request('GET','/v1/hf16/text/jobs/'+jid)
