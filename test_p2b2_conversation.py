@@ -139,8 +139,7 @@ def test_exact_question_same_thread(native,monkeypatch):
     assert 'Vietnamese' in e.sends[1]
 
 
-def test_inline_json_receipt_strict():
-    import hf16_native_artifacts as native
+def test_inline_json_receipt_strict(native):
     raw=b'{"schema":"HF16_CINEMA_ADVICE_V1","proposals":[]}'
     assert native.inline_candidate([raw.decode()],C)==raw
     for value in ['{"x":1,"x":2}','{"x":NaN}','{"x":1} extra','{"kind":"CLARIFICATION"}','[1]','```json\n{"x":1}\n```']:
