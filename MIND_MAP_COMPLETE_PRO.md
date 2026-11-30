@@ -1,10 +1,14 @@
-# 🎬 AI MOVIE FACTORY — MIND MAP TOÀN DỰ ÁN
+# AI MOVIE FACTORY — MIND MAP TOÀN DỰ ÁN
 
 **30/11/2026 · 0/6 đợt bàn giao hoàn chỉnh · Đang làm CP07.**
 
-🟢 Đã chạy thật hoặc xác minh kỹ thuật đúng phạm vi ghi rõ · 🟡 Có nền tảng/mã/test, chưa nghiệm thu toàn chức năng · 🔴 Điểm nghẽn · ⚪ Còn thiếu/chưa xác minh · 🔵 Giao diện do chat riêng xử lý.
+**Chưa làm**: phần việc chưa hoàn thành và chưa có triển khai được xác minh. **Đang làm**: đã có một phần mã hoặc đang hoàn thiện/kiểm thử. **Đã xong**: đã nghiệm thu đúng phạm vi của hạng mục được nêu.
 
-**Không dùng màu xanh để suy diễn cả nhánh đã hoàn thành.** 55/55 test Windows không chứng minh đã làm xong phim. Không có số % hoàn thành đáng tin cậy. Nhánh UI chưa được kiểm tra trực tiếp.
+Các mục giao diện mới được đánh giá theo việc tích hợp vào Tool; công việc ở chat riêng chưa được xác minh. 55/55 test Windows không chứng minh đã hoàn thành phim.
+
+| Chưa làm | Đang làm | Đã xong |
+|---:|---:|---:|
+| 15 | 33 | 5 |
 
 ## Mind map tổng quan
 
@@ -12,46 +16,46 @@
 mindmap
   root((AI MOVIE FACTORY COMPLETE PRO))
     01 Nhập nội dung và biên kịch
-      🟢 Research và tải thử tài liệu
-      🔴 Tự nhận kịch bản
-      🟡 Duyệt và import
-      ⚪ Video to Movie
+      Đã xong Research và tải thử tài liệu
+      Đang làm Tự nhận kịch bản
+      Đang làm Duyệt và import
+      Chưa làm Video to Movie
     02 Bộ não AI và Skill
-      🟢 GPT2API và Muse2API
-      🟡 9 chế độ AI
-      🟡 Reasoning và Skill
-      🟡 API Pool và quota
+      Đã xong GPT2API và Muse2API
+      Đang làm 9 chế độ AI
+      Đang làm Reasoning và Skill
+      Đang làm API Pool và quota
     03 Master và đạo diễn
-      🟡 Master tài nguyên
-      🟡 Scene và Shot
-      🟡 Thoại và continuity
+      Đang làm Master tài nguyên
+      Đang làm Scene và Shot
+      Đang làm Thoại và continuity
     04 Sản xuất tự động
-      🟢 Phục hồi proxy trước gửi
-      🟡 10 Muse và Scene Pool
-      🟡 Tạo footage và Take
-      ⚪ Phim 30 giây A–Z
+      Đã xong Phục hồi proxy trước gửi
+      Đang làm 10 Muse và Scene Pool
+      Đang làm Tạo footage và Take
+      Chưa làm Phim 30 giây A–Z
     05 QC và hậu kỳ
-      🟡 Double QC và Retake
-      🟡 Smart Cut và Editor
-      🟡 Nhạc thoại phụ đề
-      ⚪ Upscale và MP4 nghiệm thu
+      Đang làm Double QC và Retake
+      Đang làm Smart Cut và Editor
+      Đang làm Nhạc thoại phụ đề
+      Chưa làm Upscale và MP4 nghiệm thu
     06 Phim dài tập
-      🟡 Series Memory
-      🟡 Lịch và continuity
-      ⚪ Nghiệm thu 80 tập
+      Đang làm Series Memory
+      Đang làm Lịch và continuity
+      Chưa làm Nghiệm thu 80 tập
     07 Telegram
-      🟡 Kết nối nhận gửi file
-      🟡 Đọc dự án và kịch bản
-      ⚪ Ra lệnh và import
-      ⚪ Gửi phim và Mini App
+      Đang làm Kết nối nhận gửi file
+      Đang làm Đọc dự án và kịch bản
+      Chưa làm Ra lệnh và import
+      Chưa làm Gửi phim và Mini App
     08 Giao diện
-      🟡 Studio và Live Monitor
-      🔵 UI mới chat riêng
+      Đang làm Studio và Live Monitor
+      Chưa làm tích hợp UI mới
     09 Hệ thống và phát hành
-      🟢 Windows 55 test PASS
-      🟡 Backup và rollback
-      ⚪ Đối chiếu V7 và iMuse
-      ⚪ FINAL RELEASE
+      Đã xong Windows 55 test PASS
+      Đang làm Backup và rollback
+      Chưa làm Đối chiếu V7 và iMuse
+      Chưa làm FINAL RELEASE
 ```
 
 ## Chi tiết từng nhánh — bấm mở để xem toàn bộ
@@ -61,12 +65,12 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟢 | Nhập ý tưởng và Muse nghiên cứu | Đã chạy research JSON thật; đã có bản thảo Muse. |
-| 🟢 | Tải thử tài liệu JSON và Markdown | Probe file thật đã đạt; không đồng nghĩa đã nhận mọi kịch bản dài. |
-| 🔴 | Tự nhận kịch bản hoàn chỉnh | Còn vướng vòng đời phản hồi; xác minh tài liệu đến muộn độc lập, không biến REFUSED thành PASS. |
-| 🟡 | Chuyển kịch bản vào dự án | Có mapping, compiler V8.6 và kiểm thử; cần nghiệm thu tự động chuyển bản thảo hợp lệ vào duyệt/import. |
-| 🟡 | Screenplay Studio / Script Doctor | Có nền tảng; còn nghiệm thu phản biện, sửa, version, khóa nội dung, duyệt. |
-| ⚪ | Creative Input nâng cao / Video to Movie | Phân loại tài liệu, ảnh/video/audio tham chiếu, nghiên cứu nguồn và tái dựng sáng tạo có quyền sử dụng; chưa hoàn chỉnh. |
+| Đã xong | Nhập ý tưởng và Muse nghiên cứu | Đã chạy research JSON thật; đã có bản thảo Muse. |
+| Đã xong | Tải thử tài liệu JSON và Markdown | Probe file thật đã đạt; không đồng nghĩa đã nhận mọi kịch bản dài. |
+| Đang làm | Tự nhận kịch bản hoàn chỉnh | Còn vướng vòng đời phản hồi; xác minh tài liệu đến muộn độc lập, không biến REFUSED thành PASS. |
+| Đang làm | Chuyển kịch bản vào dự án | Có mapping, compiler V8.6 và kiểm thử; cần nghiệm thu tự động chuyển bản thảo hợp lệ vào duyệt/import. |
+| Đang làm | Screenplay Studio / Script Doctor | Có nền tảng; còn nghiệm thu phản biện, sửa, version, khóa nội dung, duyệt. |
+| Chưa làm | Creative Input nâng cao / Video to Movie | Phân loại tài liệu, ảnh/video/audio tham chiếu, nghiên cứu nguồn và tái dựng sáng tạo có quyền sử dụng; chưa hoàn chỉnh. |
 
 </details>
 
@@ -75,12 +79,12 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟢 | GPT2API, Muse2API | Kết nối đã xác minh trong các thử nghiệm trước. |
-| 🟡 | 9 chế độ AI | Có policy/router; chưa nghiệm thu đầy đủ từng mode. MUSE ONLY; GPT+MUSE; CLAUDE+MUSE; GEMINI+MUSE; CLAUDE+GEMINI+MUSE; CLAUDE+GPT+MUSE; GEMINI+GPT+MUSE; FULL MULTI-AI; AUTO SMART PRO. |
-| 🟡 | Smart Reasoning | Có model registry/router; LOW kỹ thuật, MEDIUM chuyên môn thường, HIGH sáng tạo; GPT chính, không fallback âm thầm. |
-| 🟡 | Skill Library tự thích nghi | Có capsule, adaptive intelligence, thể loại; còn nghiệm thu tự tối ưu khi thêm skill, context dài. |
-| 🟡 | Nhiều API Key / quota / failover | Có pool, vault, health và test; cần nghiệm thu thật theo API khả dụng. Gemini chỉ text; Claude/Codex không là phụ thuộc bắt buộc. |
-| 🟡 | Nghiên cứu và kiểm định sự kiện | Research thật đã chạy; cần nghiệm thu fact audit xuyên suốt. Tool là trung gian duy nhất giữa AI. |
+| Đã xong | GPT2API, Muse2API | Kết nối đã xác minh trong các thử nghiệm trước. |
+| Đang làm | 9 chế độ AI | Có policy/router; chưa nghiệm thu đầy đủ từng mode. MUSE ONLY; GPT+MUSE; CLAUDE+MUSE; GEMINI+MUSE; CLAUDE+GEMINI+MUSE; CLAUDE+GPT+MUSE; GEMINI+GPT+MUSE; FULL MULTI-AI; AUTO SMART PRO. |
+| Đang làm | Smart Reasoning | Có model registry/router; LOW kỹ thuật, MEDIUM chuyên môn thường, HIGH sáng tạo; GPT chính, không fallback âm thầm. |
+| Đang làm | Skill Library tự thích nghi | Có capsule, adaptive intelligence, thể loại; còn nghiệm thu tự tối ưu khi thêm skill, context dài. |
+| Đang làm | Nhiều API Key / quota / failover | Có pool, vault, health và test; cần nghiệm thu thật theo API khả dụng. Gemini chỉ text; Claude/Codex không là phụ thuộc bắt buộc. |
+| Đang làm | Nghiên cứu và kiểm định sự kiện | Research thật đã chạy; cần nghiệm thu fact audit xuyên suốt. Tool là trung gian duy nhất giữa AI. |
 
 </details>
 
@@ -89,10 +93,10 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟡 | Master nhân vật, bối cảnh, đạo cụ, giọng | Có nền tảng, cần nghiệm thu đồng nhất asset và tham chiếu thật. |
-| 🟡 | Scene / Shot Direction | Có validator và luồng chỉ đạo; cần nghiệm thu nghệ thuật do AI quyết, Tool kiểm kỹ thuật, không tự đổi ý nghĩa. |
-| 🟡 | Thoại, diễn xuất, góc quay, thời lượng linh hoạt | Không ép tỷ lệ thoại; multi-speaker theo năng lực thực; duration buffer và kiểm định continuity. |
-| 🟡 | Đồng nhất nhân vật & continuity | Có dữ liệu/skill; cần chứng minh trên footage nhiều Scene. |
+| Đang làm | Master nhân vật, bối cảnh, đạo cụ, giọng | Có nền tảng, cần nghiệm thu đồng nhất asset và tham chiếu thật. |
+| Đang làm | Scene / Shot Direction | Có validator và luồng chỉ đạo; cần nghiệm thu nghệ thuật do AI quyết, Tool kiểm kỹ thuật, không tự đổi ý nghĩa. |
+| Đang làm | Thoại, diễn xuất, góc quay, thời lượng linh hoạt | Không ép tỷ lệ thoại; multi-speaker theo năng lực thực; duration buffer và kiểm định continuity. |
+| Đang làm | Đồng nhất nhân vật & continuity | Có dữ liệu/skill; cần chứng minh trên footage nhiều Scene. |
 
 </details>
 
@@ -101,12 +105,12 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟢 | Chuyển Muse khi lỗi proxy trước gửi | Đã chạy thật trong trường hợp retry được xác minh, không áp dụng cho REFUSED/UNKNOWN. |
-| 🟡 | Quản lý 10 Muse | Có account pool/lock; cần nghiệm thu đồng thời, health, hiển thị account đang hoạt động. |
-| 🟡 | Phân công theo Scene | N Muse hoạt động → N Scene khả thi, có thể xuyên tập; giữ dependency, không trùng. |
-| 🟡 | Tạo hình / video / Take | Có pipeline; cần chạy thật liên tục từ Master đến footage. |
-| 🟡 | Tự động vận hành và phục hồi | Checkpoint, retry có điều kiện, safe stop/resume; cần nghiệm thu không hỏi giữa chừng khi đủ quyền, không giả PASS. |
-| ⚪ | Phim đầu tiên 30 giây A–Z | Chưa nghiệm thu hoàn chỉnh từ ý tưởng đến MP4. |
+| Đã xong | Chuyển Muse khi lỗi proxy trước gửi | Đã chạy thật trong trường hợp retry được xác minh, không áp dụng cho REFUSED/UNKNOWN. |
+| Đang làm | Quản lý 10 Muse | Có account pool/lock; cần nghiệm thu đồng thời, health, hiển thị account đang hoạt động. |
+| Đang làm | Phân công theo Scene | N Muse hoạt động → N Scene khả thi, có thể xuyên tập; giữ dependency, không trùng. |
+| Đang làm | Tạo hình / video / Take | Có pipeline; cần chạy thật liên tục từ Master đến footage. |
+| Đang làm | Tự động vận hành và phục hồi | Checkpoint, retry có điều kiện, safe stop/resume; cần nghiệm thu không hỏi giữa chừng khi đủ quyền, không giả PASS. |
+| Chưa làm | Phim đầu tiên 30 giây A–Z | Chưa nghiệm thu hoàn chỉnh từ ý tưởng đến MP4. |
 
 </details>
 
@@ -115,14 +119,14 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟡 | Double Check QC | Có nền tảng Local + Muse; Check1 PASS bỏ Check2 theo tiêu chí, FAIL/UNCERTAIN kiểm tiếp; NOTE theo Shot/timecode. |
-| 🟡 | Auto Retake / Best Take | Có thành phần; cần AI chọn take tốt nhất và phục hồi có giới hạn. |
-| 🟡 | CP06 Smart Evidence Cut | Đã PASS kiểm thử offline; cần chạy footage thật, Muse quyết EDL script-first, bảo vệ thoại. |
-| 🟡 | Giọng, ASR, lipsync, âm thanh | Có thành phần; cần kiểm định thực tế, không block vô lý vì ASR mâu thuẫn. |
-| 🟡 | Nhạc và mix FFmpeg | Có nền tảng; Muse nhạc WAV/MP3, spotting, quyền sử dụng, mix. |
-| 🟡 | Phụ đề Việt / Anh | Có thành phần; đồng bộ theo âm thanh thực, SRT/VTT và burn-in tùy chọn. |
-| ⚪ | Upscale PRO | Chưa nghiệm thu; phù hợp GTX1060, bảo toàn nguồn. |
-| ⚪ | Xuất phim cuối, QC report | Chưa nghiệm thu MP4 A–Z, phân biệt preview và release. |
+| Đang làm | Double Check QC | Có nền tảng Local + Muse; Check1 PASS bỏ Check2 theo tiêu chí, FAIL/UNCERTAIN kiểm tiếp; NOTE theo Shot/timecode. |
+| Đang làm | Auto Retake / Best Take | Có thành phần; cần AI chọn take tốt nhất và phục hồi có giới hạn. |
+| Đang làm | CP06 Smart Evidence Cut | Đã PASS kiểm thử offline; cần chạy footage thật, Muse quyết EDL script-first, bảo vệ thoại. |
+| Đang làm | Giọng, ASR, lipsync, âm thanh | Có thành phần; cần kiểm định thực tế, không block vô lý vì ASR mâu thuẫn. |
+| Đang làm | Nhạc và mix FFmpeg | Có nền tảng; Muse nhạc WAV/MP3, spotting, quyền sử dụng, mix. |
+| Đang làm | Phụ đề Việt / Anh | Có thành phần; đồng bộ theo âm thanh thực, SRT/VTT và burn-in tùy chọn. |
+| Chưa làm | Upscale PRO | Chưa nghiệm thu; phù hợp GTX1060, bảo toàn nguồn. |
+| Chưa làm | Xuất phim cuối, QC report | Chưa nghiệm thu MP4 A–Z, phân biệt preview và release. |
 
 </details>
 
@@ -131,10 +135,10 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟡 | Series Memory 80 tập × 1 phút | Có nền tảng và kiểm thử; chưa nghiệm thu toàn series. |
-| 🟡 | Nhớ nhân vật, sự kiện, continuity xuyên tập | Phân vùng memory, context, scene binding và phục hồi. |
-| 🟡 | Lịch và hàng đợi nhiều dự án | Có thành phần; nghiệm thu ưu tiên, phụ thuộc, tài nguyên, không trùng. |
-| ⚪ | Sản xuất, xuất và giao đủ tập | Chưa nghiệm thu thực tế 80 tập. |
+| Đang làm | Series Memory 80 tập × 1 phút | Có nền tảng và kiểm thử; chưa nghiệm thu toàn series. |
+| Đang làm | Nhớ nhân vật, sự kiện, continuity xuyên tập | Phân vùng memory, context, scene binding và phục hồi. |
+| Đang làm | Lịch và hàng đợi nhiều dự án | Có thành phần; nghiệm thu ưu tiên, phụ thuộc, tài nguyên, không trùng. |
+| Chưa làm | Sản xuất, xuất và giao đủ tập | Chưa nghiệm thu thực tế 80 tập. |
 
 </details>
 
@@ -143,15 +147,15 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟡 | Kết nối Bot / quyền truy cập / hàng đợi | Đã code và test Windows trong suite 55 PASS; chưa kết nối Bot thật. |
-| 🟡 | Xem dự án, tiến độ, kịch bản | Đã code, test; đọc SQLite chỉ đọc, không giả live heartbeat. |
-| 🟡 | Nhận file gốc và SHA-256 | Đã code, test; kho chờ import, giới hạn do Tool đặt 2 GB. |
-| 🟡 | Gửi file kịch bản Markdown | Đã code, test; chưa gửi Bot thật. |
-| ⚪ | Ra lệnh tự nhiên / voice / tạo phim / pause / resume | Chưa tích hợp Command Router nghiệp vụ. |
-| ⚪ | Tự phân loại và import đúng dự án | Chưa hoàn chỉnh; kiểm định ZIP và cổng import. |
-| ⚪ | Điều hành Series, QC, retake, editor, lịch | Chưa hoàn chỉnh. |
-| ⚪ | Gửi phim gốc / preview / phụ đề / báo cáo / log | Chưa hoàn chỉnh. |
-| ⚪ | Trợ lý điều hành và Mini App backend | Chưa hoàn chỉnh; HTTPS, auth, phân quyền. |
+| Đang làm | Kết nối Bot / quyền truy cập / hàng đợi | Đã code và test Windows trong suite 55 PASS; chưa kết nối Bot thật. |
+| Đang làm | Xem dự án, tiến độ, kịch bản | Đã code, test; đọc SQLite chỉ đọc, không giả live heartbeat. |
+| Đang làm | Nhận file gốc và SHA-256 | Đã code, test; kho chờ import, giới hạn do Tool đặt 2 GB. |
+| Đang làm | Gửi file kịch bản Markdown | Đã code, test; chưa gửi Bot thật. |
+| Chưa làm | Ra lệnh tự nhiên / voice / tạo phim / pause / resume | Chưa tích hợp Command Router nghiệp vụ. |
+| Chưa làm | Tự phân loại và import đúng dự án | Chưa hoàn chỉnh; kiểm định ZIP và cổng import. |
+| Chưa làm | Điều hành Series, QC, retake, editor, lịch | Chưa hoàn chỉnh. |
+| Chưa làm | Gửi phim gốc / preview / phụ đề / báo cáo / log | Chưa hoàn chỉnh. |
+| Chưa làm | Trợ lý điều hành và Mini App backend | Chưa hoàn chỉnh; HTTPS, auth, phân quyền. |
 
 </details>
 
@@ -160,11 +164,11 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟡 | Studio cũ và Live Monitor | Có GUI/monitor, một số test; chưa xác nhận GUI bản cập nhật mới từ log. |
-| 🔵 | Giao diện mới 10 Tab | Chat riêng xử lý; chưa xác minh bản tích hợp. |
-| 🔵 | Screenplay, Master, Cinema Editor, sơ đồ Film → Scene → Shot → Take | Chat riêng thiết kế; Engine cung cấp dữ liệu và API nghiệp vụ. |
-| 🟡 | Theo dõi tất cả AI và 10 Muse | Có monitor cục bộ; còn heartbeat, account mapping, trạng thái lỗi/tiến độ thật. |
-| 🔵 | Telegram Mini App UI | Chat riêng; backend còn phải xây dựng. |
+| Đang làm | Studio cũ và Live Monitor | Có GUI/monitor, một số test; chưa xác nhận GUI bản cập nhật mới từ log. |
+| Chưa làm | Tích hợp giao diện mới 10 Tab | Chat riêng xử lý; chưa xác minh bản tích hợp. |
+| Chưa làm | Tích hợp UI Screenplay, Master, Cinema Editor, sơ đồ Film → Scene → Shot → Take | Chat riêng thiết kế; Engine cung cấp dữ liệu và API nghiệp vụ. |
+| Đang làm | Theo dõi tất cả AI và 10 Muse | Có monitor cục bộ; còn heartbeat, account mapping, trạng thái lỗi/tiến độ thật. |
+| Chưa làm | Tích hợp Telegram Mini App UI | Chat riêng; backend còn phải xây dựng. |
 
 </details>
 
@@ -173,11 +177,11 @@ mindmap
 
 | Trạng thái | Chức năng | Đã làm / còn phải làm |
 |---|---|---|
-| 🟢 | Baseline Windows / GitHub | 7c0aff6: 55/55 PASS 10,71 giây, checkout xác minh thành công; trước đó 7aeb2cd: 133 PASS. |
-| 🟡 | Backup, rollback, update một lần | Có nền tảng, cần nghiệm thu bản cuối; giữ dữ liệu, SHA-256, Python 3.12 x64, không force push. |
-| 🟡 | Bảo mật / log / chẩn đoán | Có nền tảng; không lộ key, token, cookie; kiểm tra quyền, audit, recovery. |
-| ⚪ | Đối chiếu iMuse / Muse V7 | Chưa nghiệm thu đủ chức năng và trải nghiệm thực tế. |
-| ⚪ | FINAL RC và bộ cài chính thức | Chưa phát hành; cần phim thật, kiểm thử, tài liệu, rollback. |
+| Đã xong | Baseline Windows / GitHub | 7c0aff6: 55/55 PASS 10,71 giây, checkout xác minh thành công; trước đó 7aeb2cd: 133 PASS. |
+| Đang làm | Backup, rollback, update một lần | Có nền tảng, cần nghiệm thu bản cuối; giữ dữ liệu, SHA-256, Python 3.12 x64, không force push. |
+| Đang làm | Bảo mật / log / chẩn đoán | Có nền tảng; không lộ key, token, cookie; kiểm tra quyền, audit, recovery. |
+| Chưa làm | Đối chiếu iMuse / Muse V7 | Chưa nghiệm thu đủ chức năng và trải nghiệm thực tế. |
+| Chưa làm | FINAL RC và bộ cài chính thức | Chưa phát hành; cần phim thật, kiểm thử, tài liệu, rollback. |
 
 </details>
 

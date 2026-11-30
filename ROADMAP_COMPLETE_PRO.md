@@ -1,39 +1,39 @@
-# 🎬 AI MOVIE FACTORY — TIẾN ĐỘ PHÁT TRIỂN
+# AI MOVIE FACTORY — TIẾN ĐỘ PHÁT TRIỂN
 
 > **Đang làm đợt 1/6 — Chưa bàn giao bản hoàn chỉnh.**
 >
 > Cập nhật ngày 30/11/2026. Mã nghiệp vụ mới nhất: [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87).
 > Mốc Windows mới nhất: **7c0aff6 — 55/55 test đạt (10,71 giây), UPDATE PASS.** Bản đồ mới hơn chỉ thay đổi tài liệu.
 
-**[🧠 XEM MIND MAP TOÀN BỘ DỰ ÁN — 9 NHÁNH](MIND_MAP_COMPLETE_PRO.md)**
+**[XEM MIND MAP TOÀN BỘ DỰ ÁN — 9 NHÁNH](MIND_MAP_COMPLETE_PRO.md)**
 
 ## 1. Mở lên xem ngay
 
-**Tiến độ bàn giao: 0/6** — 🟨⬜⬜⬜⬜⬜
+**Tiến độ bàn giao: 0/6**
 
 | Đã làm được | Đang vướng | Bạn cần làm |
 |---|---|---|
 | Kết nối AI; nghiên cứu ý tưởng bằng Muse; tải thử JSON và Markdown thành công. | Tool chưa tự nhận kịch bản Muse gửi bổ sung. Chưa có phim hoàn chỉnh được nghiệm thu A–Z. | Đã cập nhật và gửi log PASS. Chưa cần cập nhật lại chỉ để xem bản đồ. |
 
-**Chú thích:** 🟢 Đã chạy thật trong phạm vi ghi bên cạnh · 🟡 Có mã/nền tảng, chưa nghiệm thu đầy đủ · 🔴 Đang vướng · ⚪ Còn phải làm/chưa xác minh · 🔵 Chat giao diện riêng.
+**Trạng thái:** Chưa làm — chưa có triển khai được xác minh; Đang làm — có nền tảng hoặc chưa nghiệm thu đủ; Đã xong — đã nghiệm thu đúng phạm vi.
 
 ## 2. Đường đi từ ý tưởng đến phim
 
 ```mermaid
 flowchart TD
- A["🟢 1. Nhập ý tưởng, AI nghiên cứu"] --> B["🟡 2. Muse viết kịch bản"]
- B --> C["🔴 3. Tool nhận kịch bản — ĐANG VƯỚNG"]
- C --> D["🟡 4. Tạo nhân vật, bối cảnh, đạo cụ"]
- D --> E["🟡 5. Chỉ đạo Scene và Shot"]
- E --> F["🟡 6. Phân công nhiều Muse tạo video"]
- F --> G["🟡 7. Kiểm tra, chọn cảnh đẹp, quay lại"]
- G --> H["🟡 8. Cắt dựng, thoại, nhạc, phụ đề"]
- H --> I["⚪ 9. Nghiệm thu phim MP4 hoàn chỉnh"]
- T["🟡 Telegram điều khiển từ xa"] -.-> A
+ A["Đã xong 1. Nhập ý tưởng, AI nghiên cứu"] --> B["Đang làm 2. Muse viết kịch bản"]
+ B --> C["Đang làm 3. Tool nhận kịch bản"]
+ C --> D["Đang làm 4. Tạo nhân vật, bối cảnh, đạo cụ"]
+ D --> E["Đang làm 5. Chỉ đạo Scene và Shot"]
+ E --> F["Đang làm 6. Phân công nhiều Muse tạo video"]
+ F --> G["Đang làm 7. Kiểm tra, chọn cảnh đẹp, quay lại"]
+ G --> H["Đang làm 8. Cắt dựng, thoại, nhạc, phụ đề"]
+ H --> I["Chưa làm 9. Nghiệm thu phim MP4 hoàn chỉnh"]
+ T["Đang làm Telegram điều khiển từ xa"] -.-> A
  I -.-> T
  classDef ok fill:#dcfce7,stroke:#15803d,color:#14532d;
  classDef partial fill:#fef3c7,stroke:#b45309,color:#78350f;
- classDef blocked fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d,stroke-width:3px;
+ classDef blocked fill:#fef3c7,stroke:#b45309,color:#78350f;
  classDef todo fill:#f3f4f6,stroke:#9ca3af,color:#374151;
  class A ok;
  class B,D,E,F,G,H,T partial;
@@ -47,30 +47,30 @@ flowchart TD
 
 | Nhánh | Đã có | Việc còn lại |
 |---|---|---|
-| 🟡 **1. Điều phối AI** | GPT/Muse đã kết nối; chuyển Muse khi proxy lỗi trước gửi đã chạy thật; có router và quản lý tài nguyên. | Hoàn thiện 9 chế độ AI, Skill, quota, khôi phục, Live Monitor; kiểm thử Claude/Gemini khi có API. |
-| 🔴 **2. Biên kịch** | Muse đã nghiên cứu và viết bản thảo; có bộ nhận file JSON/MD thử nghiệm. | Tự nhận tài liệu hợp lệ, kiểm tra và chuyển vào duyệt kịch bản. |
-| 🟡 **3. Sản xuất** | Có nền tảng Master, Scene/Shot, điều phối Muse. | Tự tạo tài nguyên, quay phim với số Muse đang hoạt động, kiểm tra kết quả thực tế. |
-| 🟡 **4. Chất lượng và hậu kỳ** | CP06 Smart Cut đã kiểm thử kỹ thuật; có thành phần QC, thoại, nhạc và phụ đề. | Kiểm định trên phim thật, retake, chọn take, cắt dựng và xuất MP4, upscale. |
-| 🟡 **5. Phim dài tập** | Có nền tảng Series Memory và continuity. | Nghiệm thu 80 tập, nhớ nội dung xuyên tập, lịch sản xuất và khôi phục. |
-| 🟡 **6. Telegram** | Đã code kết nối Local Bot API, nhận file, đọc dự án, gửi kịch bản. | Kiểm thử Bot thật, import nghiệp vụ, ra lệnh làm phim, giọng nói, gửi phim, Mini App backend. |
-| 🔵 **7. Giao diện** | Studio cũ có giao diện; giao diện mới giao chat riêng. | Tích hợp giao diện 10 Tab và Mini App với Engine chung. |
-| ⚪ **8. Phát hành** | Có GitHub và nền tảng cập nhật. | Nghiệm thu phim A–Z, đối chiếu yêu cầu, bộ cài cuối cùng và rollback. |
+| Đang làm **1. Điều phối AI** | GPT/Muse đã kết nối; chuyển Muse khi proxy lỗi trước gửi đã chạy thật; có router và quản lý tài nguyên. | Hoàn thiện 9 chế độ AI, Skill, quota, khôi phục, Live Monitor; kiểm thử Claude/Gemini khi có API. |
+| Đang làm **2. Biên kịch** | Muse đã nghiên cứu và viết bản thảo; có bộ nhận file JSON/MD thử nghiệm. | Tự nhận tài liệu hợp lệ, kiểm tra và chuyển vào duyệt kịch bản. |
+| Đang làm **3. Sản xuất** | Có nền tảng Master, Scene/Shot, điều phối Muse. | Tự tạo tài nguyên, quay phim với số Muse đang hoạt động, kiểm tra kết quả thực tế. |
+| Đang làm **4. Chất lượng và hậu kỳ** | CP06 Smart Cut đã kiểm thử kỹ thuật; có thành phần QC, thoại, nhạc và phụ đề. | Kiểm định trên phim thật, retake, chọn take, cắt dựng và xuất MP4, upscale. |
+| Đang làm **5. Phim dài tập** | Có nền tảng Series Memory và continuity. | Nghiệm thu 80 tập, nhớ nội dung xuyên tập, lịch sản xuất và khôi phục. |
+| Đang làm **6. Telegram** | Đã code kết nối Local Bot API, nhận file, đọc dự án, gửi kịch bản. | Kiểm thử Bot thật, import nghiệp vụ, ra lệnh làm phim, giọng nói, gửi phim, Mini App backend. |
+| Chưa làm **7. Tích hợp giao diện mới** | Studio cũ có giao diện; giao diện mới giao chat riêng. | Tích hợp giao diện 10 Tab và Mini App với Engine chung. |
+| Chưa làm **8. Phát hành** | Có GitHub và nền tảng cập nhật. | Nghiệm thu phim A–Z, đối chiếu yêu cầu, bộ cài cuối cùng và rollback. |
 
 <details>
 <summary><b>Chi tiết nhánh Telegram — bấm để mở</b></summary>
 
 | Chức năng | Tiến độ |
 |---|---|
-| Kết nối Bot API cục bộ | 🟡 Test kỹ thuật đạt, chưa kết nối Bot thật |
-| Danh sách dự án / tiến độ / xem kịch bản | 🟡 Test kỹ thuật đạt |
-| Nhận file, lưu nguyên byte, SHA-256 | 🟡 Test kỹ thuật đạt; kho chờ import |
-| Gửi file kịch bản Markdown | 🟡 Test kỹ thuật đạt |
-| Nhận ý tưởng bằng ngôn ngữ tự nhiên, voice | ⚪ Chưa hoàn thành |
-| Tự phân loại và import đúng dự án | ⚪ Chưa hoàn thành |
-| Ra lệnh tạo phim, tạm dừng, tiếp tục | ⚪ Chưa hoàn thành |
-| Điều khiển Series, QC, Editor từ xa | ⚪ Chưa hoàn thành |
-| Gửi phim gốc, phụ đề, báo cáo | ⚪ Chưa hoàn thành |
-| Mini App | ⚪ Backend chưa hoàn thành; UI chat riêng |
+| Kết nối Bot API cục bộ | Đang làm Test kỹ thuật đạt, chưa kết nối Bot thật |
+| Danh sách dự án / tiến độ / xem kịch bản | Đang làm Test kỹ thuật đạt |
+| Nhận file, lưu nguyên byte, SHA-256 | Đang làm Test kỹ thuật đạt; kho chờ import |
+| Gửi file kịch bản Markdown | Đang làm Test kỹ thuật đạt |
+| Nhận ý tưởng bằng ngôn ngữ tự nhiên, voice | Chưa làm Chưa hoàn thành |
+| Tự phân loại và import đúng dự án | Chưa làm Chưa hoàn thành |
+| Ra lệnh tạo phim, tạm dừng, tiếp tục | Chưa làm Chưa hoàn thành |
+| Điều khiển Series, QC, Editor từ xa | Chưa làm Chưa hoàn thành |
+| Gửi phim gốc, phụ đề, báo cáo | Chưa làm Chưa hoàn thành |
+| Mini App | Chưa làm Backend chưa hoàn thành; UI chat riêng |
 
 </details>
 
@@ -78,12 +78,12 @@ flowchart TD
 
 | Đợt | Kết quả cần nhận | Trạng thái |
 |---|---|---|
-| **1/6 — CP07** | Engine, kịch bản, nền Telegram | 🟨 **ĐANG LÀM** |
-| 2/6 — CP08 | Nhập nội dung, Master, đạo diễn, quay phim song song | ⬜ Chưa bàn giao |
-| 3/6 — CP09 | QC, hậu kỳ, Series, upscale, gửi phim | ⬜ Chưa bàn giao |
-| 4/6 — CP10 | Tích hợp A–Z, giao diện, Telegram điều khiển toàn diện | ⬜ Chưa bàn giao |
-| 5/6 — RC | Nghiệm thu phim thật, sửa lỗi tập trung | ⬜ Chưa bàn giao |
-| 6/6 — FINAL | Bộ cài chính thức | ⬜ Chưa bàn giao |
+| **1/6 — CP07** | Engine, kịch bản, nền Telegram | **Đang làm** |
+| 2/6 — CP08 | Nhập nội dung, Master, đạo diễn, quay phim song song | Chưa làm |
+| 3/6 — CP09 | QC, hậu kỳ, Series, upscale, gửi phim | Chưa làm |
+| 4/6 — CP10 | Tích hợp A–Z, giao diện, Telegram điều khiển toàn diện | Chưa làm |
+| 5/6 — RC | Nghiệm thu phim thật, sửa lỗi tập trung | Chưa làm |
+| 6/6 — FINAL | Bộ cài chính thức | Chưa làm |
 
 Sáu đợt là mục tiêu bàn giao, không phải cam kết đúng sáu lượt chat. Không đánh dấu xong khi chỉ mới viết mã.
 
@@ -104,6 +104,6 @@ Sáu đợt là mục tiêu bàn giao, không phải cam kết đúng sáu lư�
 
 ---
 
-[📋 Xem danh mục kỹ thuật đầy đủ, mã hạng mục, tiêu chí nghiệm thu và lịch sử](ROADMAP_COMPLETE_PRO_TECHNICAL.md)
+[Xem danh mục kỹ thuật đầy đủ, mã hạng mục, tiêu chí nghiệm thu và lịch sử](ROADMAP_COMPLETE_PRO_TECHNICAL.md)
 
 Sau mỗi lần cập nhật, duy trì đồng bộ bản đồ đơn giản này và bản kỹ thuật. Chỉ đổi trạng thái khi có bằng chứng. Không xóa lịch sử.
