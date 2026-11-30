@@ -1,0 +1,80 @@
+"""Offline gateway acceptance: no browser, network, account or live jobs."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import pytest
+
+import hf16_conversation as h
+
+C={'protocol':'HF16_NATIVE_ARTIFACT_V1','format':'JSON_OBJECT','filename':'test.json','marker':'HF16_NATIVE_'+'a'*32}
+P='test.json '+C['marker']
+POLICY={'protocol':h.VERSION,'facts':{'language':'Vietnamese','target_sec':30},'max_turns':3}
+Q={'schema':'CP07_CONVERSATION_QUESTION_V1','kind':'CLARIFICATION','question_id':'q1','fields':['language'],'question':'Which language?'}
+
+def test_known_facts_only():
+    q=h.question([json.dumps(Q)])
+    text,marker,entry=h.reply(POLICY,q,C,[],set())
+    assert 'Vietnamese' in text and 'Which language?' not in text
+    assert text.count(marker)==1 and marker!=C['marker']
+    assert h.reply(POLICY,q,C,[entry],{'q1'}) is None
+    assert h.reply(POLICY,dict(q,question_id='q2'),C,[entry],set()) is None
+    assert h.reply(POLICY,dict(q,fields=['aspect']),C,[],set()) is None
+    assert h.question(['Which language?']) is None
+    assert h.question([json.dumps(dict(Q,kind='CONFIRMATION'))]) is None
+    assert h.question([json.dumps(Q),'extra']) is None
+
+@pytest.mark.parametrize('policy',[dict(POLICY,max_turns=4),dict(POLICY,facts={'language':'HF16_NATIVE_bad'}),dict(POLICY,facts={'target_sec':True})])
+def test_invalid_policy(policy):
+    with pytest.raises(ValueError):h.validate(policy)
+
+@pytest.fixture
+def native(monkeypatch):
+    monkeypatch.setitem(sys.modules,'hf15_response',SimpleNamespace(fetch=lambda *_:None))
+    spec=importlib.util.spec_from_file_location('p2b2_native',Path(__file__).parent/'hf16_native_artifacts.py')
+    n=importlib.util.module_from_spec(spec);spec.loader.exec_module(n)
+    return n
+
+class Clock:
+    t=0
+    def now(self):return self.t
+    def sleep(self,n):self.t+=n
+
+class Engine:
+    def __init__(self):self.sends=[];self.resets=0
+    def ensure_page(self,*a,**k):pass
+    def reset_thread(self,**k):self.resets+=1
+    def _send(self,prompt,**k):
+        assert k=={'single_attempt':True}
+        self.sends.append(prompt);return 'clicked'
+
+@pytest.mark.parametrize('scenario',['known','refusal','free_text','changed_thread','approval','legacy','missing_fact'])
+def test_collector(native,monkeypatch,scenario):
+    e=Engine();clk=Clock();events=[];thread='https://muse.ai/thread/abcdefghijk'
+    def snap(engine,c,action='inspect',thread=''):
+        count=len(e.sends)
+        if not count:return {'thread':'https://muse.ai/thread/new','users':0,'stop':False,'approval':False}
+        texts=[json.dumps(Q)]
+        if scenario=='refusal':texts=["I can't help with this request"]
+        if scenario=='free_text':texts=['Which language?']
+        if scenario=='missing_fact':texts=[json.dumps(dict(Q,fields=['aspect']))]
+        if count==2:texts=['{"ok":true}']
+        return {'thread':('https://muse.ai/thread/abcdefghijk' if not (scenario=='changed_thread' and count==2) else 'https://muse.ai/thread/otherthread'),
+                'users':count,'bound':not (scenario=='changed_thread' and count==2),'stop':False,'approval':scenario=='approval',
+                'texts':texts,'prior_texts':[json.dumps(Q)] if count==2 else [],'cards':0,'links':['https://muse.ai/test.json'] if count==2 else []}
+    monkeypatch.setattr(native,'snapshot',snap)
+    monkeypatch.setattr(native,'fetch',lambda *a:(b'{"ok":true}',{}))
+    policy=None if scenario=='legacy' else POLICY
+    def run():return native.collect(e,{},None,'A',P,C,progress=lambda **kw:events.append(kw),timeout=35,clock=clk.now,sleep=clk.sleep,conversation=policy)
+    if scenario=='known':
+        text,meta=run();assert json.loads(text)=={'ok':True}
+        assert meta['response_source']=='DIRECT_LINK'
+        assert len(e.sends)==2 and e.resets==1
+        assert len([x for x in events if x.get('stage')=='CLARIFICATION_SEND_BOUNDARY'])==1
+    elif scenario=='refusal':
+        assert run()[1]=={'response_source':'CHAT_REFUSAL'}
+        assert len(e.sends)==1
+    else:
+        with pytest.raises(ValueError):run()
+        assert len(e.sends)==(2 if scenario=='changed_thread' else 1)

@@ -2,6 +2,7 @@
 import hashlib,json,re,threading,time,os,uuid,traceback
 from pathlib import Path
 import hf16_native_artifacts as native
+import hf16_conversation as convo
 MAX_PROMPT=512000
 MAX_RESULT=1500000
 ID=re.compile(r'[a-f0-9]{64}\Z')
@@ -37,12 +38,13 @@ def detail(ex,stage):
     frames=traceback.extract_tb(ex.__traceback__)[-8:]
     return {'type':type(ex).__name__,'stage':stage,'winerror':getattr(ex,'winerror',None),'errno':getattr(ex,'errno',None),'file':safe_file(ex),'frames':[{'module':Path(x.filename).name,'function':x.name,'line':x.lineno} for x in frames]}
 def validate(req):
-    if not isinstance(req,dict) or set(req) not in ({'id','prompt','prompt_sha256','account_id'},{'id','prompt','prompt_sha256','account_id','output_contract'}):raise ValueError('FIELDS')
+    if not isinstance(req,dict) or set(req) not in ({'id','prompt','prompt_sha256','account_id'},{'id','prompt','prompt_sha256','account_id','output_contract'},{'id','prompt','prompt_sha256','account_id','output_contract','conversation_policy'}):raise ValueError('FIELDS')
     if not isinstance(req['id'],str) or not ID.fullmatch(req['id']):raise ValueError('ID')
     p=req['prompt'];a=req['account_id']
     if not isinstance(p,str) or not 0<len(p.encode())<=MAX_PROMPT or sha(p)!=req['prompt_sha256']:raise ValueError('PROMPT')
     if a is not None and (not isinstance(a,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',a)):raise ValueError('ACCOUNT')
     if 'output_contract' in req:native.validate_contract(req['output_contract'],p)
+    if 'conversation_policy' in req:convo.validate(req['conversation_policy'])
     return req
 
 def retryable(r):
@@ -80,7 +82,7 @@ def install(app,auth,cfg,engine,pool,slots,bind,clear,renew,sync):
         return root/jid/'status.json'
     @app.get('/v1/hf16/text/capabilities')
     def caps(_=Depends(auth)):
-        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False}
+        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False,'conversation_protocol':convo.VERSION,'conversation_max_turns':convo.MAX_TURNS,'conversation_live_verified':False}
     @app.get('/v1/hf16/text/jobs/{jid}')
     def status(jid:str,_=Depends(auth)):
         f=locate(jid)
@@ -142,7 +144,8 @@ def install(app,auth,cfg,engine,pool,slots,bind,clear,renew,sync):
                 stage='RESPONSE_RECEIVE';artifact_meta={}
                 if 'output_contract' in req:
                     stage='NATIVE_ARTIFACT_RECEIVE'
-                    text,artifact_meta=native.collect(engine,acc['cookies'],acc.get('cookies_exp'),aid,req['prompt'],req['output_contract'],progress=update)
+                    opts={'conversation':req['conversation_policy']} if 'conversation_policy' in req else {}
+                    text,artifact_meta=native.collect(engine,acc['cookies'],acc.get('cookies_exp'),aid,req['prompt'],req['output_contract'],progress=update,**opts)
                 else:
                     text=engine.chat(acc['cookies'],req['prompt'],acc.get('cookies_exp'),timeout=1200,account_id=aid)
                     _,final_text,has_stop=engine._poll_chat()

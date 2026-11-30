@@ -9,6 +9,7 @@ import re
 import time
 from pathlib import Path
 from hf15_response import fetch
+import hf16_conversation as convo
 
 VERSION = 'HF16_NATIVE_ARTIFACT_V1'
 LIMIT = 1_500_000
@@ -93,8 +94,8 @@ def verify_receipt(r):
 
 
 def finish_artifact(engine,c,thread,raw,source):
-    s=snapshot(engine,c,thread=thread);require_bound(s,thread)
-    refused=[t for t in s.get('texts',[]) if refusal(t)]
+    s=snapshot(engine,c,thread=thread);require_bound(s,thread,c)
+    refused=[t for t in s.get('prior_texts',[])+s.get('texts',[]) if refusal(t)]
     if refused:return refused[-1],{'response_source':'CHAT_REFUSAL'}
     if s.get('cards',0)>1 or len(s.get('links',[]))>1:raise ValueError('ARTIFACT_MULTIPLE_CANDIDATES')
     text,meta=evidence(raw,c,source)
@@ -120,14 +121,15 @@ DOM = r'''(function(c, action, thread){
  const text=e=>(e.innerText||e.textContent||'').trim();
  const stop=[...document.querySelectorAll('[data-testid="hatch-composer-stop-button"],button[aria-label*="Stop" i],button[aria-label*="停止"]')].some(visible);
  const approval=[...document.querySelectorAll('[role="dialog"],button,[role="button"],span')].some(e=>visible(e)&&/^(Needs approval\s*[·•]|Allow Muse to access\s+)/i.test(text(e))&&text(e).length<180);
- const href=location.href;const bound=!!last&&users.length===1&&text(last).includes(c.marker)&&/^https:\/\/muse\.ai\/thread\/[A-Za-z0-9-]{10,100}$/.test(href)&&(!thread||href===thread);
+ const href=location.href;const markers=c._markers||[c.marker];const matched=users.length===markers.length&&users.every((u,i)=>text(u).includes(markers[i])&&text(u).split(markers[i]).length===2);const bound=!!last&&matched&&/^https:\/\/muse\.ai\/thread\/[A-Za-z0-9-]{10,100}$/.test(href)&&(!thread||href===thread);
  const after=last?all.slice(all.indexOf(last)+1).filter(e=>role(e)==='assistant'):[];
  const scope=last?.closest('[class*="chat-scroll"],[class*="hatch-chat-scroll"]');
  const belongs=e=>after.some(b=>b===e||b.contains(e)) || (!!last && !!scope && scope===e.closest('[class*="chat-scroll"],[class*="hatch-chat-scroll"]') && !!(last.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)&&!last.contains(e)&&!e.closest('form,[class*="chat-user-bubble"],[data-message-author-role="user"]'));
  const wrappers=[...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"],[class*="group/widget-presentation"]')].filter(e=>bound&&visible(e)&&belongs(e)&&text(e).split(/\r?\n/).some(s=>s.trim()===c.filename));
  const cards=wrappers.filter(e=>!wrappers.some(x=>x!==e&&e.contains(x)));
  const links=[];for(const b of [...after,...cards])for(const a of b.querySelectorAll('a[href]')){try{const u=new URL(a.href,href);const n=a.getAttribute('download')||text(a);if(u.origin===location.origin&&(n===c.filename||decodeURIComponent(u.pathname.split('/').pop())===c.filename))links.push(u.href)}catch(_){}}
- const result={thread:href,users:users.length,bound,stop,approval,texts:after.map(text).filter(Boolean).map(t=>t.slice(0,1500001)),cards:cards.length,links:[...new Set(links)],action:'NONE'};
+ const prior=last?all.slice(0,all.indexOf(last)).filter(e=>role(e)==='assistant').map(text).filter(Boolean):[];
+ const result={thread:href,users:users.length,bound,stop,approval,texts:after.map(text).filter(Boolean).map(t=>t.slice(0,1500001)),prior_texts:prior.map(t=>t.slice(0,1500001)),cards:cards.length,links:[...new Set(links)],action:'NONE'};
  const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&!e.hasAttribute('data-disabled');
  const menus=()=>[...document.querySelectorAll('[role="menu"],[data-slot="dropdown-menu-content"]')].filter(visible);
  const targets=()=>[...document.querySelectorAll('[role="menuitem"][data-slot="dropdown-menu-item"]')].filter(e=>enabled(e)&&text(e)===(c.format==='MARKDOWN'?'Download as Markdown':'Download')&&(c.format==='MARKDOWN'||e.getAttribute('data-pel-click')==='artifact_options_download_click')&&e.closest('[role="menu"],[data-slot="dropdown-menu-content"]'));
@@ -156,8 +158,8 @@ def snapshot(engine, contract, action='inspect', thread=''):
     return r
 
 
-def require_bound(s, thread):
-    if not (s.get('bound') is True and s.get('users') == 1 and s.get('thread') == thread
+def require_bound(s, thread, c=None):
+    if not (s.get('bound') is True and s.get('users') == len((c or {}).get('_markers',[None])) and s.get('thread') == thread
             and not s.get('stop') and not s.get('approval')):
         raise ValueError('ARTIFACT_TURN_CHANGED')
 
@@ -193,8 +195,8 @@ def mouse_click(engine, rect):
 def wait_action(engine,c,thread,action,expected,timeout=10,clock=time.monotonic,sleep=time.sleep):
     deadline=clock()+timeout
     while clock()<deadline:
-        s=snapshot(engine,c,action,thread);require_bound(s,thread)
-        if any(refusal(t) for t in s.get('texts',[])):raise ValueError('ARTIFACT_REFUSAL_BEFORE_CLICK')
+        s=snapshot(engine,c,action,thread);require_bound(s,thread,c)
+        if any(refusal(t) for t in s.get('prior_texts',[])+s.get('texts',[])):raise ValueError('ARTIFACT_REFUSAL_BEFORE_CLICK')
         if s.get('cards')!=1 or len(s.get('links',[]))>1:raise ValueError('ARTIFACT_MULTIPLE_OR_MISSING_CANDIDATES')
         if s.get('menu_count',0)>1 or s.get('target_count',0)>1:raise ValueError('ARTIFACT_MENU_AMBIGUOUS')
         if action=='open' and (s.get('menu_count') or s.get('target_count')):raise ValueError('ARTIFACT_PREEXISTING_MENU')
@@ -213,7 +215,7 @@ def download(engine, c, thread):
         raise ValueError('ARTIFACT_DOWNLOAD_SCOPE')
     before = {p.name for p in directory.iterdir()}
     if c['filename'] in before: raise ValueError('ARTIFACT_DOWNLOAD_EXISTS')
-    s = snapshot(engine, c, 'hover', thread); require_bound(s, thread)
+    s = snapshot(engine, c, 'hover', thread); require_bound(s, thread, c)
     rect = s.get('rect')
     if not isinstance(rect, dict) or not all(type(rect.get(k)) is int for k in ('x','y')):
         raise ValueError('ARTIFACT_CARD_NOT_FOUND')
@@ -223,13 +225,16 @@ def download(engine, c, thread):
     mouse_click(engine,wait_action(engine,c,thread,'open','MENU_READY'))
     mouse_click(engine,wait_action(engine,c,thread,'download','DOWNLOAD_READY'))
     raw = wait_download(directory, before, c['filename'])
-    require_bound(snapshot(engine, c, thread=thread), thread)
+    require_bound(snapshot(engine, c, thread=thread), thread, c)
     return raw
 
 
 def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
-            timeout=1200, clock=time.monotonic, sleep=time.sleep):
+            timeout=1200, clock=time.monotonic, sleep=time.sleep, conversation=None):
     validate_contract(c, prompt)
+    if conversation is not None:convo.validate(conversation)
+    original=dict(c);c=dict(c)
+    turns=[];seen=set();pending=False
     engine.ensure_page(cookies, expires, account_id=aid)
     engine.reset_thread(for_chat=False)
     before = snapshot(engine, c)
@@ -245,9 +250,11 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
         sleep(.5)
         s=snapshot(engine,c,thread=thread)
         if not s.get('bound'):
-            if thread:raise ValueError('ARTIFACT_TURN_CHANGED')
+            if thread and (not pending or s.get('thread')!=thread or s.get('users') not in (len(c.get('_markers',[c['marker']]))-1,len(c.get('_markers',[c['marker']])))):
+                raise ValueError('ARTIFACT_TURN_CHANGED')
             continue
-        thread=s['thread']
+        thread=s['thread'];pending=False
+        require_bound(s,thread,c) if not s.get('stop') and not s.get('approval') else None
         if s.get('approval'):raise ValueError('ARTIFACT_APPROVAL_REQUIRED')
         texts=s.get('texts',[]); links=s.get('links',[]); cards=s.get('cards',0)
         saw_text = saw_text or bool(texts)
@@ -256,7 +263,7 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
         if clock()>=next_progress:
             progress(stage='ARTIFACT_WAIT',artifact_cards=cards,artifact_links=len(links),assistant_bubbles=len(texts));next_progress=clock()+5
         if s.get('stop') or clock()-stable<4:continue
-        refused=[t for t in texts if refusal(t)]
+        refused=[t for t in s.get('prior_texts',[])+texts if refusal(t)]
         if refused:
             return refused[-1], {'response_source':'CHAT_REFUSAL'}
         if len(links)>1 or cards>1:raise ValueError('ARTIFACT_MULTIPLE_CANDIDATES')
@@ -269,6 +276,21 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
         if cards==1:
             progress(stage='ARTIFACT_DOWNLOAD')
             return finish_artifact(engine,c,thread,download(engine,c,thread),'BROWSER_DOWNLOAD')
+        if conversation is not None and not pending and clock()-stable>=15:
+            q=convo.question(texts)
+            if q is not None:
+                reply=convo.reply(conversation,q,original,turns,seen)
+                if reply is None:raise ValueError('ARTIFACT_CLARIFICATION_REVIEW_REQUIRED')
+                # Recheck the exact active page immediately before durable progress/send.
+                now=snapshot(engine,c,thread=thread);require_bound(now,thread,c)
+                if now.get('texts')!=texts or now.get('cards') or now.get('links') or any(refusal(t) for t in now.get('prior_texts',[])+now.get('texts',[])):
+                    raise ValueError('ARTIFACT_CLARIFICATION_CHANGED')
+                prompt2,marker,entry=reply
+                progress(stage='CLARIFICATION_SEND_BOUNDARY',conversation_turns=turns+[entry])
+                if engine._send(prompt2,single_attempt=True)!='clicked':raise ValueError('ARTIFACT_CLARIFICATION_SEND_UNCERTAIN')
+                seen.add(q['question_id']);turns.append(entry)
+                c['_markers']=c.get('_markers',[original['marker']])+[marker]
+                c['marker']=marker;pending=True;signature=None;stable=clock()
         # A non-refusal text bubble may precede a document by several minutes.
         # Observe only within the original bounded deadline; never resend.
     raise ValueError('ARTIFACT_EXPECTED_FILE_NOT_FOUND' if saw_text else 'ARTIFACT_RESPONSE_TIMEOUT')
