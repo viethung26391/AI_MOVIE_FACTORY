@@ -170,3 +170,9 @@ Bản đồ dễ đọc: [ROADMAP_COMPLETE_PRO.md](ROADMAP_COMPLETE_PRO.md). Gi�
 - Đã xong: nghiệm thu thực tế ZIP HF16 CP07 và đối chiếu bằng chứng hai dự án.
 - Đang làm: code mới chỉ chiếu ngữ cảnh của tác vụ author Markdown; sửa quyền sáng tạo Muse, bỏ bản sao JSON tương đương, chuyển 6 trường schema/gate danh mục sản xuất sang giai đoạn compiler, giữ nguyên REQUEST, Skill Capsule, user locks, scope và nội dung sáng tạo. Không đổi claim cũ, không resend hoặc đổi tài khoản cho Job REFUSED.
 - Test local Python: 3/3 unit tests projection PASS; replay thuần local trên hai prompt đã lưu (không gửi AI): 35.938→29.988 byte và 35.713→29.794 byte, Skill Capsule giữ nguyên. Chưa kiểm thử Windows hay live bản mới, chưa chứng minh nguyên nhân refusal đã giải quyết. Luồng tích hợp/duyệt còn cần nghiệm thu. Nhánh 01 Đang làm, 0/6.
+
+
+## Windows acceptance — CP07 AUTHOR CONTEXT (30/11/2026 18:11 ICT)
+- User PowerShell: checkout ba186511bb9b266af7740ade141962757ddf8b92 verified; 38 passed in 8.34s; CP07 AUTHOR CONTEXT UPDATE PASS.
+- Suites: author_context, creative_workflow, studio_candidate, native_output, native_recovery, diagnostic_evidence. Offline regression accepted. Studio launch invoked, live Muse acceptance not yet established.
+- Next: independent new original short-film project in MUSE ONLY / PRO / native JSON / creative Markdown; retain old REFUSED jobs without retry or provider/account changes. Inspect received screenplay, verified mapping/package and explicit review/import. On refusal preserve evidence and stop; no repeat submission. Branch 01 Đang làm; milestones 0/6.
