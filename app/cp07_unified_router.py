@@ -138,6 +138,8 @@ class UnifiedTextRouter:
                     value = link.load(result_path)
                     if not isinstance(value, dict) or digest(value) != prior.get('result_sha256'):
                         raise RouteError('RESULT_HASH_MISMATCH_NO_RESEND')
+                    from .cp07_output_collector import publish_safe
+                    publish_safe(self.root,self.project_id,task_id,prior)
                     return value
                 if state in ('UNKNOWN','SEND_CLAIMED') and prior.get('provider')=='MUSE':
                     ep=self.endpoints.get('MUSE')
@@ -203,7 +205,6 @@ class UnifiedTextRouter:
                     link.save(result_path, value)
                     rec.update(state='COMPLETED', result_sha256=checksum)
                     link.save(receipt, rec)
-                    return value
                 except MuseRefused as ex:
                     rec.update(state='REFUSED',refusal_job_id=ex.job_id,
                                refusal_output_sha256=link.sha(ex.response.encode()))
@@ -213,4 +214,9 @@ class UnifiedTextRouter:
                     rec.update(state='UNKNOWN')
                     link.save(receipt, rec)
                     raise
+                # Delivery is committed before this optional local projection.
+                # A disk/export failure must never mark a paid result UNKNOWN.
+                from .cp07_output_collector import publish_safe
+                publish_safe(self.root,self.project_id,task_id,rec)
+                return value
             raise RouteError('NO_READY_PROVIDER_PRE_SEND')

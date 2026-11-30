@@ -1,0 +1,4 @@
+# SMART OUTPUT CONTRACT & FILE COLLECTOR PRO — A1
+- Baseline 1f82e61 Windows 27 PASS, actual TEXT monitor displays both jobs. Four local/gateway receipts match exactly, two research JSON successes and two screenplay refusals, on four different accounts. Provider refusal cause and browser collection remain unverified.
+- A1 uses existing JSON wire contract for all four unified text providers; automatically publishes exact result JSON plus local Markdown preview for recognized screenplay draft/package, manifest with SHA-256 and NOT APPROVED status. Fixed filenames only. No model prompt changes, no native attachment support claim, no media handling in this phase.
+- Export failure never changes committed COMPLETED into UNKNOWN or triggers resend; CLI regenerates exact missing artifacts from existing successful local receipts only. Refused and unresolved jobs remain unchanged. All Windows tests pending.
