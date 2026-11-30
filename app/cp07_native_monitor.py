@@ -74,7 +74,7 @@ def one(folder,router):
     if row['state']=='COMPLETED':
         if semantic in ('JSON_RECEIVED','MARKDOWN_RECEIVED'):
             try:
-                if s.get('filename')!=c['filename'] or s.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK'):
+                if s.get('filename')!=c['filename'] or s.get('response_source') not in (('BROWSER_DOWNLOAD','DIRECT_LINK','CHAT_JSON') if c['format']=='JSON_OBJECT' else ('BROWSER_DOWNLOAD','DIRECT_LINK')):
                     raise ValueError('SOURCE')
                 raw=read(folder/c['filename'],LIMIT)
                 if fmt=='MARKDOWN':

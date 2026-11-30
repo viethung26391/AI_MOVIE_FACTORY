@@ -6,7 +6,7 @@ from .cp07_unified_router import digest,RouteError
 VERSION='HF16_FACT_CLARIFICATION_V1'
 FIELDS={'language','aspect','style','subtitles','target_sec'}
 EXACT_MODE='KNOWN_FACTS_EXACT_V2'
-TASKS={'SCREENPLAY','SCREENPLAY_MARKDOWN','SCREENPLAY_PACKAGE'}
+TASKS={'SCREENPLAY','SCREENPLAY_MARKDOWN','SCREENPLAY_PACKAGE','SCENE_CONSULTATION'}
 SHA=re.compile('[a-f0-9]{64}\\Z')
 
 def pilot_enabled():
@@ -44,7 +44,10 @@ def verified_policy(home,pid,task,context):
     _,rec=candidate.verified_checkpoint(home,pid)
     if rec.get('state')!='CP07_PENDING' or rec.get('terminal_refusal') or rec.get('result_path'):return None
     expected={k:rec[k] for k in ('project_id','request_id','base_revision')}
-    if context.get('request_identity')!=expected:return None
+    bound=context.get('request_identity')
+    if task=='SCENE_CONSULTATION' and bound is None and isinstance(context.get('project'),dict):
+        bound=context['project'].get('request_identity')
+    if bound!=expected:return None
     if 'request_sha256' in context and context['request_sha256']!=rec['request_sha256']:raise RouteError('CONVERSATION_REQUEST_HASH')
     folder=Path(home).resolve()/'hf16'/pid/'prepared_screenplay_pilot'/rec['request_id']
     p=Path(rec['request_path'])

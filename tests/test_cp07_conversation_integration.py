@@ -43,6 +43,8 @@ def test_verified_request(tmp_path,monkeypatch):
     ctx={'request_identity':identity}
     assert c.verified_policy(tmp_path,'P','SCREENPLAY',ctx)['facts']=={'language':'vi-VN'}
     assert c.verified_policy(tmp_path,'P','SCREENPLAY',{}) is None
+    assert c.verified_policy(tmp_path,'P','SCENE_CONSULTATION',{'project':ctx})['facts']=={'language':'vi-VN'}
+    assert c.verified_policy(tmp_path,'P','SCENE_CONSULTATION',{'project':{'request_identity':dict(identity,project_id='OTHER')}}) is None
     rec['terminal_refusal']={'job_id':'old'}
     assert c.verified_policy(tmp_path,'P','SCREENPLAY',ctx) is None
     rec.pop('terminal_refusal')

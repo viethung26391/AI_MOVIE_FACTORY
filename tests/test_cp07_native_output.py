@@ -65,3 +65,12 @@ def test_receipt_tampered(tmp_path):
 def test_media_not_native_text():
     assert n.output_format('VIDEO_GENERATION')=='MUSE_MEDIA'
     with pytest.raises(RouteError,match='TEXT_ONLY'):n.make_request('P','T','VIDEO_GENERATION',{},'video')
+
+def test_inline_json_source(tmp_path):
+    c=Client(source='CHAT_JSON');a=n.NativeMuseJSON(c,tmp_path,'P')
+    assert a.run('T','SCENE_CONSULTATION',{},'schema')=={'ok':True}
+    assert link.load(a.root/'T'/'status.json')['response_source']=='CHAT_JSON'
+    assert sum(m=='POST' for m,p in c.calls)==1
+    c.raw=b'{"kind":"CLARIFICATION"}'
+    with pytest.raises(RouteError,match='INLINE_NOT_RESULT'):
+        n.verify_result(c.req,c._request('GET','result'))

@@ -79,7 +79,16 @@ def collaborate(client,folder,base_id,raw,pack,notify):
         notify('Muse · làm giàu Scene '+sc['id'])
         scene_context={'project':project,'user_note':ctx.get('user_note',''),'story':draft['overview']['story'],
                        'scene':sc,'facts':pack['facts']}
-        advice,provider=dispatch_stage(client,folder,base_id,'SC_'+digest(sc['id'])[:32],
+        from .cp07_scene_advice_recovery import recovered_advice
+        stage='SC_'+digest(sc['id'])[:32]
+        recovered=recovered_advice(client.core.root,folder,base_id+'_'+stage,sc['id'])
+        if recovered is not None:
+            notify('Scene '+sc['id']+' · USER_SUPPLIED_ADVICE · original Muse receipt UNKNOWN; no resend')
+            rows.append({'scene_id':sc['id'],'provider':'USER_SUPPLIED','advice':recovered['advice'],
+                         'note':'User-provided advisory text, not a verified Gateway result. Original Muse job remains UNKNOWN.',
+                         'recovery_sha256':recovered['sha256']})
+            continue
+        advice,provider=dispatch_stage(client,folder,base_id,stage,
                                        'SCENE_CONSULTATION',scene_context,
                                        'Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE,
                                        muse_only=True)

@@ -73,7 +73,7 @@ def verify_result(req,r):
     if r.get('response_source')=='CHAT_REVIEW':
         verify_review(req,r)
         raise RouteError('NATIVE_CHAT_REVIEW_REQUIRED_NO_RESEND')
-    if r.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK'):raise RouteError('NATIVE_SOURCE')
+    if r.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK','CHAT_JSON'):raise RouteError('NATIVE_SOURCE')
     a=r.get('native_artifact');c=req['output_contract']
     if not isinstance(a,dict) or any(a.get(k)!=c[k] for k in ('protocol','format','filename')):
         raise RouteError('NATIVE_ARTIFACT_CONTRACT')
@@ -84,6 +84,8 @@ def verify_result(req,r):
         raise RouteError('NATIVE_ARTIFACT_HASH')
     decoded,obj=strict_object(raw)
     if decoded!=text:raise RouteError('NATIVE_TEXT_FILE_CONFLICT')
+    if r.get('response_source')=='CHAT_JSON' and (c['format']!='JSON_OBJECT' or obj.get('schema')=='CP07_CONVERSATION_QUESTION_V1' or obj.get('kind') in ('CLARIFICATION','OPTIONS','CONFIRMATION')):
+        raise RouteError('NATIVE_INLINE_NOT_RESULT')
     return raw,obj
 
 def verify_review(req,r):
@@ -221,6 +223,11 @@ class NativeMuseJSON:
                 if any(p.name!='task.lock' for p in folder.iterdir()):raise RouteError('NATIVE_ORPHAN_NO_SEND')
                 identity,req=self.request_for(task_id,task,context,instruction)
                 caps=self.capabilities()
+                if caps.get('inline_json_receipt_v1') is True and req['output_contract']['format']=='JSON_OBJECT':
+                    # Preserve existing claims and output contract. Delivery transport only.
+                    prompt=req['prompt']+' If an attachment is unavailable, return exactly one complete JSON object directly in chat, without Markdown or prose.'
+                    req=dict(req,prompt=prompt,prompt_sha256=link.sha(prompt.encode()))
+                    req['id']=digest({'version':VERSION,'identity':identity,'prompt_sha256':req['prompt_sha256']})
                 from .cp07_conversation_integration import verified_policy,decorate
                 policy=verified_policy(self.home,self.pid,task,context)
                 req=decorate(req,identity,policy,caps)
