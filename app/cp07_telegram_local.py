@@ -77,7 +77,7 @@ def open_queue(home,bot_id):
 def next_offset(db):
     return db.execute('SELECT next_offset FROM cursor_state WHERE id=1').fetchone()[0]
 
-def accept_batch(db,updates,allowed,now=None):
+def accept_batch(db,updates,allowed,now=None,*,reader=None):
     """Atomic cursor and queue; unauthorized content is never persisted."""
     if not allowed or any(type(x) is not int or x<=0 for x in allowed):
         raise ValueError('TELEGRAM_ALLOWLIST_REQUIRED')
@@ -119,19 +119,27 @@ def accept_batch(db,updates,allowed,now=None):
                             reply=('AI MOVIE FACTORY — Local Bot API đã nhận lệnh. '
                                    'Nền tảng inbox đang hoạt động; chưa điều khiển sản xuất.'
                                    if command=='/status' else
-                                   'Lệnh hiện hỗ trợ: /status, /help. Ý tưởng và file được lưu chờ xem xét; chưa tự sản xuất.')
+                                   'Lệnh cơ bản: /status, /help. Khi đã nối DB: /projects, /progress ID, /script ID. Ý tưởng và file lưu chờ xem xét; chưa tự sản xuất.')
                             db.execute('INSERT OR IGNORE INTO outbox VALUES(?,?,?,\'PENDING\',NULL)',(uid,chat_id,reply))
+                        elif reader is not None and kind=='TEXT' and command.split(maxsplit=1)[0:1] in (['/projects'],['/progress'],['/script']):
+                            from .cp07_telegram_projects import reply_for
+                            reply=reply_for(reader,command)
+                            state='LOCAL_READ_ONLY'
+                            db.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,?,'PENDING',NULL)",(uid,chat_id,reply))
                         db.execute('INSERT OR IGNORE INTO inbox VALUES(?,?,?,?,?,?,?)',(uid,chat_id,user_id,kind,body,state,now))
             offset=max(offset,uid+1)
         db.execute('UPDATE cursor_state SET next_offset=? WHERE id=1',(offset,))
     return offset
 
-def send_one(db,bot):
+def send_one(db,bot,*,allowed=None):
     """Claim before send; a lost acknowledgment is UNKNOWN, never auto-resend."""
     with db:
         row=db.execute("SELECT update_id,chat_id,body FROM outbox WHERE state='PENDING' ORDER BY update_id LIMIT 1").fetchone()
         if not row:return False
         uid,chat,body=row
+        if allowed is not None and chat not in allowed:
+            db.execute("UPDATE outbox SET state='CANCELLED_AUTH' WHERE update_id=? AND state='PENDING'",(uid,))
+            return True
         claimed=db.execute("UPDATE outbox SET state='SENDING' WHERE update_id=? AND state='PENDING'",(uid,)).rowcount
     if claimed!=1:return False
     try:
@@ -144,7 +152,7 @@ def send_one(db,bot):
     with db:db.execute("UPDATE outbox SET state='SENT',telegram_message_id=? WHERE update_id=? AND state='SENDING'",(mid,uid))
     return True
 
-def run(home,base,token,allowed,once=False):
+def run(home,base,token,allowed,once=False,*,reader=None):
     from filelock import FileLock
     bot=LocalBot(base,token)
     me=bot.call('getMe',{})
@@ -159,8 +167,8 @@ def run(home,base,token,allowed,once=False):
             with db:db.execute("UPDATE outbox SET state='UNKNOWN' WHERE state='SENDING'")
             while True:
                 updates=bot.call('getUpdates',{'offset':next_offset(db),'timeout':0 if once else 25,'limit':100,'allowed_updates':['message']})
-                accept_batch(db,updates,allowed)
-                while send_one(db,bot):pass
+                accept_batch(db,updates,allowed,reader=reader)
+                while send_one(db,bot,allowed=allowed):pass
                 if once:return
         finally:db.close()
 
@@ -168,11 +176,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--home',required=True)
     p.add_argument('--once',action='store_true')
+    p.add_argument('--studio-db',help='Explicit existing Studio SQLite file under --home; read only')
     a=p.parse_args()
     allowed={int(x.strip()) for x in os.environ['HUNGPV_TELEGRAM_ALLOWED_USER_IDS'].split(',') if x.strip()}
     if not allowed or any(x<=0 for x in allowed):
         raise ValueError('TELEGRAM_ALLOWLIST_REQUIRED')
-    run(a.home,os.environ.get('HUNGPV_TELEGRAM_LOCAL_URL','http://127.0.0.1:8081'),os.environ['HUNGPV_TELEGRAM_BOT_TOKEN'],allowed,a.once)
+    reader=None
+    if a.studio_db:
+        from .cp07_telegram_projects import StudioReader
+        reader=StudioReader(a.home,a.studio_db)
+    run(a.home,os.environ.get('HUNGPV_TELEGRAM_LOCAL_URL','http://127.0.0.1:8081'),os.environ['HUNGPV_TELEGRAM_BOT_TOKEN'],allowed,a.once,reader=reader)
 
 if __name__=='__main__':
     main()
