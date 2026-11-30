@@ -19,7 +19,7 @@ class Screenplay(QWidget):
         self.doctor_view=QTextBrowser();self.doctor_view.setOpenLinks(False);self.doctor_view.setOpenExternalLinks(False);self.views.addTab(self.doctor_view,'Script Doctor');self.revision_view=QPlainTextEdit();self.revision_view.setReadOnly(True);self.views.addTab(self.revision_view,'Bản sửa · Diff');self.candidate_path=None;self.doctor_report=None
         self.tree.currentItemChanged.connect(self.select_shot);self.snapshot=None;self.shot_rows={};self.names={}
         self.note=QPlainTextEdit();self.note.setPlaceholderText('Yêu cầu sửa kịch bản bằng tiếng Việt. HF14 chuẩn bị ghi chú cho lần gửi GPT có xác nhận; chưa tự gọi GPT sửa.');self.note.setMaximumHeight(100);v.addWidget(self.note)
-        h=QHBoxLayout();v.addLayout(h);button(h,'SCRIPT DOCTOR · nhận xét',lambda:self.st.safe(self.st.gpt_panel.script_doctor));button(h,'Đánh giá V8.6 + nguồn',lambda:self.st.safe(lambda:self.st.gpt_panel.script_doctor(True)));button(h,'Chọn góp ý & tạo bản sửa',self.prepare_revision);button(h,'Áp dụng bản sửa',self.apply_revision);button(h,'Quay lại bản trước',self.rollback_revision);h2=QHBoxLayout();v.addLayout(h2);button(h2,'Sửa Fact cục bộ',self.repair_facts);button(h2,'Phụ đề thành phẩm',self.release_subtitles);self.approve=button(h2,'DUYỆT KỊCH BẢN HIỆN TẠI',self.approve_script,True)
+        h=QHBoxLayout();v.addLayout(h);button(h,'SCRIPT DOCTOR · nhận xét',lambda:self.st.safe(self.st.gpt_panel.script_doctor));button(h,'Đánh giá V8.6 + nguồn',lambda:self.st.safe(lambda:self.st.gpt_panel.script_doctor(True)));button(h,'Chọn góp ý & tạo bản sửa',self.prepare_revision);button(h,'Áp dụng bản sửa',self.apply_revision);button(h,'Quay lại bản trước',self.rollback_revision);h2=QHBoxLayout();v.addLayout(h2);button(h2,'Đọc bản thảo CP07 đã lưu',lambda:self.st.safe(self.read_saved_cp07));button(h2,'Sửa Fact cục bộ',self.repair_facts);button(h2,'Phụ đề thành phẩm',self.release_subtitles);self.approve=button(h2,'DUYỆT KỊCH BẢN HIỆN TẠI',self.approve_script,True)
     def refresh(self,force=False):
         pid=self.st.pid;rows=self.st.store.proposals(pid) if pid else [];key=(pid,tuple((r['id'],r['status']) for r in rows))
         if key==self.key and not force:
@@ -67,6 +67,15 @@ class Screenplay(QWidget):
                     if r.get('parent_sha256')==review.digest(self.snapshot):self.show_candidate(f,r,select=False);break
                 except (ValueError,OSError):continue
         except (OSError,ValueError,KeyError,TypeError) as e:self.detail.setPlainText('Không hiển thị được cấu trúc Shot: '+str(e)+' · Xem Kịch bản gốc.');self.status.setText(str(e))
+    def read_saved_cp07(self):
+        pid=self.st.require_pid()
+        if self.st.store.proposals(pid):
+            raise ValueError('Dự án đã có proposal; chọn phiên bản đã nhập để đọc.')
+        from .cp07_saved_draft_review import preview,render
+        result=preview(self.st.store.path.parent,pid,self.st.store.project(pid)['revision'])
+        self.current=None;self.snapshot=None;self.approve.setEnabled(False)
+        self.doc.setPlainText(render(result));self.views.setCurrentWidget(self.doc)
+        self.status.setText('CP07 · BẢN THẢO CHƯA DUYỆT · Gói sản xuất REFUSED · Không gửi lại')
     def select_shot(self,item,*_):
         if not item:return
         key=item.data(0,Qt.UserRole)
