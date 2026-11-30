@@ -79,6 +79,7 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
                 else:
                     active=False
             sc['recorded_approval_evidence']=evidence
+        scoped_sources={}
         for sh in shots:
             require_id(sh['id']);require(sh['scene_id'] in scene_map,'SERIES_MEMORY_SHOT_SCOPE')
             refs(sh)
@@ -86,6 +87,13 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
             if scene_map[sh['scene_id']]['episode_id'] in scope:
                 from .cp07_series_evidence import local_evidence
                 sh['actual_local_evidence']=local_evidence(evidence_home,pid,sh,local_path)
+                from .cp07_series_observed import shot_observations
+                import hashlib
+                ph=hashlib.sha256(sh['prompt'].encode()).hexdigest()
+                rr=db.execute('SELECT report FROM r7_audio WHERE project_id=? AND shot_id=? AND media_hash=? AND prompt_hash=?',
+                              (pid,sh['id'],sh['media_hash'],ph)).fetchone()
+                sh['recorded_muse_evidence']=shot_observations(sh,local_path,rr['report'] if rr else None)
+                scoped_sources[sh['id']]=local_path
             prod=decode(sh.pop('production_json'),dict)
             sh['dialogue_lock']=prod.get('dialogue_lock',[])
             require(isinstance(sh['dialogue_lock'],list),'SERIES_MEMORY_DIALOGUE_LOCK')
@@ -95,20 +103,32 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
             scene_map[sh['scene_id']]['shots'].append(sh)
         episodes={}
         for s in scenes:episodes.setdefault(s['episode_id'],[]).append(s)
-        episode_rows={ep:{'episode_id':ep,'scenes':group,'sha256':digest(group)} for ep,group in episodes.items()}
+        episode_rows={}
+        for ep,group in episodes.items():
+            row={'episode_id':ep,'scenes':group}
+            if ep in scope:
+                from .cp07_series_observed import episode_observations
+                row['recorded_cp06_evidence']=episode_observations(path.parent,pid,ep,project['revision'],group,scoped_sources)
+            row['sha256']=episode_digest(row)
+            episode_rows[ep]=row
         body={'schema':SCHEMA,'project':project,'masters':masters,'voice_profiles':voices,'episodes':episode_rows,
               'basis':'LOCAL_PLANNED_SCRIPT_AND_RECORDED_STATUS_NOT_VERIFIED_FOOTAGE'}
         if scope:
             body['evidence_episode_ids']=scope
-            body['basis']='PLANNED_SCRIPT_RECORDED_APPROVAL_AND_SCOPED_LOCAL_QC_NOT_SEMANTIC_CONTINUITY'
+            body['basis']='PLANNED_SCRIPT_RECORDED_APPROVAL_AND_SCOPED_QC_OBSERVATIONS_NOT_INDEPENDENTLY_VERIFIED'
         return dict(body,sha256=digest(body))
+
+def episode_digest(row):
+    if 'recorded_cp06_evidence' in row:
+        return digest({'scenes':row['scenes'],'recorded_cp06_evidence':row['recorded_cp06_evidence']})
+    return digest(row['scenes'])
 
 def verify(snapshot_value):
     require(isinstance(snapshot_value,dict) and snapshot_value.get('schema')==SCHEMA and
             digest({k:v for k,v in snapshot_value.items() if k!='sha256'})==snapshot_value.get('sha256'),
             'SERIES_MEMORY_SNAPSHOT_INTEGRITY')
     for ep,row in snapshot_value['episodes'].items():
-        require(re_episode(ep) and row['episode_id']==ep and digest(row['scenes'])==row['sha256'],
+        require(re_episode(ep) and row['episode_id']==ep and episode_digest(row)==row['sha256'],
                 'SERIES_MEMORY_EPISODE_INTEGRITY')
 
 def previous_episode(ep):
