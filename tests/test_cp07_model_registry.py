@@ -31,12 +31,33 @@ def choose(r,**kw):
     return r.recommend(POLICY,'SCREENPLAY',MODELS,av(),input_bytes=1000,output_budget_tokens=500,**kw)
 
 def test_persist_offline_never_promoted(tmp_path):
-    complete(tmp_path);r=registry(tmp_path);a=review(r)
+    instruction='FIXTURE_PRIVATE_INSTRUCTION_7C39'
+    context={'idea':'FIXTURE_PRIVATE_CONTEXT_8E21'}
+    result={'ok':True,'screenplay':'FIXTURE_PRIVATE_RESULT_9B42'}
+    ep=TextEndpoint('CLAUDE','C1','claude-test',lambda:True,lambda *x:result)
+    assert UnifiedTextRouter(tmp_path,'P1',{'CLAUDE':ep}).run(
+        'T1','SCREENPLAY',context,instruction,mode='CLAUDE + MUSE')==result
+    r=registry(tmp_path);a=review(r)
     q=registry(tmp_path);s=q.snapshot()
     assert s['revision']==1 and s['records'][0]['state']=='OFFLINE_ONLY'
     assert s['records'][0]['acceptance']==a['acceptance']
     assert choose(q,accept_operator_attestations=True)['selected'] is None
-    assert 'write' not in q.path.read_text(encoding='utf-8') and 'ok' not in q.path.read_text(encoding='utf-8')
+    # Check the metadata-only contract and distinctive payload markers.
+    # Searching for 'ok' as a substring falsely matches 'tokens'.
+    raw=q.path.read_text(encoding='utf-8')
+    assert all(marker not in raw for marker in (instruction,context['idea'],result['screenplay']))
+    stored=link.load(q.path)
+    assert set(stored)=={'schema','revision','records','revoked','sha256'}
+    assert len(stored['records'])==1 and stored['revoked']=={}
+    row=stored['records'][a['record_id']]
+    assert set(row)=={'project_id','task_id','receipt_sha256','result_sha256','acceptance',
+                     'reviewed_at','transport_evidence_sha256','review_basis'}
+    assert set(row['acceptance'])=={'provider','model_id','connection_id','task','source',
+                                    'observed_at','input_bytes','output_budget_tokens',
+                                    'requested_reasoning','applied_reasoning'}
+    proof=q.inspect_completion('P1','T1')
+    assert row['receipt_sha256']==proof['receipt_sha256']
+    assert row['result_sha256']==proof['result_sha256']
 
 def test_explicit_live_attestation_is_opt_in(tmp_path):
     complete(tmp_path);r=registry(tmp_path)
