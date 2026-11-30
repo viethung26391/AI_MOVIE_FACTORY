@@ -1,7 +1,7 @@
 # AI MOVIE FACTORY — BẢN ĐỒ TIẾN ĐỘ COMPLETE PRO
 **Cập nhật: 30/11/2026 (giờ Việt Nam).**  
 **Bộ đếm bàn giao: 0/6. Đang phát triển đợt 1/6.**  
-Nhánh Engine thử nghiệm: `gpt/cp07-smart-intelligence-fix04`. Mốc Windows đã nghiệm thu trước các commit mới: `7aeb2cd4c172d205234a3d01120bcdedbab4b89a` (133 tests PASS theo log người dùng).  
+Nhánh Engine thử nghiệm: `gpt/cp07-smart-intelligence-fix04`. Mốc Windows mới nhất: `7c0aff6684e6f6e1e0d9a11b455225dd92f73db4` — 55 passed in 10.71s, UPDATE PASS (log người dùng). Mốc trước: 7aeb2cd, 133 tests PASS.  
 Mốc mã nghiệp vụ mới nhất tại thời điểm lập map: [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87). Commit cập nhật chính tài liệu này có thể mới hơn mốc mã nghiệp vụ. **Không merge MAIN/PRODUCTION, không tuyên bố CP07 COMPLETE.**
 
 ## 1. Sơ đồ tổng quan
@@ -74,11 +74,11 @@ flowchart TD
 | Q06 | Upscale PRO | TODO | Kiểm tra chất lượng, cấu hình phù hợp GTX 1060, không phá source, đo thực tế | 3 |
 | S01 | Series 80 tập × 1 phút | PARTIAL/OFFLINE | Memory phân vùng, continuity xuyên tập, không mất context, resume và tiến độ | 3 |
 | S02 | Lịch / queue nhiều dự án | PARTIAL | Tài nguyên, dependency, ưu tiên, safe stop/resume, không trùng | 3/4 |
-| T01 | Telegram Local Bot API | CODE | Local server, token/allowlist, Windows service/lifecycle, không cloud fallback; live getMe/poll | 1 |
-| T02 | Inbox/outbox, phân quyền, chống trùng | CODE | Kiểm thử thật restart, stale updates, revocation, UNKNOWN; ACL/secret storage | 1 |
-| T03 | /projects, /progress, /script | CODE | Đọc SQLite thật; không giả heartbeat/duyệt | 1 |
-| T04 | Nhận file vào quarantine | CODE | getFile local, nguyên byte, hash, kiểm tra cache path/size; ACL/quota tổng; chưa import | 1/2 |
-| T05 | /scriptfile gửi kịch bản MD | CODE | sendDocument local file URI, hash/ACK; live kiểm thử; giới hạn kịch bản 8 MB | 1 |
+| T01 | Telegram Local Bot API | CODE/OFFLINE | Local server, token/allowlist, Windows service/lifecycle, không cloud fallback; live getMe/poll | 1 |
+| T02 | Inbox/outbox, phân quyền, chống trùng | CODE/OFFLINE | Kiểm thử thật restart, stale updates, revocation, UNKNOWN; ACL/secret storage | 1 |
+| T03 | /projects, /progress, /script | CODE/OFFLINE | Đọc SQLite thật; không giả heartbeat/duyệt | 1 |
+| T04 | Nhận file vào quarantine | CODE/OFFLINE | getFile local, nguyên byte, hash, kiểm tra cache path/size; ACL/quota tổng; chưa import | 1/2 |
+| T05 | /scriptfile gửi kịch bản MD | CODE/OFFLINE | sendDocument local file URI, hash/ACK; live kiểm thử; giới hạn kịch bản 8 MB | 1 |
 | T06 | Ra lệnh sản xuất, ngôn ngữ tự nhiên, voice/ASR | TODO | Command Router nghiệp vụ, authorization, revision/approval gates, durable command ids; không shell | 2 |
 | T07 | Smart Import theo dự án | TODO | Nhận diện loại tài liệu, preview, kiểm định ZIP, ánh xạ project, import đúng cổng | 2 |
 | T08 | Telegram Series/QC/Editor/scheduler | TODO | Lệnh nghiệp vụ thật, theo dõi/retake/timecode, quyền và chống trùng | 3 |
@@ -111,7 +111,7 @@ Các nhánh độc lập có thể triển khai trong cùng đợt; không cần
 | [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87) | T05 | /scriptfile, hàng đợi file MD, sendDocument | CODE; chưa gửi thử Local Bot thật, chưa gửi MP4 |
 | Commit map này | R01 | Tạo bản đồ, quy ước trạng thái và nhật ký | Chỉ tài liệu, không sửa Engine/UI |
 
-**Bằng chứng hiện tại:** Windows 133 passed tại 7aeb2cd; A2B HF02 JSON/MD probe thật; research JSON và safe pre-send proxy retry thật. Bản thảo Người thợ làm đồng hồ do người dùng cung cấp có Project ID/Marker đúng nhưng chưa có chứng cứ tải raw artifact tự động, không phải native receipt đã xác minh. Gateway audit xác nhận REFUSED, safe_retry=false. Không kết luận nguyên nhân từ chối hay tự sửa để vượt từ chối.
+**Bằng chứng hiện tại:** Windows 55 passed in 10.71s tại 7c0aff6 (đã fetch, checkout, xác minh HEAD, UPDATE PASS); trước đó 133 passed tại 7aeb2cd; A2B HF02 JSON/MD probe thật; research JSON và safe pre-send proxy retry thật. Bản thảo Người thợ làm đồng hồ do người dùng cung cấp có Project ID/Marker đúng nhưng chưa có chứng cứ tải raw artifact tự động, không phải native receipt đã xác minh. Gateway audit xác nhận REFUSED, safe_retry=false. Không kết luận nguyên nhân từ chối hay tự sửa để vượt từ chối.
 
 ## 6. Việc ưu tiên tiếp theo
 1. E08: hoàn thiện đối soát vòng đời phản hồi hợp lệ và cổng duyệt, không sửa lịch sử refusal. Đọc đúng nguồn Gateway thực tế, không phỏng đoán. Nếu không thể xác minh nguồn, giữ REVIEW_REQUIRED và ghi rõ.
@@ -130,3 +130,9 @@ Các nhánh độc lập có thể triển khai trong cùng đợt; không cần
 
 ## Phụ lục: cách xem tiến độ
 Bản đồ dễ đọc: [ROADMAP_COMPLETE_PRO.md](ROADMAP_COMPLETE_PRO.md). Giữ nguyên chi tiết kỹ thuật và cập nhật đồng bộ hai tài liệu sau mỗi lần thay đổi nghiệp vụ.
+
+## Nhật ký nghiệm thu Windows — 30/11/2026
+- Commit 7c0aff6684e6f6e1e0d9a11b455225dd92f73db4. 55 passed in 10.71s. CP07 WORKING BUILD UPDATE PASS.
+- Suite: test_cp07_telegram_local, telegram_projects, telegram_files, telegram_delivery, supplemental_draft, creative_workflow, native_output, native_recovery, studio_candidate, unified_monitor.
+- Đã gọi app.main, chưa xác minh GUI hoạt động. Không có chứng cứ live Telegram, phim hoàn chỉnh hoặc tự nhận bản thảo đến muộn. E08 vẫn BLOCKED; T01–T05 có test offline nhưng chưa LIVE.
+- Chỉ cập nhật hồ sơ bằng chứng. Bộ đếm bàn giao 0/6.

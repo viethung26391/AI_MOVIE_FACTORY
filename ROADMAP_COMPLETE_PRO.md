@@ -3,7 +3,7 @@
 > **Đang làm đợt 1/6 — Chưa bàn giao bản hoàn chỉnh.**
 >
 > Cập nhật ngày 30/11/2026. Mã nghiệp vụ mới nhất: [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87).
-> Mốc đã chạy kiểm thử Windows: 7aeb2cd (133 test đạt). Chưa nhận log kiểm thử bản mới.
+> Mốc Windows mới nhất: **7c0aff6 — 55/55 test đạt (10,71 giây), UPDATE PASS.** Bản đồ mới hơn chỉ thay đổi tài liệu.
 
 ## 1. Mở lên xem ngay
 
@@ -11,7 +11,7 @@
 
 | Đã làm được | Đang vướng | Bạn cần làm |
 |---|---|---|
-| Kết nối AI; nghiên cứu ý tưởng bằng Muse; tải thử JSON và Markdown thành công. | Tool chưa tự nhận kịch bản Muse gửi bổ sung. Chưa có phim hoàn chỉnh được nghiệm thu A–Z. | Nếu chưa chạy, dùng lệnh UPDATE Windows đã gửi cho commit 7c0aff6 và gửi kết quả. Không cần cài thêm gì chỉ để xem bản đồ. |
+| Kết nối AI; nghiên cứu ý tưởng bằng Muse; tải thử JSON và Markdown thành công. | Tool chưa tự nhận kịch bản Muse gửi bổ sung. Chưa có phim hoàn chỉnh được nghiệm thu A–Z. | Đã cập nhật và gửi log PASS. Chưa cần cập nhật lại chỉ để xem bản đồ. |
 
 **Chú thích:** 🟢 Đã chạy thật trong phạm vi ghi bên cạnh · 🟡 Có mã/nền tảng, chưa nghiệm thu đầy đủ · 🔴 Đang vướng · ⚪ Còn phải làm/chưa xác minh · 🔵 Chat giao diện riêng.
 
@@ -59,10 +59,10 @@ flowchart TD
 
 | Chức năng | Tiến độ |
 |---|---|
-| Kết nối Bot API cục bộ | 🟡 Đã code, chưa kết nối Bot thật |
-| Danh sách dự án / tiến độ / xem kịch bản | 🟡 Đã code |
-| Nhận file, lưu nguyên byte, SHA-256 | 🟡 Đã code kho chờ import |
-| Gửi file kịch bản Markdown | 🟡 Đã code |
+| Kết nối Bot API cục bộ | 🟡 Test kỹ thuật đạt, chưa kết nối Bot thật |
+| Danh sách dự án / tiến độ / xem kịch bản | 🟡 Test kỹ thuật đạt |
+| Nhận file, lưu nguyên byte, SHA-256 | 🟡 Test kỹ thuật đạt; kho chờ import |
+| Gửi file kịch bản Markdown | 🟡 Test kỹ thuật đạt |
 | Nhận ý tưởng bằng ngôn ngữ tự nhiên, voice | ⚪ Chưa hoàn thành |
 | Tự phân loại và import đúng dự án | ⚪ Chưa hoàn thành |
 | Ra lệnh tạo phim, tạm dừng, tiếp tục | ⚪ Chưa hoàn thành |
@@ -89,13 +89,14 @@ Sáu đợt là mục tiêu bàn giao, không phải cam kết đúng sáu lư�
 
 | Lần cập nhật | Đã làm gì |
 |---|---|
+| Windows 7c0aff6 — 55/55 PASS | Kiểm thử tổng hợp Telegram, bản thảo bổ sung, creative workflow, native output/recovery, candidate và monitor. |
 | Bản đồ mới | Đổi cách trình bày để dễ theo dõi; không sửa Tool. |
 | [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87) | Gửi file kịch bản Markdown qua Telegram. |
 | [ee8accb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ee8accb71404e75f89b9930bc6b9fba9213b5b12) | Nhận file Telegram, lưu nguyên byte và kiểm tra SHA-256. |
 | [b78f07e](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/b78f07e0a151396fb13e211be5d7a3a819485c91) | Telegram lấy danh sách dự án, tiến độ, nội dung kịch bản. |
 | [f6ca399](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/f6ca39993eecf656d7c85e560fe08f3c9a8b50cf) | Nền tảng Telegram và hồ sơ bản thảo bổ sung chờ duyệt. |
 
-**Kết quả:** Các commit trên đã có mã nguồn, chưa có log Windows mới hoặc nghiệm thu Telegram thật.
+**Kết quả:** Windows đã cập nhật đến 7c0aff6 và đạt 55/55 test trong 10,71 giây. Đã gọi lệnh mở Studio, chưa có xác nhận GUI. Telegram thật và phim A–Z vẫn chưa nghiệm thu.
 
 **Việc tiếp theo:** Hoàn thiện khâu tiếp nhận kịch bản, kiểm thử tổng hợp đợt 1, triển khai các chức năng Telegram và sản xuất theo phạm vi đã chốt. Không thay đổi MAIN/PRODUCTION.
 
