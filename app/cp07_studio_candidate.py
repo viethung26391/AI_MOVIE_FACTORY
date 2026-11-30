@@ -175,6 +175,13 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                      terminal_refusal={'provider':'MUSE','job_id':ex.job_id,
                                        'output_sha256':link.sha(ex.response.encode())})
         link.save(current,out)
+        if out.get('state')=='DRAFT_READY':
+            # Verify persisted request, compiled result, fact audit and owner before
+            # handing off to the existing explicit Studio review/import gate.
+            try:verified_draft(home,pid)
+            except (OSError,ValueError,KeyError,TypeError):
+                out=dict(out,state='REVIEW_REQUIRED',validation_error='CP07_DRAFT_HANDOFF_INTEGRITY')
+                link.save(current,out)
         return out
 
 

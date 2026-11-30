@@ -197,6 +197,13 @@ class NativeMuseJSON:
                     except MuseRefused:
                         status['semantic_state']='REFUSED'
                         link.save(folder/'status.json',status)
+                        # Preserve the exact verified refusal for future explicit diagnostics.
+                        # Failure of an optional evidence write must not change terminal state.
+                        try:
+                            keys=('id','prompt_sha256','fingerprint','state','cleanup_pending','output_contract','text','output_sha256','response_source','account_id','attempt','send_boundary','safe_retry')
+                            exact_file(folder/'refusal_receipt.json',json.dumps({k:r.get(k) for k in keys},sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
+                        except (OSError,ValueError,TypeError):
+                            pass
                         raise
                     path=folder/req['output_contract']['filename']
                     a=r['native_artifact']

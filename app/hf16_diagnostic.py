@@ -156,17 +156,19 @@ def export(store,home,pid,target):
         jid=r['id']
         if not HASH.fullmatch(jid) or jid in seen:continue
         seen.add(jid);add('muse_text/jobs/'+jid+'.json',receipt_detail(r))
+    from .cp07_diagnostic_evidence import collect as collect_cp07
+    collect_cp07(home,pid,add,missing)
     cp=links/'current.json'
     # Provider-neutral exchange aggregate only; raw payloads remain local and are not exported.
-    exchange_root=home/'ai_exchanges'/pid;summary={};total=0
+    exchange_root=home/'ai_exchanges'/pid;summary={};exchange_total=0
     for ep in sorted(exchange_root.glob('EX_*.json')) if exchange_root.is_dir() else []:
         try:
             xr=json.loads(ep.read_text(encoding='utf-8'));key=(str(xr.get('provider','UNKNOWN')),str(xr.get('state','UNKNOWN')));row=summary.setdefault(key,{'provider':key[0],'state':key[1],'count':0,'request_bytes':0,'response_bytes':0,'usage':{}});row['count']+=1;row['request_bytes']+=int(xr.get('request_bytes') or 0);row['response_bytes']+=int(xr.get('response_bytes') or 0);usage=xr.get('usage') if isinstance(xr.get('usage'),dict) else {}
             for uk,uv in usage.items():
                 if isinstance(uv,int) and uv>=0:row['usage'][uk]=row['usage'].get(uk,0)+uv
-            total+=1
+            exchange_total+=1
         except (OSError,ValueError,TypeError):missing.append('Invalid AI exchange receipt '+ep.name)
-    add('ai/exchange_summary.json',{'total':total,'rows':sorted(summary.values(),key=lambda x:(x['provider'],x['state']))})
+    add('ai/exchange_summary.json',{'total':exchange_total,'rows':sorted(summary.values(),key=lambda x:(x['provider'],x['state']))})
     cp=links/'current.json'
     if cp.is_file() and not cp.is_symlink() and links.resolve() in cp.resolve().parents:
         r=json.loads(cp.read_text(encoding='utf-8'))

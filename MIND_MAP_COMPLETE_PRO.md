@@ -208,3 +208,9 @@ Cập nhật đồng bộ các bản đồ khi có commit hoặc bằng chứng 
 - 42 passed in 1.88s; GATEWAY READY PID 11116; CP07 RECEIVE GATEWAY SHA256 + READY PASS; CP07 SCREENPLAY RECEIVE UPDATE PASS - NO AI JOB SUBMITTED.
 - app.main được gọi và đã trở về PowerShell; chưa có xác nhận GUI hoạt động hoặc lý do thoát.
 - Nhánh 01: Đang làm. Cần nghiệm thu một luồng kịch bản hợp lệ thực tế, không gửi lại Job REFUSED/UNKNOWN. Bộ đếm 0/6.
+
+
+## Nhánh 01 — mở rộng ZIP HF16 và cổng duyệt (30/11/2026)
+- Log Bữa cơm của mẹ MOV_CB0B6FA7F2: manifest 14/14 khớp; REVIEW_REQUIRED / MUSE_REFUSED; thiếu native prompt/receipt. Chưa biết nguyên nhân từ chối.
+- Đã code: bổ sung CP07 candidate, request, research, router, Native Prompt, trạng thái và artifact đã xác minh vào ZIP HF16; GET chỉ đọc phản hồi refusal còn lưu trên gateway, kiểm hash/identity, không submit; lưu refusal receipt tương lai. Sửa bộ đếm giới hạn ZIP. Kiểm định lại gói DRAFT_READY trước khi chuyển cổng duyệt/import hiện có.
+- Chưa chạy test bản này trên Windows. Cần xuất lại ZIP dự án hiện tại sau khi cập nhật Studio; không restart gateway, không chạy lại Job. Nhánh 01 Đang làm, 0/6.
