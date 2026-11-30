@@ -20,3 +20,7 @@
 
 ## Open
 A01 handoff source parity, A07/A08 capability/security hardening, A09 unattended artistic best-take/Batch Sync, A10 Scene/pool/token/happy-hour remain open.
+
+
+## 30/11/2026 — Bản đồ Complete PRO
+Xem [ROADMAP_COMPLETE_PRO.md](../ROADMAP_COMPLETE_PRO.md) để theo dõi từng nhánh nghiệp vụ, commit, test và việc còn lại. Đây là bảng theo dõi hiện hành của nhánh thử nghiệm; nội dung lịch sử phía trên được giữ nguyên.
