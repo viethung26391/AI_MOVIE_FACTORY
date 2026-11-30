@@ -57,7 +57,13 @@ class CreativeMuseNative(NativeMuseJSON):
                          'task':task,'context':context,'instruction':instruction})
         c=self.contract_for(task,identity)
         body={'task':task,'input':context}
-        if task==AUTHOR:body['curated_rules']=hf16_rules.route('SCREENPLAY')
+        if task==AUTHOR:
+            from .cp07_author_context import project_author
+            rules=hf16_rules.route('SCREENPLAY')
+            body['curated_rules']=rules
+            # Only new claims use the projection; existing durable requests keep
+            # their exact prompt, fingerprint, logical identity and no-resend gate.
+            body['input']=project_author(context,rules)
         prompt=(instruction+'\nSOURCE DATA:\n'+json.dumps(body,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False)
                 +'\nAttach the actual downloadable '+c['format']+' file named '+c['filename']+
                 '. Request reference: '+c['marker'])

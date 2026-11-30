@@ -222,3 +222,10 @@ Cập nhật đồng bộ các bản đồ khi có commit hoặc bằng chứng 
 - Biên kịch vẫn Đang làm: yêu cầu cũ CINEMA MAX/MUSE ONLY có 35.938 byte prompt, 10 rule, 15 tài liệu context; task_contract còn chỉ định GPT là final creative authority trái lựa chọn Muse; trộn hợp đồng Markdown với dữ liệu hợp đồng production package, có lặp rule bundle. Đây là lỗi nhất quán/phân tầng context, chưa chứng minh là lý do refusal. Không có lý do cụ thể trong phản hồi generic. Không tái gửi hay thay đổi Job REFUSED.
 - Lưu ý chẩn đoán: status.json trong ZIP là snapshot trước khi bổ sung response_evidence; evidence_index.json là kết quả cuối của export. Không coi NOT_AVAILABLE trong snapshot là mất response khi file response.txt và hash đã xác minh.
 - Cần so sánh bằng chứng của Bữa cơm của mẹ sau bản Gateway 564292e; không tạo Job mới. Không đổi trạng thái toàn nhánh 01 hay bộ đếm 0/6.
+
+
+## 30/11/2026 — Đối chiếu hai phim và tách hợp đồng biên kịch
+- Bữa cơm của mẹ: ZIP 35/35 hash đúng, omissions rỗng. Research JSON nhận hợp lệ; SCREENPLAY_MARKDOWN REFUSED, 1 attempt, safe_retry=false. Đối chiếu độc lập request, fingerprint, claim, Job ID, Router, response hash và checkpoint khớp. 1 GET, 0 job mới theo index. Tài khoản khác với Người thợ làm đồng hồ. Cả hai prompt có 15 context documents, rule bundle lặp chính xác và chỉ định GPT final authority trái MUSE ONLY. Phản hồi generic không cho biết lý do từ chối.
+- Đã xong: nghiệm thu thực tế ZIP HF16 CP07 và đối chiếu bằng chứng hai dự án.
+- Đang làm: code mới chỉ chiếu ngữ cảnh của tác vụ author Markdown; sửa quyền sáng tạo Muse, bỏ bản sao JSON tương đương, chuyển 6 trường schema/gate danh mục sản xuất sang giai đoạn compiler, giữ nguyên REQUEST, Skill Capsule, user locks, scope và nội dung sáng tạo. Không đổi claim cũ, không resend hoặc đổi tài khoản cho Job REFUSED.
+- Test local Python: 3/3 unit tests projection PASS; replay thuần local trên hai prompt đã lưu (không gửi AI): 35.938→29.988 byte và 35.713→29.794 byte, Skill Capsule giữ nguyên. Chưa kiểm thử Windows hay live bản mới, chưa chứng minh nguyên nhân refusal đã giải quyết. Luồng tích hợp/duyệt còn cần nghiệm thu. Nhánh 01 Đang làm, 0/6.
