@@ -20,7 +20,7 @@ def assert_legacy_owner(folder):
 
 
 class PreparedScreenplayEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
@@ -28,6 +28,10 @@ class PreparedScreenplayEndpoint:
         self.acquire_research=bool(acquire_research)
         self.auto_fact_repair=bool(auto_fact_repair)
         self.research_get=research_get
+        from .cp07_screenplay_context import VERSION
+        if draft_context_version is not None and (draft_context_version!=VERSION or mode!='MUSE ONLY' or creativity=='FAST'):
+            raise RouteError('DRAFT_CONTEXT_POLICY_MISMATCH')
+        self.draft_context_version=draft_context_version
 
 
 def same_documents(a,b,*,ignore_manifest=False):
@@ -84,6 +88,7 @@ def finish_prepared(store,rec,client,notify):
     binding={'schema':'CP07_PREPARED_SCREENPLAY_V1','project_id':pid,'request_id':rid,
              'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
              'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
+    if client.draft_context_version is not None:binding['draft_context_version']=client.draft_context_version
     receipt=client.core.root/(task_id+'.json')
     enriched_path=folder/'UNIFIED_REQUEST_ENRICHED.zip'
     dispatch=folder/'cp07_screenplay_dispatch.json'

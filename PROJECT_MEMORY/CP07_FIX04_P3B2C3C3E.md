@@ -1,0 +1,4 @@
+# C3C3E — versioned draft context semantic deduplication
+- C3C3D Windows 77 PASS; actual audit EXIT 0: research 3329 B, draft 37495 B, context docs 22874 B, skill 16918 B, duplicate project/scenes and exact rule list; refusal cause unknown.
+- Deduplicate only exact equivalent JSON representations for new Smart Intelligence MUSE ONLY PRO/CINEMA MAX draft jobs. Preserve full rules (outer copy), rule bundle metadata, skill text, task contract, facts and original REQUEST. Semantic reconstruction must match; keep original if byte saving is nonpositive.
+- Version pinned in candidate and prepared owner; legacy projects retain original paths and terminal refusal. No retry, no changing old receipts or provider. Local comparison records exact before/after bytes, no network. Final compiler unchanged. Windows tests and fresh independent film acceptance pending.

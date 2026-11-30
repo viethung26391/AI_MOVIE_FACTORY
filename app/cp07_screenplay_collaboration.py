@@ -47,9 +47,22 @@ def collaborate(client,folder,base_id,raw,pack,notify):
                                   if n.startswith('context/') and n.endswith(('.json','.md','.txt','.srt'))}
     ctx['request_identity']={k:pack[k] for k in ('project_id','request_id','base_revision')}
     ctx['facts']=pack['facts']
+    instruction=AUTHORITY+'\n'+legacy.DRAFT_CONTRACT
+    draft_ctx=ctx
+    if getattr(client,'draft_context_version',None) is not None:
+        from .cp07_screenplay_context import compact,VERSION
+        if client.draft_context_version!=VERSION or client.policy['mode']!='MUSE ONLY':
+            raise RouteError('DRAFT_CONTEXT_POLICY_MISMATCH')
+        draft_ctx,report=compact(ctx,instruction)
+        marker=Path(folder)/'draft_context_compaction.json'
+        if marker.exists():
+            if link.load(marker)!=report:raise RouteError('DRAFT_CONTEXT_CHANGED_NO_RESEND')
+        else:
+            if (client.core.root/(base_id+'_DRAFT.json')).exists():
+                raise RouteError('DRAFT_CONTEXT_REPORT_MISSING_NO_RESEND')
+            link.save(marker,report)
     notify('Unified AI · xây dựng bản nháp')
-    draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',ctx,
-                                       AUTHORITY+'\n'+legacy.DRAFT_CONTRACT)
+    draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',draft_ctx,instruction)
     draft=legacy.validate_draft(draft)
     scenes=draft['scenes'] if mode=='CINEMA MAX' else [s for s in draft['scenes'] if s['priority']]
     if not scenes:

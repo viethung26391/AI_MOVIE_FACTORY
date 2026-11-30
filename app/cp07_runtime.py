@@ -130,10 +130,11 @@ class RuntimeEndpoints:
         return build
     def args(self):
         return {k:self.policy[k] for k in ('mode','enabled_providers','priority')}
-    def screenplay(self,*,acquire_research=False,auto_fact_repair=False,research_get=None):
+    def screenplay(self,*,acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None):
         from .cp07_screenplay_package import PreparedScreenplayEndpoint
         return PreparedScreenplayEndpoint(self.home,self.pid,self.endpoints,**self.policy,
-                 acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get)
+                 acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get,
+                 draft_context_version=draft_context_version)
     def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
         return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())

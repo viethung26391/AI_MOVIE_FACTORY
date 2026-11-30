@@ -34,6 +34,11 @@ def read_owner(home,pid):
         raise RouteError('CP07_CANDIDATE_OWNER_INTEGRITY')
     if type(rec.get('studio_intelligence',False)) is not bool:raise RouteError('STUDIO_INTELLIGENCE_OWNER_INVALID')
     if normalize(**rec['policy'])!=rec['policy']:raise RouteError('CP07_CANDIDATE_POLICY_INVALID')
+    from .cp07_screenplay_context import VERSION
+    if 'draft_context_version' in rec and (rec['draft_context_version']!=VERSION
+        or not rec.get('studio_intelligence',False) or rec['policy']['mode']!='MUSE ONLY'
+        or rec['policy']['creativity']=='FAST'):
+        raise RouteError('DRAFT_CONTEXT_OWNER_INVALID')
     if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
     return rec
 
@@ -121,7 +126,11 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             body={'schema':'CP07_STUDIO_CANDIDATE_V1','project_id':pid,'request_id':rid,
                   'policy':runtime.policy,'connections':connection_snapshot(runtime),'legacy':legacy_snapshot(home,pid),
                   'auto_fact_repair':auto_fact_repair is True}
-            if getattr(runtime,'studio_intelligence',False):body['studio_intelligence']=True
+            if getattr(runtime,'studio_intelligence',False):
+                body['studio_intelligence']=True
+                if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST':
+                    from .cp07_screenplay_context import VERSION
+                    body['draft_context_version']=VERSION
             owner=dict(body,sha256=digest(body));link.save(path,owner)
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)
@@ -135,7 +144,8 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
         from .hf16_muse_screenplay import finish
         # Keep pending checkpoint before any network call. Exact task owners
         # in finish() decide whether a prior completed result can be reused.
-        endpoint=runtime.screenplay(acquire_research=True,auto_fact_repair=owner['auto_fact_repair'])
+        options={'draft_context_version':owner['draft_context_version']} if 'draft_context_version' in owner else {}
+        endpoint=runtime.screenplay(acquire_research=True,auto_fact_repair=owner['auto_fact_repair'],**options)
         from .hf16_ai_router import MuseRefused
         try:out=finish(store,rec,endpoint,notify)
         except MuseRefused as ex:
