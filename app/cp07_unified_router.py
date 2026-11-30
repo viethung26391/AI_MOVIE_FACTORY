@@ -86,6 +86,8 @@ class TextEndpoint:
     parallel_limit: int = 1
     # Optional strictly local reconciliation of a previously claimed refusal.
     reconcile_refusal: Callable[[str, dict, str], MuseRefused | None] | None = None
+    # Explicit native endpoint only: recover exact existing claim; never fresh submit.
+    recover_with_id: Callable[[str, str, dict, str], dict] | None = None
 
 
 class UnifiedTextRouter:
@@ -153,6 +155,35 @@ class UnifiedTextRouter:
                                          refusal_output_sha256=link.sha(refused.response.encode()))
                             link.save(receipt,prior)
                             raise refused
+                if state in ('UNKNOWN','SEND_CLAIMED') and prior.get('provider')=='MUSE':
+                    ep=self.endpoints.get('MUSE')
+                    if (ep is not None and ep.recover_with_id is not None
+                        and prior.get('schema')=='CP07_UNIFIED_TEXT_V1' and prior.get('task_id')==task_id
+                        and prior.get('plan')==plan and 'MUSE' in plan['order']
+                        and prior.get('connection_id')==ep.connection_id and prior.get('model_id')==ep.model_id
+                        and not result_path.exists()):
+                        if preflight is not None:preflight()
+                        # Keep the original provider and logical claim. The native
+                        # adapter must GET the exact job, and may retry only if the
+                        # server proves no send and explicitly authorizes retry.
+                        try:
+                            value=ep.recover_with_id(task_id,plan['task'],context,instruction)
+                            if not isinstance(value,dict):raise RouteError('INVALID_JSON_RESULT')
+                            checksum=digest(value)
+                            link.save(result_path,value)
+                            prior.update(state='COMPLETED',result_sha256=checksum,reconciled_from=state)
+                            link.save(receipt,prior)
+                        except MuseRefused as ex:
+                            prior.update(state='REFUSED',refusal_job_id=ex.job_id,refusal_output_sha256=link.sha(ex.response.encode()),reconciled_from=state)
+                            link.save(receipt,prior)
+                            raise
+                        except Exception:
+                            prior.update(state='UNKNOWN')
+                            link.save(receipt,prior)
+                            raise
+                        from .cp07_output_collector import publish_safe
+                        publish_safe(self.root,self.project_id,task_id,prior)
+                        return value
                 if state != 'WAITING_PROVIDER':
                     raise RouteError('TASK_UNRESOLVED_OR_TERMINAL_NO_RESEND')
             elif result_path.exists():

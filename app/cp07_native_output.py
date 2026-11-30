@@ -87,6 +87,35 @@ def exact_file(path,raw):
         raise RouteError('NATIVE_LOCAL_FILE_CHANGED')
     if not path.exists():link.atomic(path,raw)
 
+def safe_retry_allowed(req,r,caps):
+    """Only a fresh authenticated, exact pre-send FAILED receipt authorizes retry."""
+    verify_identity(req,r)
+    attempt=r.get('attempt')
+    limit=caps.get('max_attempts')
+    if (caps.get('safe_retry_v1') is not True or type(limit) is not int or not 1<=limit<=3
+        or type(attempt) is not int or not 1<=attempt<limit
+        or r.get('state')!='FAILED' or r.get('send_boundary') is not False
+        or r.get('safe_retry') is not True or r.get('cleanup_pending') is not False
+        or r.get('requested_account_id') is not None or req.get('account_id') is not None
+        or r.get('text') is not None or r.get('native_artifact') is not None
+        or r.get('response_source') is not None):
+        return False
+    if r.get('error')=='MuseProxyError':
+        return (caps.get('pre_send_proxy_retry') is True and r.get('stage')=='SESSION_RENEW'
+            and isinstance(r.get('account_id'),str)
+            and bool(re.fullmatch(r'[A-Za-z0-9_-]{1,120}',r['account_id'])))
+    return r.get('error') in ('PermissionError','RESTART_BEFORE_SEND')
+
+def retry_claim(folder,req,r):
+    """Persist exactly one retry intent per observed attempt before network I/O.
+    A crash, timeout or rejected POST never permits another POST for that attempt.
+    """
+    p=folder/('retry_attempt_'+str(r['attempt'])+'.claim')
+    body={'job_id':req['id'],'fingerprint':r['fingerprint'],'attempt':r['attempt'],
+          'account_id':r.get('account_id'),'error':r['error'],'send_boundary':False}
+    if p.is_symlink() or p.exists():raise RouteError('NATIVE_RETRY_ALREADY_CLAIMED_GET_ONLY')
+    link.save(p,dict(body,sha256=digest(body)))
+
 class NativeMuseJSON:
     def __init__(self,client,home,pid):
         self.client=client;self.pid=require_id(pid)
@@ -107,8 +136,12 @@ class NativeMuseJSON:
             if ok:self.capabilities()
             return ok
         def only_id(*_):raise RouteError('NATIVE_TASK_ID_REQUIRED')
-        return TextEndpoint('MUSE',connection_id,model_id,check,only_id,run_with_id=self.run)
-    def run(self,task_id,task,context,instruction,*,clock=time.monotonic,sleep=time.sleep):
+        return TextEndpoint('MUSE',connection_id,model_id,check,only_id,run_with_id=self.run,
+                            recover_with_id=self.recover)
+    def recover(self,task_id,task,context,instruction):
+        # Cannot create a new claim or submit a new job through recovery.
+        return self.run(task_id,task,context,instruction,resume_only=True)
+    def run(self,task_id,task,context,instruction,*,clock=time.monotonic,sleep=time.sleep,resume_only=False):
         task_id=require_id(task_id)
         if self.root.resolve()!=self.root.absolute():raise RouteError('NATIVE_SCOPE')
         self.root.mkdir(parents=True,exist_ok=True)
@@ -120,6 +153,7 @@ class NativeMuseJSON:
             identity=digest({'version':VERSION,'project':self.pid,'task_id':task_id,'task':task,'context':context,'instruction':instruction})
             if claim.is_symlink():raise RouteError('NATIVE_CLAIM_LINK')
             new=not claim.exists()
+            if new and resume_only:raise RouteError('NATIVE_MISSING_CLAIM_NO_RESEND')
             if new:
                 if any(p.name!='task.lock' for p in folder.iterdir()):raise RouteError('NATIVE_ORPHAN_NO_SEND')
                 identity,req=make_request(self.pid,task_id,task,context,instruction)
@@ -131,14 +165,24 @@ class NativeMuseJSON:
             else:
                 saved=link.load(claim);req=saved['request']
                 envelope={'identity':identity,'request':req}
-                if saved!=dict(envelope,sha256=digest(envelope)) or link.sha(req['prompt'].encode())!=req['prompt_sha256']:
+                expected_contract={'protocol':PROTOCOL,'format':'JSON_OBJECT',
+                    'filename':task.lower()+'_'+identity[:16]+'.json','marker':'HF16_NATIVE_'+identity[:32]}
+                if (saved!=dict(envelope,sha256=digest(envelope)) or link.sha(req['prompt'].encode())!=req['prompt_sha256']
+                    or req.get('id')!=digest({'version':VERSION,'identity':identity,'prompt_sha256':req['prompt_sha256']})
+                    or req.get('output_contract')!=expected_contract or req.get('account_id') is not None):
                     raise RouteError('NATIVE_CLAIM_CHANGED_NO_RESEND')
             deadline=clock()+1850
             while clock()<deadline:
                 r=self.client._request('GET','/v1/hf16/text/jobs/'+req['id'],timeout=15)
                 verify_identity(req,r)
                 state=r.get('state')
-                status={k:r.get(k) for k in ('id','prompt_sha256','state','stage','account_id','native_error','response_source','output_sha256')}
+                status={k:r.get(k) for k in ('id','prompt_sha256','state','stage','account_id','native_error','response_source','output_sha256',
+                    'error','attempt','send_boundary','safe_retry','cleanup_pending','updated_at')}
+                # Only bounded structural failure history, never raw errors or credentials.
+                history=r.get('history')
+                if isinstance(history,list):
+                    status['history']=[{k:x.get(k) for k in ('attempt','state','stage','error','account_id')}
+                                       for x in history[-3:] if isinstance(x,dict)]
                 if state=='COMPLETED' and not r.get('cleanup_pending'):
                     try:raw,obj=verify_result(req,r)
                     except MuseRefused:
@@ -152,7 +196,21 @@ class NativeMuseJSON:
                     link.save(folder/'status.json',status)
                     return obj
                 link.save(folder/'status.json',status)
-                if state in ('FAILED','UNKNOWN') and not r.get('cleanup_pending'):
+                if state=='FAILED' and not r.get('cleanup_pending'):
+                    caps=self.capabilities() if r.get('safe_retry') is True and r.get('send_boundary') is False else {}
+                    if safe_retry_allowed(req,r,caps):
+                        retry_claim(folder,req,r)
+                        print('NATIVE SAFE RETRY',req['id'][:12],'attempt',r['attempt']+1,'previous account',r.get('account_id'),flush=True)
+                        # Gateway enforces exact fingerprint, atomic admission, quarantine
+                        # and excludes prior failing proxy accounts. No new account pin.
+                        ack=self.client._request('POST','/v1/hf16/text/jobs/'+req['id']+'/retry',json=req,timeout=30)
+                        verify_identity(req,ack)
+                        if type(ack.get('attempt')) is not int or ack['attempt']!=r['attempt']+1:
+                            raise RouteError('NATIVE_RETRY_NOT_CONFIRMED_GET_ONLY')
+                        deadline=clock()+1850
+                        continue
+                    raise RouteError('NATIVE_TERMINAL_NO_RESEND')
+                if state=='UNKNOWN':
                     raise RouteError('NATIVE_TERMINAL_NO_RESEND')
                 if state not in ('QUEUED','RUNNING','FAILED','COMPLETED'):raise RouteError('NATIVE_STATE_INVALID')
                 sleep(3)
