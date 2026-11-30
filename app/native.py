@@ -119,7 +119,7 @@ def validate(plan, members, jobs_doc, board):
         require([x.get('shot_key') for x in b.get('panels',[])]==[x['key'] for x in plan['shots'] if x['scene_key']==b['scene_key']],'Panel thiếu hoặc sai thứ tự')
     return plan
 
-def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None):
+def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None,smart_duration=False):
     from .bridge import request_payload
     from .asset_reuse import sync,reviewed_master,inventory as reuse_inventory
     sync(store,pid)
@@ -168,8 +168,11 @@ def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,re
         from .github_docs import cached_docs
         task['workflow_version']='7.0';task['dialogue_policy']=policy(store,pid)
         from .hf12_director import planning_contract
-        hf12=planning_contract(store,pid)
+        hf12=None if smart_duration else planning_contract(store,pid)
         if hf12:task['hf12_duration_contract']=hf12
+        if smart_duration:
+            from .cp07_smart_duration import for_project
+            task['smart_duration_policy']=for_project(store,pid)
         task['episode_id_rule']='S01E01 (season and episode each exactly two digits); never EP01'
         task['scene_duration_rule']='sum of shot estimated_seconds equals scene estimated_seconds'
         task['requirements']['project_isolation']='Use only current PROJECT_ID data in this REQUEST. New project: new story/assets; continuation/repair: only same-project verified history. Shared workflow/skills are knowledge, not other project content.'
@@ -242,6 +245,10 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
             from .hf12_director import check_plan_budget
             try:check_plan_budget(plan,request_task.get('hf12_duration_contract'))
             except ValueError as exc:raise ContractError(str(exc)) from exc
+            if request_task.get('smart_duration_policy'):
+                from .cp07_smart_duration import check_plan
+                try:check_plan(plan,request_task['smart_duration_policy'])
+                except ValueError as exc:raise ContractError(str(exc)) from exc
             if request_task.get('dynamic_timeline_policy'):
                 from .hf16_dynamic import budget
                 try:budget(plan,request_task['dynamic_timeline_policy']['target_ms'],strict=True)

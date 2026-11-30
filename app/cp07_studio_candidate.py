@@ -156,7 +156,7 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)
             req=folder/'REQUEST.zip'
-            native.export_request(store,pid,req,note,workflow='V7',skill_v8=True,request_id=rid)
+            native.export_request(store,pid,req,note,workflow='V7',skill_v8=True,request_id=rid,smart_duration=bool(owner.get('studio_intelligence')))
             raw=req.read_bytes();m=link.inspect(raw,'REQUEST')
             rec={k:m[k] for k in ('project_id','request_id','base_revision')}
             rec.update(cp07_candidate=owner['sha256'],provider='CP07',state='CP07_PENDING',

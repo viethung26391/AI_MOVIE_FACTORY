@@ -102,6 +102,9 @@ def outcome(rec):
 def completed(p,rec):
     link.require(link.sha(rec['text'].encode())==rec['output_sha256'],'MUSE_RESULT_HASH')
     state=outcome(rec);rec=dict(rec,semantic_state=state,error=None,error_detail=None,safe_retry=False)
+    from .cp07_conversation import receipt_projection
+    # Observation is diagnostic only; never change delivery semantics or retry policy.
+    rec['conversation_observation']=receipt_projection(rec)
     link.save(p,rec)
     if state=='REFUSED':raise MuseRefused(rec['id'],rec['text'])
     return parse_json(rec['text'])
