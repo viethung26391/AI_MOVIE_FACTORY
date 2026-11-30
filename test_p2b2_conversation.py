@@ -75,6 +75,33 @@ def test_collector(native,monkeypatch,scenario):
     elif scenario=='refusal':
         assert run()[1]=={'response_source':'CHAT_REFUSAL'}
         assert len(e.sends)==1
+    elif scenario in ('free_text','missing_fact'):
+        text,meta=run();assert text and meta['response_source']=='CHAT_REVIEW'
+        assert meta['review_reason']==('CLARIFICATION_UNRESOLVED' if scenario=='missing_fact' else 'EXPECTED_FILE_NOT_FOUND')
+        assert len(e.sends)==1 and clk.t>=155
     else:
         with pytest.raises(ValueError):run()
         assert len(e.sends)==(2 if scenario=='changed_thread' else 1)
+
+def test_late_document_without_resend(native,monkeypatch):
+    e=Engine();clk=Clock();events=[]
+    def snap(engine,c,action='inspect',thread=''):
+        if not e.sends:return {'thread':'https://muse.ai/thread/new','users':0,'stop':False,'approval':False}
+        return {'thread':'https://muse.ai/thread/abcdefghijk','users':1,'bound':True,'stop':False,'approval':False,
+                'texts':['Preparing document'],'prior_texts':[],'cards':0,
+                'links':['https://muse.ai/test.json'] if clk.t>=50 else []}
+    monkeypatch.setattr(native,'snapshot',snap)
+    monkeypatch.setattr(native,'fetch',lambda *a:(b'{"ok":true}',{}))
+    text,meta=native.collect(e,{},None,'A',P,C,progress=lambda **kw:events.append(kw),timeout=35,clock=clk.now,sleep=clk.sleep,conversation=POLICY)
+    assert json.loads(text)=={'ok':True} and meta['response_source']=='DIRECT_LINK'
+    assert len(e.sends)==1 and clk.t>=50
+    assert sum(x.get('stage')=='ARTIFACT_LATE_OBSERVATION' for x in events)==1
+
+def test_review_receipt_not_artifact(native):
+    text='Which aspect?'
+    r={'state':'COMPLETED','output_contract':C,'text':text,'output_sha256':native.sha(text.encode()),
+       'response_source':'CHAT_REVIEW','review_reason':'CLARIFICATION_UNRESOLVED','conversation_policy_sha256':h.digest(POLICY)}
+    assert native.verify_receipt(r)
+    assert not native.verify_receipt(dict(r,native_artifact={}))
+    assert not native.verify_receipt(dict(r,review_reason='BAD'))
+    assert not native.verify_receipt(dict(r,conversation_policy_sha256=None))

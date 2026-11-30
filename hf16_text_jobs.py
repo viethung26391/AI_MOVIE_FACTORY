@@ -62,7 +62,7 @@ def recovered(f,r):
     cp=f.parent/'result_checkpoint.json'
     if cp.is_file():
         x=read(cp)
-        if x.get('state')=='COMPLETED' and all(x.get(k)==r.get(k) for k in ('id','fingerprint','prompt_sha256')) and isinstance(x.get('text'),str) and sha(x['text'])==x.get('output_sha256') and x.get('output_contract')==r.get('output_contract') and native.verify_receipt(x):
+        if x.get('state')=='COMPLETED' and all(x.get(k)==r.get(k) for k in ('id','fingerprint','prompt_sha256')) and isinstance(x.get('text'),str) and sha(x['text'])==x.get('output_sha256') and x.get('output_contract')==r.get('output_contract') and x.get('conversation_policy_sha256')==r.get('conversation_policy_sha256') and native.verify_receipt(x):
             save(f,x);return x
     return r
 
@@ -82,7 +82,7 @@ def install(app,auth,cfg,engine,pool,slots,bind,clear,renew,sync):
         return root/jid/'status.json'
     @app.get('/v1/hf16/text/capabilities')
     def caps(_=Depends(auth)):
-        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False,'conversation_protocol':convo.VERSION,'conversation_max_turns':convo.MAX_TURNS,'conversation_live_verified':False}
+        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False,'conversation_protocol':convo.VERSION,'conversation_max_turns':convo.MAX_TURNS,'conversation_live_verified':False,'conversation_review_receipt_v1':True,'conversation_late_observation_seconds':120}
     @app.get('/v1/hf16/text/jobs/{jid}')
     def status(jid:str,_=Depends(auth)):
         f=locate(jid)
@@ -119,6 +119,7 @@ def install(app,auth,cfg,engine,pool,slots,bind,clear,renew,sync):
             if old:history.append({k:old.get(k) for k in ('attempt','state','stage','error','error_detail','account_id','updated_at')})
             r={'id':jid,'fingerprint':fingerprint,'prompt_sha256':req['prompt_sha256'],'state':'QUEUED','account_id':None,'updated_at':time.time(),'stage':'QUEUED','send_boundary':False,'attempt':(old.get('attempt',1)+1 if old else 1),'history':history[-3:],'requested_account_id':req['account_id']};
             if 'output_contract' in req:r['output_contract']=req['output_contract']
+            if 'conversation_policy' in req:r['conversation_policy_sha256']=convo.digest(req['conversation_policy'])
             save(f,r);active.add(jid)
         def worker():
             slot=False;aid=None;send_started=False;bound=False;stage='SLOT_ACQUIRE'

@@ -83,6 +83,12 @@ def verify_receipt(r):
         if not isinstance(text,str) or sha(text.encode())!=r['output_sha256']:return False
         if r.get('response_source')=='CHAT_REFUSAL':
             return refusal(text) and 'native_artifact' not in r
+        if r.get('response_source')=='CHAT_REVIEW':
+            return (r.get('review_reason') in ('CLARIFICATION_UNRESOLVED','EXPECTED_FILE_NOT_FOUND')
+                    and 'native_artifact' not in r and not refusal(text)
+                    and isinstance(r.get('conversation_policy_sha256'),str)
+                    and bool(re.fullmatch(r'[a-f0-9]{64}',r['conversation_policy_sha256']))
+                    and 0<len(text.encode())<=LIMIT)
         a=r['native_artifact']
         if (r['response_source'] not in ('DIRECT_LINK','BROWSER_DOWNLOAD') or a['protocol']!=VERSION
             or a['filename']!=c['filename'] or a['format']!=c['format']
@@ -246,6 +252,15 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
     if sent != 'clicked':
         raise ValueError('ARTIFACT_SEND_UNCERTAIN')
     deadline=clock()+timeout; thread=''; signature=None; stable=clock(); next_progress=0; saw_text=False
+    review_reason=None; grace_used=False
+    def review(s,reason):
+        require_bound(s,thread,c)
+        if any(refusal(t) for t in s.get('prior_texts',[])+s.get('texts',[])):
+            raise ValueError('ARTIFACT_REFUSAL_BEFORE_REVIEW')
+        if s.get('cards') or s.get('links'):raise ValueError('ARTIFACT_REVIEW_FILE_CONFLICT')
+        text='\n'.join(s.get('texts',[]))
+        if not 0<len(text.encode())<=LIMIT:raise ValueError('ARTIFACT_REVIEW_TEXT')
+        return text,{'response_source':'CHAT_REVIEW','review_reason':reason}
     while clock()<deadline:
         sleep(.5)
         s=snapshot(engine,c,thread=thread)
@@ -276,11 +291,16 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
         if cards==1:
             progress(stage='ARTIFACT_DOWNLOAD')
             return finish_artifact(engine,c,thread,download(engine,c,thread),'BROWSER_DOWNLOAD')
-        if conversation is not None and not pending and clock()-stable>=15:
+        if conversation is not None and not pending and not review_reason and clock()-stable>=15:
             q=convo.question(texts)
             if q is not None:
                 reply=convo.reply(conversation,q,original,turns,seen)
-                if reply is None:raise ValueError('ARTIFACT_CLARIFICATION_REVIEW_REQUIRED')
+                if reply is None:
+                    # A late document may still arrive in this same leased page.
+                    # Do not send again; preserve the final response if none arrives.
+                    review_reason='CLARIFICATION_UNRESOLVED'
+                    progress(stage='CLARIFICATION_OBSERVE_ONLY')
+                    continue
                 # Recheck the exact active page immediately before durable progress/send.
                 now=snapshot(engine,c,thread=thread);require_bound(now,thread,c)
                 if now.get('texts')!=texts or now.get('cards') or now.get('links') or any(refusal(t) for t in now.get('prior_texts',[])+now.get('texts',[])):
@@ -293,4 +313,17 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
                 c['marker']=marker;pending=True;signature=None;stable=clock()
         # A non-refusal text bubble may precede a document by several minutes.
         # Observe only within the original bounded deadline; never resend.
+        if conversation is not None and not grace_used and texts and clock()+1>=deadline:
+            # One bounded extension, while the original account/page remains
+            # leased. This is observation only, never a new send.
+            grace_used=True;deadline+=120
+            progress(stage='ARTIFACT_LATE_OBSERVATION')
+            review_reason=review_reason or 'EXPECTED_FILE_NOT_FOUND'
+    if conversation is not None and thread and not pending:
+        s=snapshot(engine,c,thread=thread)
+        require_bound(s,thread,c)
+        refused=[t for t in s.get('prior_texts',[])+s.get('texts',[]) if refusal(t)]
+        if refused:return refused[-1],{'response_source':'CHAT_REFUSAL'}
+        if not s.get('cards') and not s.get('links') and s.get('texts') and clock()-stable>=4 and sig==(tuple(s['texts']),tuple(s.get('links',[])),s.get('cards',0),s.get('stop')):
+            return review(s,review_reason or 'EXPECTED_FILE_NOT_FOUND')
     raise ValueError('ARTIFACT_EXPECTED_FILE_NOT_FOUND' if saw_text else 'ARTIFACT_RESPONSE_TIMEOUT')
