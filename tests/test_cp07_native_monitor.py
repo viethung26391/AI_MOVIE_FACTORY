@@ -64,3 +64,16 @@ def test_refusal_exact_router(tmp_path):
     p=tmp_path/'hf16'/'P'/'unified_text_v1'/'T.json'
     r=link.load(p);r.update(state='REFUSED',refusal_job_id=q['id'],refusal_output_sha256='a'*64);link.save(p,r)
     assert rows(tmp_path,'P')[0]['semantic_state']=='REFUSED'
+
+
+def test_conversation_claims_visible_without_content(tmp_path):
+    from app.cp07_conversation_integration import VERSION
+    folder,q=fixture(tmp_path)
+    q['conversation_policy']={'protocol':VERSION,'facts':{'language':'Vietnamese'},'max_turns':3}
+    claim=link.load(folder/'request.json');claim['request']=q
+    claim['sha256']=digest({k:v for k,v in claim.items() if k!='sha256'});link.save(folder/'request.json',claim)
+    ident={'prior_marker':q['output_contract']['marker'],'turn':2,'question_id':'Q1','question_sha256':'a'*64,'fields':['language'],'facts_sha256':digest({'language':'Vietnamese'})}
+    turn=dict(ident,marker='HF16_NATIVE_'+digest(ident)[:32],reply_sha256='b'*64)
+    s=link.load(folder/'status.json');s.update(conversation_policy_version=VERSION,conversation_turns=[turn]);link.save(folder/'status.json',s)
+    r,_=text_monitor_rows(tmp_path,'P',[])
+    assert '1/2 (claim)' in r[0]['status'] and 'Vietnamese' not in str(r)

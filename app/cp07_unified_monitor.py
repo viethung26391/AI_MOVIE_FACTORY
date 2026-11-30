@@ -83,7 +83,7 @@ def table_rows(projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stal
         project,ai,source,r=item
         state=str(r[3]).removeprefix('[CŨ] ').split(' · ',1)[0].upper()
         if state in ('RUNNING','QUEUED','SUBMIT_PENDING','SEND_CLAIMED','WAITING_PROVIDER','SENT_CONFIRMED','PROCESSING','DOWNLOADING'):rank=0
-        elif state in ('FAILED','UNKNOWN','REFUSED') or any(x in str(r[3]) for x in ('REFUSED','INTEGRITY_ERROR','RECEIPT_CONFLICT','INVALID_JSON')):rank=1
+        elif state in ('FAILED','UNKNOWN','REFUSED') or any(x in str(r[3]) for x in ('REFUSED','INTEGRITY_ERROR','RECEIPT_CONFLICT','INVALID_JSON','RESPONSE_REVIEW_REQUIRED')):rank=1
         else:rank=2
         return (project!=pid,rank)
     # Stable order; no fabricated times, no cross-layer deduplication.

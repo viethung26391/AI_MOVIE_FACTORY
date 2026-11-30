@@ -30,6 +30,10 @@ def text_monitor_rows(home,pid,profiles):
         else:key='unknown'
         counts[key]+=1
         status=' · '.join(str(x) for x in (state,semantic if semantic!=state else None, r.get('stage') if r.get('native') and r.get('stage') not in (None,'—') else None) if x)
+        followups=r.get('conversation_followup_claims');max_turns=r.get('conversation_max_turns')
+        if type(followups) is int and type(max_turns) is int and 0<=followups<max_turns<=3:
+            status+=f' · Lượt bổ sung đã ghi nhận {followups}/{max_turns-1} (claim)'
+        if r.get('conversation_state')=='REVIEW_REQUIRED':status+=' · Cần xử lý phản hồi'
         # No raw creative content, gateway error body or keys in summary rows.
         rows.append({'id':r['id'],'shot_id':r['task'],'kind':'MUSE TEXT','status':status,'profile':label,
                      'elapsed':'—','queue':'—','attempt':r.get('attempt','—'),'media_path':'',

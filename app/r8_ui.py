@@ -47,7 +47,7 @@ class Workspace(QObject):
         self.shot_run=button(scope_row,'SẢN XUẤT SHOT ĐÃ CHỌN',lambda:self.choose_shot_scope(False),True)
         self.manage_muse_btn=button(scope_row,'QUẢN LÝ MUSE',lambda:self.st.safe(self.st.do_open_muse_dashboard))
         self.scope_summary=text(pv);pv.removeWidget(self.scope_summary);pv.insertWidget(3,self.scope_summary)
-        self.final=QWidget();fv=QVBoxLayout(self.final);text(fv,'03 · Xem và duyệt phim hoàn chỉnh').setObjectName('workspaceTitle');self.final_list=QListWidget();fv.addWidget(self.final_list,1);self.final_msg=text(fv);self.burn_check=QCheckBox('Xuất thêm MP4 có phụ đề gắn sẵn (theo ngôn ngữ dự án)');fv.addWidget(self.burn_check);self.burn_check.toggled.connect(self.set_burn);self.local_btn=button(fv,'DỰNG TỪ SHOT ĐÃ QC — KHÔNG GỌI GATEWAY',lambda:self.local_assemble(self.scope.currentData() or ''),True);self.repair_btn=button(fv,'KHÔI PHỤC / XUẤT LẠI THÀNH PHẨM (không gọi Muse)',self.repair_final);r=QHBoxLayout();fv.addLayout(r);self.play_btn=button(r,'Xem phim',self.play);self.approve_film=button(r,'DUYỆT PHIM',self.approve_final,True);self.open_folder=button(r,'Mở thư mục phim',self.folder);self.music_btn=button(fv,'PHỐI NHẠC NỀN — XUẤT MP4 NHÁP RIÊNG',self.music_export);self.final_list.currentItemChanged.connect(lambda *_:self.show_final())
+        self.final=QWidget();fv=QVBoxLayout(self.final);text(fv,'03 · Xem và duyệt phim hoàn chỉnh').setObjectName('workspaceTitle');self.final_list=QListWidget();fv.addWidget(self.final_list,1);self.final_msg=text(fv);self.burn_check=QCheckBox('Xuất thêm MP4 có phụ đề gắn sẵn (theo ngôn ngữ dự án)');fv.addWidget(self.burn_check);self.burn_check.toggled.connect(self.set_burn);self.local_btn=button(fv,'DỰNG TỪ SHOT ĐÃ QC — KHÔNG GỌI GATEWAY',lambda:self.local_assemble(self.scope.currentData() or ''),True);self.repair_btn=button(fv,'KHÔI PHỤC / XUẤT LẠI THÀNH PHẨM (không gọi Muse)',self.repair_final);r=QHBoxLayout();fv.addLayout(r);self.play_btn=button(r,'Xem phim',self.play);self.approve_film=button(r,'DUYỆT PHIM',self.approve_final,True);self.open_folder=button(r,'Mở thư mục phim',self.folder);self.music_btn=button(fv,'PHỐI NHẠC NỀN — XUẤT MP4 NHÁP RIÊNG',self.music_export);self.final_list.currentItemChanged.connect(lambda *_:self.show_final());button(fv,'Làm mới danh sách phim (không gọi AI)',lambda:self.st.safe(lambda:self.refresh(True)))
         self.timer=QTimer(st);self.timer.timeout.connect(self.periodic);self.timer.start(1800)
     def periodic(self):
         try:self.refresh();self.auto_tick()
@@ -61,7 +61,7 @@ class Workspace(QObject):
     def refresh(self,force=False):
         st=self.st;pid=st.pid;key=(pid,tuple(self._scopes(pid)))
         if key!=self.last_key:
-            self._films=None;self.last_key=key;self.refill(self.scope,list(key[1]));self.refill(self.master_scope,list(key[1]));self.last_gallery=None
+            self._films=None;self._preview_rows={};self._final_signature=None;self.last_key=key;self.refill(self.scope,list(key[1]));self.refill(self.master_scope,list(key[1]));self.last_gallery=None
         from .hf16_fix01k import live_status
         self.live_run_label.setText(live_status(self.home,pid,self.busy(),bool(self.stop and self.stop.is_set())))
         from .production_control import output_options
@@ -150,12 +150,24 @@ class Workspace(QObject):
         else:self.update_master_buttons()
         records=[(e,eng.verify_film(st.store,self.home,pid,e,check_hash=False,allow_settings_change=True)) for e in dict.fromkeys(s['episode_id'] for s in scenes)]
         films=tuple((e,r['path'],r.get('approved'),tuple(r.get('warnings',[]))) for e,r in records if r)
-        if films!=getattr(self,'_films',None):
-            self._films=films;old=self.final_list.currentItem().data(Qt.UserRole) if self.final_list.currentItem() else '';self.final_list.blockSignals(True);self.final_list.clear();idx=0
-            for i,(e,path,approved,warnings) in enumerate(films):
+        from .cp07_output_collector import current_preview_rows
+        preview_rows=current_preview_rows(self.home,pid,st.store.project(pid)['revision'],[s['episode_id'] for s in scenes])
+        self._preview_rows={r['episode']:r for r in preview_rows}
+        signature=(films,tuple((r['episode'],r['revision'],r['sha256'],r['has_notes'],r['path']) for r in preview_rows))
+        if signature!=getattr(self,'_final_signature',None):
+            self._films=films;self._final_signature=signature
+            old=self.final_list.currentItem().data(Qt.UserRole) if self.final_list.currentItem() else ''
+            self.final_list.blockSignals(True);self.final_list.clear();idx=0
+            # CP07 previews remain separate from the legacy approval registry.
+            for row in preview_rows:
+                e=row['episode'];key='CP07:'+e
+                li=QListWidgetItem(e+' · CP07 bản xem nội bộ'+(' · Có NOTE' if row['has_notes'] else '')+' · Kiểm định khi mở')
+                li.setData(Qt.UserRole,key);self.final_list.addItem(li)
+                if key==old:idx=self.final_list.count()-1
+            for e,path,approved,warnings in films:
                 li=QListWidgetItem(e+' · '+('Đã duyệt' if approved else 'Chờ duyệt phim')+(' · Cần kiểm tra thành phẩm' if warnings else ''));li.setData(Qt.UserRole,e);self.final_list.addItem(li)
-                if e==old:idx=i
-            self.final_list.setCurrentRow(idx if films else -1);self.final_list.blockSignals(False)
+                if e==old:idx=self.final_list.count()-1
+            self.final_list.setCurrentRow(idx if self.final_list.count() else -1);self.final_list.blockSignals(False)
         self.show_final()
     def export_quick(self):
         def act():
@@ -497,10 +509,22 @@ class Workspace(QObject):
         if state.get('status') in RESUMABLE and state.get('mode') in ('master','film'):self.start(state['mode'],state['episode'],resume=True,shot_ids=state.get('shot_ids'))
         elif auto.get('enabled') and auto.get('phase') in ('master','film','advance','hold','review','running_master','running_film'):
             if self.st.confirm('Khôi phục AUTO của dự án này? Tool đối chiếu Job cũ trước khi gửi mới.'):self.set_auto(pid,'advance' if pro_master.all_ready(self.st.store,pid) else 'master')
+    def selected_preview(self):
+        i=self.final_list.currentItem();key=i.data(Qt.UserRole) if i else None
+        return getattr(self,'_preview_rows',{}).get(key[5:]) if isinstance(key,str) and key.startswith('CP07:') else None
     def current_film(self,check=False):
         i=self.final_list.currentItem()
-        return eng.verify_film(self.st.store,self.home,self.st.pid,i.data(Qt.UserRole),check_hash=check,allow_settings_change=True) if i else None
+        if not i or self.selected_preview():return None
+        key=i.data(Qt.UserRole)
+        if not isinstance(key,str) or key.startswith('CP07:'):return None
+        return eng.verify_film(self.st.store,self.home,self.st.pid,key,check_hash=check,allow_settings_change=True)
     def show_final(self):
+        preview=self.selected_preview()
+        if preview:
+            self.music_btn.setEnabled(False);self.repair_btn.setEnabled(False);self.approve_film.setEnabled(False)
+            self.play_btn.setEnabled(not self.busy());self.open_folder.setEnabled(not self.busy())
+            self.final_msg.setText('CP07 · Bản xem nội bộ, chưa duyệt phát hành.\\nMP4 nguồn: '+preview['path']+'\\nTool kiểm tra lại revision, hash và chọn bản phối hợp lệ khi mở.')
+            return
         r=self.current_film();ok=bool(r)
         self.music_btn.setEnabled(ok and not self.busy());self.play_btn.setEnabled(ok);self.open_folder.setEnabled(ok);self.repair_btn.setEnabled(ok and not self.busy());self.approve_film.setEnabled(ok and not self.busy() and not r.get('approved') and not r.get('warnings') and r.get('subtitles_setting')==self.st.store.project(self.st.pid)['subtitles'] if ok else False)
         self.final_msg.setText(('MP4: '+Path(r['path']).name+'\n'+('Đã duyệt' if r.get('approved') else 'Chưa duyệt nghệ thuật. Hãy xem/nghe toàn bộ phim.')+'\n'+('\n'.join(r.get('warnings',[])))) if r else 'Chưa có phim hoàn chỉnh trong dự án.')
@@ -553,11 +577,23 @@ class Workspace(QObject):
                         local.close()
             self.launch_worker(work,review=True)
         self.st.safe(act)
+    def open_cp07_delivery(self,folder=False):
+        def act():
+            from .cp07_output_collector import open_current_preview
+            row=self.selected_preview()
+            if not row or self.busy():return
+            delivery=open_current_preview(self.st.store,self.home,self.st.require_pid(),row['episode'],row['revision'],row['sha256'])
+            path=delivery['primary']['path']
+            self.final_msg.setText('MP4 đã xác minh: '+path+'\\n'+delivery['state']+' · Chưa duyệt phát hành\\n'+' · '.join(delivery['notes']))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent) if folder else path))
+        self.st.safe(act)
     def play(self):
-        r=self.current_film()
+        if self.selected_preview():self.open_cp07_delivery();return
+        r=self.current_film(check=True)
         if r:QDesktopServices.openUrl(QUrl.fromLocalFile(r['path']))
     def folder(self):
-        r=self.current_film()
+        if self.selected_preview():self.open_cp07_delivery(folder=True);return
+        r=self.current_film(check=True)
         if r:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(r['path']).parent)))
     def approve_final(self):
         def act():

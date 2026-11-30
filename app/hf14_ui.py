@@ -189,34 +189,65 @@ class Flow(QWidget):
             if go==0:self.st.workspace_groups[0].setCurrentIndex(2)
     def refresh(self):
         st=self.st;pid=st.pid;ws=st.r8
-        if not pid:self.tree.clear();self.summary.setText('Chưa có dự án');return
+        if not pid:self.key=None;self.tree.clear();self.summary.setText('Chưa có dự án');return
         p=st.store.project(pid);sc=st.store.scenes(pid);sh=st.store.shots(pid);jobs=st.store.jobs(pid);slots=native.rows(st.store,pid)
-        k=(pid,p['revision'],tuple((s['slot_id'],s['selected_asset_id']) for s in slots),tuple((j['id'],j['status']) for j in jobs),tuple((s['id'],s['status']) for s in sh),ws.master_msg.text(),policy.script_approval(st.store,pid),getattr(ws,'_films',None))
+        from .production_control import identity
+        from .cp07_scene_pool import dispatch_view
+        from .hf16_shot_scope import history_states
+        from .r8_engine import read_json,checkpoint
+        approval=policy.script_approval(st.store,pid)
+        state=read_json(checkpoint(st.store.path.parent,pid))
+        if state.get('project_id')!=pid:state={}
+        dispatch=dispatch_view(sc,sh,slots,jobs)
+        directions=history_states(st.store.path.parent,pid)
+        who={j['id']:identity(st.store,j['id'])['profile_label'] for j in jobs}
+        k=(pid,p['revision'],tuple((s['slot_id'],s['selected_asset_id']) for s in slots),tuple((j['id'],j['status'],who[j['id']]) for j in jobs),tuple((s['id'],s['status']) for s in sh),ws.master_msg.text(),ws.production_msg.text(),approval,getattr(ws,'_films',None),getattr(ws,'_final_signature',None),directions,state.get('updated_at'))
         if self.key==k:return
         self.key=k;self.tree.clear();self.summary.setText(p['title']+' · '+str(p['target_sec'])+' giây/tập · '+ws.production_msg.text())
         def stage(name,state,go):
             t=QTreeWidgetItem(self.tree,[name,state]);t.setData(0,Qt.UserRole,go);return t
         stage('01 · Ý tưởng','Đã tạo dự án',0)
-        stage('02 · Kịch bản',('Đã duyệt nội dung' if k[-2] else 'Đã có cấu trúc; chưa duyệt HF14') if sc else 'Chưa có',0)
+        stage('02 · Kịch bản',('Đã duyệt nội dung' if approval else 'Đã có cấu trúc; chưa duyệt HF14') if sc else 'Chưa có',0)
         masters=[s for s in slots if asset_reuse.is_master(s) or pro_master.is_sheet(s)]
         t=stage('03 · Master',f'{sum(bool(s["selected_asset_id"]) for s in masters)}/{len(masters)} đã khóa · không phải QC nghệ thuật',1)
         by_target={}
-        for j in jobs:by_target.setdefault(j['shot_id'],j)
+        for j in jobs:by_target.setdefault(j['shot_id'],[]).append(j)
+        def job_status(target):
+            group=by_target.get(target,[])
+            if not group:return 'Chờ'
+            from .r8_engine import ACTIVE
+            active=[j for j in group if j['status'].lower() in ACTIVE]
+            visible=active if active else group[:1]
+            return ' | '.join(j['status']+' · '+who[j['id']] for j in visible[:3])
         for s in masters:
-            o=asset_reuse.owner(st.store,pid,s['owner_type'],s['owner_id']);name=o['name'] if o else s['owner_id'];j=by_target.get(s['slot_id']);q='Đã khóa' if s['selected_asset_id'] else (j['status'] if j else 'Chờ')
+            o=asset_reuse.owner(st.store,pid,s['owner_type'],s['owner_id']);name=o['name'] if o else s['owner_id'];q='Đã khóa' if s['selected_asset_id'] else job_status(s['slot_id'])
             QTreeWidgetItem(t,[name+' / '+pro_master.LABELS.get(s['role'],s['role']),q])
         others=[s for s in slots if not asset_reuse.is_master(s) and not pro_master.is_sheet(s)]
         stage('04 · Storyboard / Keyframe',f'{sum(bool(s["selected_asset_id"]) for s in others)}/{len(others)} slot đã chọn',2)
         t=stage('05 · Sản xuất video / QC',f'{sum(s["status"]=="QC_PASS" for s in sh)}/{len(sh)} Shot QC kỹ thuật',2)
-        for ep in dict.fromkeys(s['episode_id'] for s in sc):
-            e=QTreeWidgetItem(t,[ep,'']);
-            for scene in (s for s in sc if s['episode_id']==ep):
-                r=QTreeWidgetItem(e,[scene['id'],'']);
-                for shot in (s for s in sh if s['scene_id']==scene['id']):
-                    QTreeWidgetItem(r,[shot['id'],shot['status']+' · '+by_target.get(shot['id'],{}).get('status','')])
-        stage('06 · Cinema Editor','Cắt/dựng cục bộ · chỉ đạo AI thủ công',7)
-        stage('07 · Music & Audio','Phối nhạc cục bộ · API nhạc chưa xác minh',7)
-        stage('08 · Final Review',f'{len(getattr(ws,"_films",[]) or [])} bản phim trong danh sách',3)
+        from collections import defaultdict
+        by_ep=defaultdict(list);by_scene=defaultdict(list)
+        for scene in sc:by_ep[scene['episode_id']].append(scene)
+        for shot in sh:by_scene[shot['scene_id']].append(shot)
+        slots_by_shot=defaultdict(list)
+        for slot in others:
+            if slot['owner_type']=='keyframe':slots_by_shot[slot['owner_id']].append(slot)
+        stats={r['scene_id']:r for r in dispatch['scenes']}
+        for ep,scenes in by_ep.items():
+            e=QTreeWidgetItem(t,[ep,'Scene: '+str(len(scenes))])
+            for scene in scenes:
+                d=stats[scene['id']]
+                r=QTreeWidgetItem(e,[scene['id']+' · '+scene['title'],f"QC {d['qc_pass']}/{d['shots']} · video chờ/đang xử lý {d['video_active']} · chưa rõ {d['unknown_video']} · ảnh đang chờ {d['image_active']}"])
+                for shot in by_scene[scene['id']]:
+                    sid=shot['id'];q=' · Direction lịch sử: '+directions.get(sid,'CHƯA GHI NHẬN')
+                    sr=QTreeWidgetItem(r,[sid,shot['status']+q+' · '+job_status(sid)])
+                    for slot in slots_by_shot.get(sid,[]):
+                        QTreeWidgetItem(sr,[slot['role']+' · '+slot['slot_id'],'Đã chọn' if slot['selected_asset_id'] else job_status(slot['slot_id'])])
+        stage('06 · Cinema Editor','Script-first · QC/EDL theo bằng chứng',7)
+        stage('07 · Music & Audio','Xem bản phối và NOTE đã ghi nhận; không suy ra quyền phát hành',7)
+        t=stage('08 · Final Review',f'{len(getattr(ws,"_films",[]) or [])} phim registry cũ · {len(getattr(ws,"_preview_rows",{}))} CP07 bản xem nội bộ',3)
+        for ep,row in getattr(ws,'_preview_rows',{}).items():
+            QTreeWidgetItem(t,[ep+' · MP4 CP07','Có NOTE · kiểm định khi mở' if row['has_notes'] else 'Ứng viên · kiểm định khi mở'])
         self.tree.expandToDepth(0)
 
 def open_drafts(st):

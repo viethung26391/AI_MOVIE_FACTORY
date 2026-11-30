@@ -73,3 +73,22 @@ def test_gui_gateway_pane(tmp_path,monkeypatch):
     assert pane.table.rowCount()==2 and pane.table.item(0,0).text()=='Muse 4'
     assert '1/2 lease bận' in pane.summary.text() and pane.jobs.rowCount()==1
     pane.close()
+
+
+def test_native_claim_is_observed_by_exact_id(tmp_path):
+    from test_cp07_native_monitor import fixture
+    folder,q=fixture(tmp_path,'P','RUNNING')
+    fixture(tmp_path,'OTHER','RUNNING')
+    rows,_,_=known_jobs(tmp_path,['P'])
+    assert len(rows)==1 and rows[0]['id']==q['id'] and rows[0]['sha256']==q['prompt_sha256']
+    class NativeGateway(Gateway):
+        def _request(self,method,path,**kw):
+            if path.endswith('/health'):return super()._request(method,path,**kw)
+            assert method=='GET' and path.endswith(q['id'])
+            self.calls.append(path)
+            return {'id':q['id'],'prompt_sha256':q['prompt_sha256'],'state':'RUNNING','account_id':'A','stage':'CLARIFICATION_SEND_BOUNDARY'}
+    g=NativeGateway();snap=gateway_snapshot(g,tmp_path,['P'])
+    assert len(g.calls)==2 and snap['jobs'][0]['id']==q['id']
+    assert account_rows(snap,[])[0]['task'].startswith('SCREENPLAY')
+    claim=link.load(folder/'request.json');claim['request']['prompt']='changed';link.save(folder/'request.json',claim)
+    assert known_jobs(tmp_path,['P'])[0]==[]

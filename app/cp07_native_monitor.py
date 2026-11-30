@@ -40,7 +40,7 @@ def one(folder,router):
     if (c!=expected or q.get('account_id') is not None or link.sha(q['prompt'].encode())!=q['prompt_sha256']
         or q['id']!=digest({'version':VERSION,'identity':ident,'prompt_sha256':q['prompt_sha256']})):
         raise ValueError('NATIVE_MONITOR_REQUEST')
-    row={'id':q['id'],'task':task,'state':'SUBMIT_PENDING','semantic_state':None,'account_id':None,
+    row={'id':q['id'],'prompt_sha256':q['prompt_sha256'],'task':task,'state':'SUBMIT_PENDING','semantic_state':None,'account_id':None,
          'stage':None,'native':True,'router_task_id':tid,'router_state':route['state'],
          'updated_at':(folder/'request.json').stat().st_mtime}
     p=folder/'status.json'

@@ -224,3 +224,44 @@ def film_delivery(home,pid,ep,revision,rec,*,music_requested=False,burn=False):
           'state':'INTERNAL_PREVIEW_WITH_NOTES' if notes or warnings else 'INTERNAL_PREVIEW_READY',
           'approval':'NOT_GRANTED','rights':'INTERNAL_PREVIEW_ONLY'}
     return dict(body,sha256=digest(body))
+
+
+def current_preview_rows(home,pid,revision,episodes):
+    """Lightweight list of current-revision CP06 candidates, not verification.
+    Never hash or probe MP4 on the periodic GUI thread.
+    """
+    home=Path(home).resolve();pid=require_id(pid)
+    if type(revision) is not int or revision<0:return []
+    out=[]
+    for ep in dict.fromkeys(episodes):
+        ep=require_id(ep)
+        ref=home/'fix01j'/pid/'edit'/ep/str(revision)/'draft_ref.json'
+        try:
+            if ref.resolve()!=ref or not ref.is_file() or not 0<ref.stat().st_size<=32_000_000:continue
+            rec=link.load(ref)
+            if (rec.get('project_id'),rec.get('episode'),rec.get('revision'))!=(pid,ep,revision) or rec.get('editorial_engine')!='SCRIPT_FIRST_FINAL_EDITOR_V1':continue
+            p=Path(rec['picture'])
+            if p.resolve()!=p or home/'hf12'/pid/'drafts'/ep not in p.parents or p.suffix.lower()!='.mp4' or not p.is_file():continue
+            out.append({'episode':ep,'revision':revision,'path':str(p),'sha256':rec['sha256'],
+                        'state':'CANDIDATE_VERIFY_ON_OPEN','has_notes':bool(rec.get('warnings') or rec.get('p1_notes') or rec.get('completion')!='DRAFT_REVIEWED')})
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):continue
+    return out
+
+def open_current_preview(store,home,pid,ep,revision,expected_sha):
+    """Recheck current project and exact candidate before opening any file."""
+    from .hf16_fix01j import settings
+    home=Path(home).resolve();pid=require_id(pid);ep=require_id(ep)
+    project=store.project(pid)
+    if Path(store.path).resolve().parent!=home or not project or project['revision']!=revision:
+        raise RouteError('FILM_DELIVERY_CURRENT_REVISION_CHANGED')
+    if ep not in {s['episode_id'] for s in store.scenes(pid)}:raise RouteError('FILM_DELIVERY_EPISODE_SCOPE')
+    ref=home/'fix01j'/pid/'edit'/ep/str(revision)/'draft_ref.json'
+    if ref.resolve()!=ref or not ref.is_file() or not 0<ref.stat().st_size<=32_000_000:raise RouteError('FILM_DELIVERY_DRAFT_CHANGED')
+    rec=link.load(ref)
+    if rec.get('sha256')!=expected_sha:raise RouteError('FILM_DELIVERY_DRAFT_CHANGED')
+    cfg=settings(home,pid)
+    mix_ref=home/'hf16'/pid/'post_pilot'/expected_sha/'mix_ref.json'
+    if not isinstance(expected_sha,str) or not link.SHA.fullmatch(expected_sha):raise RouteError('FILM_DELIVERY_ARTIFACT_HASH')
+    delivery=film_delivery(home,pid,ep,revision,rec,music_requested=cfg['cp07_auto_music_preview'] or mix_ref.is_file(),burn=cfg['burn_subtitles'])
+    if store.project(pid)['revision']!=revision or link.load(ref)!=rec:raise RouteError('FILM_DELIVERY_DRAFT_CHANGED')
+    return delivery

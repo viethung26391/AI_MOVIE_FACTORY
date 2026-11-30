@@ -632,7 +632,7 @@ class Shell(QWidget):
             from .progress import project_milestones
             m=project_milestones(st.store,pid);self.detail.setText(f'{p["style"]} · {p["aspect"]} · {p["target_sec"]}s/tập\n'+m['detail']);self.progress.setValue(m['percent'] or 0);self.progress.setFormat(m['detail'])
         else:self.detail.setText('Tạo phim mới để bắt đầu');self.progress.setValue(0);self.progress.setFormat('Chưa có dữ liệu')
-        self.pipeline.setText(f'Kịch bản: {len(sc)} Scene\nShot: {len(sh)}\nQC: {sum(s["status"]=="QC_PASS" for s in sh)} đạt kỹ thuật / duyệt\nMedia AI: phân tích MP4, nhạc, Vision chưa nghiệm thu')
+        self.pipeline.setText(f'Kịch bản: {len(sc)} Scene\nShot: {len(sh)}\nQC: {sum(s["status"]=="QC_PASS" for s in sh)} đạt kỹ thuật / duyệt\nMedia AI: xem kết quả từng Job / QC; không suy ra từ cấu hình')
         control=st.gateway_control;health=control.status.text()+'\n'+control.muse_status.text();self.health.setText(health);self.system_health.setText(health);self.live_health.setText(health+'\n'+__import__('app.hf16_fix01k',fromlist=['live_status']).live_status(st.store.path.parent,pid,st.r8.busy(),bool(st.r8.stop and st.r8.stop.is_set())));self.nav_status.setText('GPT / Muse · Xem trạng thái tại Hệ thống')
         key=(pid,tuple((x['id'],x['revision'],x['title']) for x in projects),st.store.db.total_changes,st.store.db.execute('PRAGMA data_version').fetchone()[0])
         if key!=self.signature:
@@ -693,7 +693,7 @@ class Shell(QWidget):
                         id=x['id'],provider='MUSE'))
                 for j in st.store.jobs(project_id)[:50]:
                     other.append(dict(project=project_id,kind=j['kind']+' · '+j['shot_id'],
-                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='UNASSIGNED'))
+                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='MUSE'))
             rows=table_rows(projects,pid,all_projects,provider,self.gpt_jobs_poll.snapshot,self.gpt_jobs_poll.stale,
                 data,self.unified_poll.stale,other)
             sig=(pid,tuple(rows))

@@ -34,6 +34,22 @@ def known_jobs(home,project_ids,*,scan_limit=3000,limit=8):
                             if ent.is_dir(follow_symlinks=False):
                                 if ent.name not in ('unified_text_v1','revision_intents','research_acquisition'):stack.append(Path(ent.path))
                                 continue
+                            if (ent.name=='request.json' and folder.parent==home/'hf16'/pid/'native_text_v1'
+                                and ent.is_file(follow_symlinks=False)):
+                                try:
+                                    from .cp07_native_monitor import one,load
+                                    status=folder/'status.json'
+                                    if status.exists() and load(status,64_000).get('state') not in PENDING:continue
+                                    r=one(folder,home/'hf16'/pid/'unified_text_v1')
+                                    if r['state'] not in PENDING or r.get('semantic_state') in ('RECEIPT_CONFLICT','CONVERSATION_RECEIPT_CONFLICT'):continue
+                                    if not HEX.fullmatch(r['id']) or not HEX.fullmatch(r['prompt_sha256']):raise ValueError('NATIVE_LOOKUP_ID')
+                                    key=('TEXT',r['id'])
+                                    row={'id':r['id'],'kind':'TEXT','task':r['task'],'project_id':pid,'sha256':r['prompt_sha256'],'mtime':r['updated_at']}
+                                    if key in candidates and (candidates[key]['sha256']!=row['sha256'] or candidates[key]['project_id']!=pid):
+                                        candidates[key]['conflict']=True
+                                    elif key not in candidates or (not candidates[key].get('conflict') and row['mtime']>candidates[key]['mtime']):candidates[key]=row
+                                except (OSError,ValueError,TypeError,KeyError,AttributeError):invalid+=1
+                                continue
                             if not ent.name.endswith('.json') or not HEX.fullmatch(ent.name[:-5]) or not ent.is_file(follow_symlinks=False):continue
                             try:
                                 st=ent.stat(follow_symlinks=False)
