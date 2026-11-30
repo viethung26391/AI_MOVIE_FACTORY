@@ -21,8 +21,14 @@ def bind_direction(folder, ctx, rows, bridge):
         return
     binding = bridge.binding(ctx)
     if marker.exists():
-        if link.load(marker) != binding:
-            raise RouteError('DIRECTION_POLICY_CHANGED_RECONCILE')
+        old=link.load(marker)
+        if old!=binding:
+            from .cp07_series_direction import completed_binding_matches
+            if not (rows and rows[-1]['state']=='PASS' and completed_binding_matches(old,binding)):
+                raise RouteError('DIRECTION_POLICY_CHANGED_RECONCILE')
+            # Keep original evidence binding and response intact. Only reuse
+            # a completed plan with identical creative projection/Shot lock.
+            # Never authorize a new send under a changed source.
     else:
         if rows:
             raise RouteError('LEGACY_DIRECTION_HISTORY_REQUIRES_RECONCILIATION')

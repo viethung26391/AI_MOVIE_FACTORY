@@ -100,7 +100,8 @@ class Engine:
             runtime=authorize_production(store,pid,production_runtime,mode)
             if mode=='film':
                 if not allow_refs:raise ValueError('CP07_REQUIRES_MUSE_MEDIA_QC')
-                direction_gpt=runtime.direction();post_endpoint=runtime.post()
+                direction_gpt=runtime.production_direction(store) if getattr(runtime,'studio_intelligence',False) else runtime.direction();post_endpoint=runtime.post()
+            if getattr(runtime,'studio_intelligence',False):strict_scene_pool=True
         elif production_runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
         self.production_runtime=production_runtime
         if type(strict_scene_pool) is not bool or (strict_scene_pool and not autonomous):raise ValueError('SCENE_POOL_REQUIRES_AUTONOMOUS')
@@ -518,6 +519,15 @@ class Engine:
         if self.direction_gpt is None:return None
         from . import hf16_direction as hd
         ctx=hd.context_for(self.store,self.pid,sh);hd.require_production_boundary(ctx);key=ctx['input_sha256'];self.direction_contexts[sh['id']]=ctx
+        if key in self.direction_cache and getattr(self.production_runtime,'studio_intelligence',False):
+            # Existing completed journal owns provenance; validate planned
+            # identity on reuse rather than bypassing with the memory cache.
+            from .cp07_direction_bridge import bind_direction
+            journal=hd.DirectionJournal(self.home)
+            folder=journal.root/self.pid/sh['id']/key
+            from filelock import FileLock
+            with FileLock(str(folder/'direction.lock'),timeout=0):
+                bind_direction(folder,ctx,journal.rows(key),self.direction_gpt)
         if key not in self.direction_cache:
             journal=hd.DirectionJournal(self.home)
             rows=journal.rows(key)

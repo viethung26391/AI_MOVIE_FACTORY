@@ -4,7 +4,7 @@ Existing FIX02 owners retain their exact legacy direct contract; never silently
 migrate a project's owner, model or provider. No paid probe in the dialog.
 """
 from pathlib import Path
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QLineEdit,QSpinBox,QDialogButtonBox
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QLineEdit,QSpinBox,QDialogButtonBox,QCheckBox
 from .cp07_production_policy import normalize,STRATEGIES
 from .hf16_ai_router import MULTI_MODES,production_allowlist,MuseText,UsageLimit
 from .hf15_auto import GPTTransport
@@ -26,13 +26,16 @@ def gpt_ready(t):
     try:return bool(t.check())
     except UsageLimit:return False  # exact existing gateway's pre-send limit gate
 
-def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=None):
+def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=None,studio_intelligence=False):
     """Same runtime factory used by launch; never chooses an unselected model."""
     policy=normalize(**policy)
     providers=set(policy['enabled_providers']);direct=providers&DIRECT
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
     if set(models)!=direct or any(not isinstance(m,str) or not m.strip() for m in models.values()):
         raise RouteError('CP07_CHOOSE_SAVED_API_MODEL')
+    if type(studio_intelligence) is not bool:raise RouteError('STUDIO_INTELLIGENCE_CONFIG')
+    if previous is not None and previous.get('studio_intelligence',False)!=studio_intelligence:
+        raise RouteError('STUDIO_INTELLIGENCE_OWNER_CHANGED')
     legacy=legacy_direct(previous)
     if bool(legacy_values)!=bool(legacy) or (legacy and legacy!=direct):
         raise RouteError('CP07_LEGACY_CONNECTION_SCOPE')
@@ -47,7 +50,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
     if not legacy:
-        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models)
+        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence)
     # Only a previously bound FIX02 direct owner may use this compatibility
     # path. Exact owner comparison is still required before use by launch.
     output=legacy_values['output']
@@ -61,7 +64,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GeminiTextAdapter(home,pid,model=m,policy=policy['mode'],enabled_providers=providers,
               transport=GeminiHttpTransport(legacy_values['GEMINI'],max_output_tokens=output))
         add('GEMINI',t,{'model':m,'output':output},lambda:True)
-    return RuntimeEndpoints(home,pid,policy,cfg)
+    return RuntimeEndpoints(home,pid,policy,cfg,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence)
 
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
@@ -82,6 +85,11 @@ def launch(panel,*,resume=False,bind_only=False):
     for p in ('CLAUDE','GEMINI'):
         w=QComboBox();w.setObjectName('cp07Model'+p);models[p]=w;form.addRow(p.title()+' model',w)
     status=QLabel();status.setWordWrap(True);form.addRow('API Pool',status)
+    intelligence=QCheckBox('Smart Intelligence · thử nghiệm (Series Memory + Muse Pool)')
+    intelligence.setObjectName('cp07SmartIntelligence')
+    intelligence.setChecked(bool(previous and previous.get('studio_intelligence',False)))
+    intelligence.setEnabled(previous is None)
+    form.addRow('Sản xuất',intelligence)
     keys={};base=None;output=None
     if legacy:
         for p in sorted(legacy):
@@ -152,7 +160,7 @@ def launch(panel,*,resume=False,bind_only=False):
     if legacy:
         values={p:w.text() for p,w in keys.items()};values.update(output=output.value(),base=base.text().strip() if base is not None else None)
         for w in keys.values():w.clear()
-    runtime=assemble_runtime(panel,home,pid,policy,chosen_models,previous=previous,legacy_values=values)
+    runtime=assemble_runtime(panel,home,pid,policy,chosen_models,previous=previous,legacy_values=values,studio_intelligence=intelligence.isChecked())
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
     if previous:bound_runtime(home,pid,runtime)
     if bind_only:

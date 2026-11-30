@@ -15,7 +15,7 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -28,6 +28,9 @@ class RuntimeEndpoints:
             raise RouteError('RUNTIME_SELECTED_CONNECTIONS_REQUIRED')
         if type(shared_muse_health) is not bool:raise RouteError('SHARED_MUSE_HEALTH_CONFIG')
         if shared_muse_health and 'MUSE' not in connections:raise RouteError('SHARED_MUSE_CONNECTION_REQUIRED')
+        if type(studio_intelligence) is not bool or (studio_intelligence and not shared_muse_health):
+            raise RouteError('STUDIO_INTELLIGENCE_CONFIG')
+        self.studio_intelligence=studio_intelligence
         self.endpoints={};self.muse_transport=None;self.muse_health=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
@@ -89,7 +92,7 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
@@ -99,12 +102,12 @@ class RuntimeEndpoints:
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
         if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health)
+        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence)
 
     def envelope(self,provider):
         def build(task,ctx,instruction):
@@ -134,6 +137,12 @@ class RuntimeEndpoints:
     def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
         return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())
+    def production_direction(self,store):
+        if not self.studio_intelligence:return self.direction()
+        from .cp07_series_direction import SeriesDirection
+        if Path(store.path).resolve().parent!=self.home:raise RouteError('STUDIO_INTELLIGENCE_DB_SCOPE')
+        return self.direction(series=SeriesDirection(self.home,store.path,self.pid,
+            automatic_partition=True,allow_completed_progress_reuse=True))
     def doctor(self):
         from .cp07_script_doctor_bridge import ScriptDoctorEndpoint
         return ScriptDoctorEndpoint(self.home,self.pid,self.endpoints,**self.args())

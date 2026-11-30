@@ -32,6 +32,7 @@ def read_owner(home,pid):
     body={k:v for k,v in rec.items() if k!='sha256'}
     if rec.get('schema')!='CP07_STUDIO_CANDIDATE_V1' or rec.get('project_id')!=pid or digest(body)!=rec.get('sha256'):
         raise RouteError('CP07_CANDIDATE_OWNER_INTEGRITY')
+    if type(rec.get('studio_intelligence',False)) is not bool:raise RouteError('STUDIO_INTELLIGENCE_OWNER_INVALID')
     if normalize(**rec['policy'])!=rec['policy']:raise RouteError('CP07_CANDIDATE_POLICY_INVALID')
     if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
     return rec
@@ -60,6 +61,10 @@ def connection_snapshot(runtime):
     return {p:{'connection_id':e.connection_id,'model_id':e.model_id} for p,e in runtime.endpoints.items()}
 
 
+def check_intelligence_owner(owner,runtime):
+    if owner.get('studio_intelligence',False)!=getattr(runtime,'studio_intelligence',False):
+        raise RouteError('STUDIO_INTELLIGENCE_OWNER_CHANGED')
+
 def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True):
     home=Path(store.path.parent).resolve();require_id(pid)
     if runtime.home!=home or runtime.pid!=pid:raise RouteError('CP07_STUDIO_SCOPE_MISMATCH')
@@ -68,6 +73,7 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
     with FileLock(str(home/'r8_production.lock'),timeout=0), FileLock(str(path)+'.lock',timeout=0):
         if resume:
             owner=read_owner(home,pid)
+            check_intelligence_owner(owner,runtime)
             if owner['policy']!=runtime.policy or owner['connections']!=connection_snapshot(runtime):
                 raise RouteError('CP07_CANDIDATE_CONNECTION_OR_POLICY_CHANGED')
             if not current.is_file():raise RouteError('CP07_CANDIDATE_EXPORT_INCOMPLETE_NO_RESEND')
@@ -85,6 +91,7 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             body={'schema':'CP07_STUDIO_CANDIDATE_V1','project_id':pid,'request_id':rid,
                   'policy':runtime.policy,'connections':connection_snapshot(runtime),'legacy':legacy_snapshot(home,pid),
                   'auto_fact_repair':auto_fact_repair is True}
+            if getattr(runtime,'studio_intelligence',False):body['studio_intelligence']=True
             owner=dict(body,sha256=digest(body));link.save(path,owner)
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)
@@ -145,6 +152,7 @@ def bound_runtime(home,pid,runtime):
         raise RouteError('CP07_RUNTIME_SESSION_REQUIRED · Mở CP07 · Kết nối lại AI cho dự án.')
     if runtime.home!=Path(home).resolve() or runtime.pid!=pid or runtime.policy!=owner['policy'] or connection_snapshot(runtime)!=owner['connections']:
         raise RouteError('CP07_CANDIDATE_CONNECTION_OR_POLICY_CHANGED')
+    check_intelligence_owner(owner,runtime)
     return runtime
 
 

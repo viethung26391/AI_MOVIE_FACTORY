@@ -369,7 +369,8 @@ class Workspace(QObject):
     def direction_client(self,pid):
         from .cp07_studio_candidate import owner_path,authorize_production
         if owner_path(self.home,pid).exists():
-            return authorize_production(self.st.store,pid,self.st.gpt_panel.cp07_sessions.get(pid),'film').direction()
+            runtime=authorize_production(self.st.store,pid,self.st.gpt_panel.cp07_sessions.get(pid),'film')
+            return runtime.production_direction(self.st.store) if getattr(runtime,'studio_intelligence',False) else runtime.direction()
         from .hf16_ai_router import from_studio
         return from_studio(self.st,pid,self.home/'hf16'/pid)
     def test_direction(self):

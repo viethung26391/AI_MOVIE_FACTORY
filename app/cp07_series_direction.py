@@ -14,7 +14,7 @@ from .storage import re_episode
 class SeriesDirection:
     def __init__(self,home,db_path,pid,*,required_episodes=(),limit=400000,
                  optional_bytes=128000,skill_reserve_bytes=32000,include_local_evidence=True,
-                 automatic_partition=False,max_parallel_parts=1):
+                 automatic_partition=False,max_parallel_parts=1,allow_completed_progress_reuse=False):
         self.home=Path(home).resolve();self.db_path=Path(db_path).resolve();self.pid=require_id(pid)
         require(self.db_path.is_file(),'SERIES_DIRECTION_DB_MISSING')
         require(isinstance(required_episodes,(list,tuple)) and all(isinstance(x,str) and re_episode(x) for x in required_episodes),'SERIES_DIRECTION_DEPENDENCIES')
@@ -28,6 +28,8 @@ class SeriesDirection:
         self.automatic_partition=automatic_partition
         require(type(max_parallel_parts) is int and 1<=max_parallel_parts<=10,'SERIES_PARALLEL_LIMIT')
         self.max_parallel_parts=max_parallel_parts
+        require(type(allow_completed_progress_reuse) is bool,'SERIES_DIRECTION_CONFIG')
+        self.allow_completed_progress_reuse=allow_completed_progress_reuse
 
     def _source(self,ctx):
         require(ctx['project_id']==self.pid,'SERIES_DIRECTION_PROJECT')
@@ -64,6 +66,9 @@ class SeriesDirection:
                  'limit_bytes':self.limit,'optional_bytes':self.optional_bytes,
                  'skill_reserve_bytes':self.skill_reserve_bytes,'include_local_evidence':self.include_local_evidence}
         if self.automatic_partition:binding['automatic_partition']=True
+        if self.allow_completed_progress_reuse:
+            binding['completed_progress_reuse']=True
+            binding['planned_sha256']=planned_digest(source)
         return source,binding
 
     def binding(self,ctx):
@@ -141,3 +146,36 @@ class SeriesDirection:
         require(envelope_bytes()<=self.limit,'SERIES_DIRECTION_PARTITION_FINAL_TOO_LARGE')
         self.assert_current(ctx,binding)
         return outbound
+
+
+def planned_digest(source):
+    """Creative projection, distinct from full evidence snapshot. Keep all
+    scripts, dialogue, master descriptions, voice profiles, shot directions
+    and reference IDs. Exclude only observed production status/revision/QC.
+    This is NOT an assertion that historic footage/QC remains current.
+    """
+    project={k:v for k,v in source['project'].items() if k!='revision'}
+    masters={k:[{a:b for a,b in row.items() if a not in ('status','revision')}
+                for row in rows] for k,rows in source['masters'].items()}
+    episodes={}
+    for ep,row in source['episodes'].items():
+        scenes=[]
+        for sc in row['scenes']:
+            item={k:v for k,v in sc.items() if k not in ('shots','script_rev','board_rev','video_rev','a_rev','b_rev','c_rev','recorded_approval_evidence')}
+            item['shots']=[{k:v for k,v in sh.items() if k not in ('status','qc_note','media_hash','actual_local_evidence','recorded_muse_evidence')}
+                           for sh in sc['shots']]
+            scenes.append(item)
+        episodes[ep]=scenes
+    return digest({'schema':'CP07_DIRECTION_PLANNED_V1','project':project,'masters':masters,
+                   'voice_profiles':source['voice_profiles'],'episodes':episodes})
+
+def completed_binding_matches(old,new):
+    if not isinstance(old,dict) or not isinstance(new,dict):return False
+    if not isinstance(old.get('series_binding'),dict) or not isinstance(new.get('series_binding'),dict):return False
+    a=old['series_binding'];b=new['series_binding']
+    if a.get('completed_progress_reuse') is not True or b.get('completed_progress_reuse') is not True:return False
+    from . import gpt_gateway_link as link
+    if not all(isinstance(v.get('planned_sha256'),str) and link.SHA.fullmatch(v['planned_sha256']) and
+               isinstance(v.get('source_sha256'),str) and link.SHA.fullmatch(v['source_sha256']) for v in (a,b)):return False
+    return ({k:v for k,v in old.items() if k!='series_binding'}=={k:v for k,v in new.items() if k!='series_binding'}
+            and {k:v for k,v in a.items() if k!='source_sha256'}=={k:v for k,v in b.items() if k!='source_sha256'})
