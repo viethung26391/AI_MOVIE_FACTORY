@@ -28,6 +28,10 @@ def contract(task):
 def projections(task,value):
     files={}
     status='JSON_OBJECT_RECEIVED'
+    if task=='SCREENPLAY_MARKDOWN':
+        # The original .md and authenticated receipt are in native_text_v1.
+        # This JSON is only their source manifest, not the creative document.
+        return files,'MARKDOWN_RECEIPT_METADATA_ONLY'
     if task=='SCREENPLAY':
         from .hf16_collaboration import validate_draft
         try:validate_draft(value)

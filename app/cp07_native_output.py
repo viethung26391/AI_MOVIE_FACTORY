@@ -19,6 +19,7 @@ LIMIT=1500000
 def output_format(task):
     cap=TASK_CAPABILITIES.get(task)
     if cap is None:raise RouteError('OUTPUT_TASK_UNKNOWN')
+    if task=='SCREENPLAY_MARKDOWN':return 'MARKDOWN'
     if cap['kind']=='TEXT':return 'JSON_OBJECT'
     return cap['kind']  # Existing media and local paths remain separate.
 

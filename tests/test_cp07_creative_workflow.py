@@ -91,3 +91,13 @@ def test_old_owner_cannot_adopt_creative(tmp_path):
             execute(db,pid,runtime(tmp_path,pid,c),resume=True)
         assert len(c.requests)==before
     finally:db.close()
+
+
+def test_format_router_and_collector_metadata():
+    from app.cp07_native_output import output_format,make_request
+    from app.cp07_output_collector import contract,projections
+    assert output_format(AUTHOR)=='MARKDOWN' and output_format(MAP)=='JSON_OBJECT'
+    assert contract(AUTHOR)['wire_format']=='MARKDOWN'
+    assert projections(AUTHOR,{'source_manifest':{}})==({},'MARKDOWN_RECEIPT_METADATA_ONLY')
+    with pytest.raises(RouteError,match='NATIVE_TEXT_ONLY'):
+        make_request('P','T',AUTHOR,{},'must use explicit creative adapter')
