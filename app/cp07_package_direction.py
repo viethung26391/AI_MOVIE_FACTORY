@@ -137,44 +137,9 @@ def run_parts(plan,res,router,notify=lambda _:None):
     return fragments
 
 def execute(store,pid,expected_sha,client,notify=print):
-    from .cp07_studio_candidate import verified_checkpoint,owner_path
-    from .hf16_ai_router import MuseText
-    from .cp07_endpoint_bridge import gateway_endpoint
-    from .cp07_native_output import exact_file
-    from .cp07_package_pro import compile_preview
-    from .cp07_screenplay_package import same_documents
-    home=Path(store.path.parent).resolve()
-    with FileLock(str(home/'r8_production.lock'),timeout=0),FileLock(str(owner_path(home,pid))+'.lock',timeout=0):
-        plan,enriched=source(store,pid)
-        need(plan['sha256']==expected_sha,'PACKAGE_DIRECTION_EXPECTED_PLAN')
-        owner,rec=verified_checkpoint(home,pid)
-        need(not owner.get('native_output_version') and not owner.get('creative_output_version'),'PACKAGE_DIRECTION_TRANSPORT_POLICY')
-        t=MuseText(client,home,pid,home/'hf16'/pid/'runtime_studio'/'muse')
-        cid='MUSE_'+digest({'base':client.base})[:32]
-        need(owner['connections']=={'MUSE':{'connection_id':cid,'model_id':t.model}},'PACKAGE_DIRECTION_CONNECTION_CHANGED')
-        endpoint=gateway_endpoint('MUSE',cid,t,ready=lambda:bool(t.check()))
-        router=UnifiedTextRouter(home,pid,{'MUSE':endpoint})
-        res=resources(enriched)
-        folder=home/'diagnostics'/'cp07_package_pro'/pid/plan['sha256']/'P2'
-        need(folder.resolve()==folder.absolute(),'PACKAGE_DIRECTION_OUTPUT_PATH')
-        def write(name,value):
-            exact_file(folder/name,json.dumps(value,ensure_ascii=False,sort_keys=True,indent=2).encode())
-        write('BINDING.json',{'schema':VERSION,'plan_sha256':plan['sha256'],'resources_sha256':digest(res),'original_refusal':rec['terminal_refusal']})
-        fragments=run_parts(plan,res,router,notify)
-        write('FRAGMENTS.json',fragments)
-        data,report=compile_preview(store,pid,plan,fragments)
-        path=folder/'PREVIEW.zip'
-        if path.exists():
-            old=read(path,16*1024*1024)
-            need(same_documents(old,data,ignore_manifest=True),'PACKAGE_DIRECTION_PREVIEW_CHANGED')
-            report['result_sha256']=link.sha(old)
-        else:exact_file(path,data)
-        report.update(direction_tasks=len(fragments),original_refusal_preserved=True,preview_path=str(path))
-        # The local compiler's counter covers only local compilation. Do not
-        # report zero jobs for this live direction pipeline.
-        report.pop('jobs_submitted',None)
-        write('PREFLIGHT.json',report)
-        return report
+    # P2 was a scoped pilot following an earlier provider refusal. Disable
+    # further live dispatch from this recovery path pending provider review.
+    raise RouteError('PACKAGE_DIRECTION_PROVIDER_REFUSAL_REVIEW_REQUIRED')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -183,24 +148,6 @@ def main():
     p.add_argument('--execute-new-direction',action='store_true',required=True,
                    help='Explicitly authorize the new scoped Muse design tasks; no resend of REFUSED')
     a=p.parse_args()
-    from .storage import Store
-    from .local_gateway import studio_muse_keys
-    from .providers import MuseClient
-    from .cp07_unified_router import require_id
-    from .hf16_ai_router import MuseRefused
-    home=a.home.resolve();pid=require_id(a.project)
-    db=Store(home/'studio.db',recover_progress=False);client=None
-    try:
-        keys=studio_muse_keys(home/'gateway'/'muse2api')
-        client=MuseClient(keys['client'],admin_key=keys['admin'])
-        report=execute(db,pid,a.plan_sha256,client,lambda s:print(s,flush=True))
-        print(json.dumps(report,ensure_ascii=False,indent=2),flush=True)
-        if not report['preflight']['ok']:raise SystemExit(2)
-    except MuseRefused as ex:
-        print('PACKAGE DIRECTION REFUSED | '+ex.job_id+' | NO RESEND',flush=True)
-        raise SystemExit(3)
-    finally:
-        if client is not None:client.session.close()
-        db.close()
+    raise SystemExit('PACKAGE_DIRECTION_PROVIDER_REFUSAL_REVIEW_REQUIRED — use app.cp07_package_status for local evidence')
 
 if __name__=='__main__':main()

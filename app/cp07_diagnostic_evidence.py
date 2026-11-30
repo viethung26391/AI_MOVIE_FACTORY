@@ -96,6 +96,8 @@ def collect(home,pid,add,missing,*,client_factory=local_getter):
                         add('cp07/router/'+tid+'/result.json',value)
                 except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):
                     missing.append('cp07/router — invalid receipt or result')
+        from .cp07_package_status import collect as collect_package
+        collect_package(home,pid,add,missing)
         if native.is_dir():
             candidates=sorted(p for p in native.iterdir() if p.is_dir() and not p.is_symlink())
             if len(candidates)>MAX_TASKS:missing.append('cp07/native — task export limit')
