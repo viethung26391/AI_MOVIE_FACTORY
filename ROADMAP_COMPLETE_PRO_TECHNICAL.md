@@ -1,0 +1,132 @@
+# AI MOVIE FACTORY — BẢN ĐỒ TIẾN ĐỘ COMPLETE PRO
+**Cập nhật: 30/11/2026 (giờ Việt Nam).**  
+**Bộ đếm bàn giao: 0/6. Đang phát triển đợt 1/6.**  
+Nhánh Engine thử nghiệm: `gpt/cp07-smart-intelligence-fix04`. Mốc Windows đã nghiệm thu trước các commit mới: `7aeb2cd4c172d205234a3d01120bcdedbab4b89a` (133 tests PASS theo log người dùng).  
+Mốc mã nghiệp vụ mới nhất tại thời điểm lập map: [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87). Commit cập nhật chính tài liệu này có thể mới hơn mốc mã nghiệp vụ. **Không merge MAIN/PRODUCTION, không tuyên bố CP07 COMPLETE.**
+
+## 1. Sơ đồ tổng quan
+```mermaid
+flowchart TD
+  A["Ý tưởng / tài liệu / voice / video"] --> I["Creative Input — CP08"]
+  TG["Telegram Local Bot API — đang code"] --> I
+  UI["Studio / Mini App UI — chat riêng"] --> I
+  I --> E["CP07 Engine: Router, Skill, Memory, Research"]
+  E --> S["Biên kịch & nhận kết quả — ĐIỂM NGHẼN"]
+  S --> G["Kiểm định và duyệt kịch bản"]
+  G --> M["Master: nhân vật, bối cảnh, đạo cụ, giọng"]
+  M --> D["Đạo diễn Scene / Shot"]
+  D --> P["Scene Pool: Muse 1–10"]
+  P --> Q["Double QC / Retake / Best Take"]
+  Q --> F["CP06 Smart Evidence Cut / Editor"]
+  F --> H["Music / Voice / Subtitle / Upscale"]
+  H --> Z["MP4 / Series / QC report"]
+  Z --> T["Telegram Delivery / Export"]
+  X["Series memory 80 tập / continuity"] -.-> E
+  X -.-> D
+  R["Recovery / checkpoint / backup / audit"] -.-> E
+  R -.-> P
+  R -.-> H
+  L["Live Monitor & trạng thái"] -.-> E
+  L -.-> P
+  classDef blocked stroke:#c43a36,stroke-width:3px;
+  classDef working stroke:#cc8b28,stroke-width:2px;
+  classDef external stroke:#6085c4,stroke-dasharray:4 3;
+  class S blocked;
+  class E,TG,T working;
+  class UI external;
+```
+
+## 2. Quy ước trạng thái
+- **LIVE**: có chứng cứ vận hành thật đúng phạm vi nêu rõ.
+- **OFFLINE**: có log kiểm thử kỹ thuật; không đồng nghĩa nghiệm thu sản xuất.
+- **CODE**: mã đã commit; chưa chạy bộ test tương ứng trên Windows hoặc chưa có chứng cứ.
+- **PARTIAL**: có thành phần, chưa đủ toàn bộ yêu cầu.
+- **TODO**: chưa hoàn thành hoặc chưa xác minh có triển khai.
+- **BLOCKED**: điểm nghẽn hiện tại; ghi rõ lý do và tiêu chí thoát.
+- **UI-CHAT**: trách nhiệm chat giao diện riêng; trạng thái chưa được xác minh trên nhánh Engine.
+- Không suy diễn tỷ lệ % hoàn thành từ số module/test. Một đợt chỉ tính bàn giao khi đạt tiêu chí nghiệm thu đã nêu.
+
+## 3. Danh mục từng nhánh nghiệp vụ
+| ID | Nhánh / chức năng | Hiện tại | Còn phải làm / tiêu chí nghiệm thu | Đợt |
+|---|---|---|---|---|
+| E01 | GPT2API, Muse2API, Workflow V8.6 | LIVE thành phần | Giữ tương thích, xác minh health và phiên bản thực | 1 |
+| E02 | 9 Production Mode, GPT chính, Claude/Gemini tùy chọn | PARTIAL | Nghiệm thu policy, không fallback trái mode; Gemini text-only; không phụ thuộc Codex | 1/4 |
+| E03 | Smart Reasoning, model registry, adaptive skill | PARTIAL/OFFLINE | AUTO SMART, HIGH cho sáng tạo; không fallback âm thầm; Skill tự tối ưu, capsule và context bền vững | 1/2 |
+| E04 | API key pool, quota, health, failover | PARTIAL/OFFLINE | Multi-key, cooldown, giới hạn tổng, an toàn khóa; test thật theo API có sẵn | 1/4 |
+| E05 | Muse account pool, proxy | LIVE phục hồi pre-send proxy | Kiểm tra profile/account mapping, lock, health, giới hạn concurrency 10; không resend UNKNOWN/REFUSED | 1 |
+| E06 | Native JSON/MD download | LIVE probe JSON object & MD | Nghiệm thu tài liệu dài và tài liệu xuất hiện muộn; xác minh toàn bộ truyền nhận | 1 |
+| E07 | Research / fact evidence | LIVE research JSON | Kiểm định research pack, fact audit và kết nối đúng scope | 1 |
+| E08 | Screenplay author → mapping → package → review | BLOCKED | Bản thảo thật xuất hiện sau REFUSED; code supplemental review chưa nối Gateway. Xác minh thread/marker, provenance, giữ refusal; không tự gửi lại/đổi tài khoản. Nghiệm thu kịch bản hợp lệ và cổng duyệt | 1 |
+| E09 | Recovery / checkpoint / audit | PARTIAL | Giữ trạng thái bất định, idempotency, phục hồi đúng điều kiện, restart/resume | 1/4 |
+| E10 | Live Monitor backend | PARTIAL/OFFLINE | GPT/Muse/Claude/Gemini, metadata đúng nguồn, account labels và trạng thái thực; không double count | 1/4 |
+| C01 | Creative Input: ý tưởng, tài liệu, media | PARTIAL | Phân loại, nghiên cứu, nhập nguồn an toàn, truy xuất nguồn | 2 |
+| C02 | Video to Movie | TODO | Phân tích video tham chiếu, tái dựng sáng tạo có quyền sử dụng; kiểm định timeline | 2 |
+| C03 | Screenplay Studio / Script Doctor | PARTIAL | Version, phản biện, duyệt, thay đổi có kiểm soát | 2 |
+| C04 | Master nhân vật/bối cảnh/đạo cụ/voice | PARTIAL | Asset ID, tham chiếu, consistency, Master đạt duyệt | 2 |
+| C05 | Shot Direction / multi-speaker | PARTIAL | AI quyết nghệ thuật; Tool validator kỹ thuật; phục hồi có giới hạn, giữ locks; tiếng Anh prompt, thoại đúng ngôn ngữ | 2 |
+| P01 | Scene dispatch theo số Muse hoạt động | PARTIAL/OFFLINE | N Muse đủ điều kiện → N Scene độc lập khi đủ việc; xuyên ranh giới tập, bảo đảm dependency/continuity, không trùng | 2 |
+| P02 | Sản xuất footage/Take song song | PARTIAL | Live Master → video, asset hash, retry hợp lệ, cache và checkpoint | 2 |
+| Q01 | Double QC Local + Muse, conditional check | PARTIAL/OFFLINE | Check1 PASS bỏ Check2 đúng tiêu chí; FAIL/UNCERTAIN kiểm tiếp; NOTE shot/timecode; lỗi cứng xử lý đúng | 3 |
+| Q02 | Auto Retake / Best Take / unattended | PARTIAL | Giới hạn phục hồi, AI chọn phương án sáng tạo tốt, không giả PASS; không hỏi giữa chừng nếu đủ quyền | 3 |
+| Q03 | Smart Evidence Cut CP06 | OFFLINE | Script-first, Muse quyết EDL từ bằng chứng; bảo vệ thoại, nghiệm thu trên footage thật | 3 |
+| Q04 | Voice/ASR/lipsync/âm thanh | PARTIAL | Giọng nhất quán, timing, QC theo shot, không block vô lý vì ASR mâu thuẫn | 3 |
+| Q05 | Music / mixing / subtitle VI-EN / FFmpeg | PARTIAL | Music spotting, quyền sử dụng, mix, subtitle sync, xuất MP4 thật; preview không giả release | 3 |
+| Q06 | Upscale PRO | TODO | Kiểm tra chất lượng, cấu hình phù hợp GTX 1060, không phá source, đo thực tế | 3 |
+| S01 | Series 80 tập × 1 phút | PARTIAL/OFFLINE | Memory phân vùng, continuity xuyên tập, không mất context, resume và tiến độ | 3 |
+| S02 | Lịch / queue nhiều dự án | PARTIAL | Tài nguyên, dependency, ưu tiên, safe stop/resume, không trùng | 3/4 |
+| T01 | Telegram Local Bot API | CODE | Local server, token/allowlist, Windows service/lifecycle, không cloud fallback; live getMe/poll | 1 |
+| T02 | Inbox/outbox, phân quyền, chống trùng | CODE | Kiểm thử thật restart, stale updates, revocation, UNKNOWN; ACL/secret storage | 1 |
+| T03 | /projects, /progress, /script | CODE | Đọc SQLite thật; không giả heartbeat/duyệt | 1 |
+| T04 | Nhận file vào quarantine | CODE | getFile local, nguyên byte, hash, kiểm tra cache path/size; ACL/quota tổng; chưa import | 1/2 |
+| T05 | /scriptfile gửi kịch bản MD | CODE | sendDocument local file URI, hash/ACK; live kiểm thử; giới hạn kịch bản 8 MB | 1 |
+| T06 | Ra lệnh sản xuất, ngôn ngữ tự nhiên, voice/ASR | TODO | Command Router nghiệp vụ, authorization, revision/approval gates, durable command ids; không shell | 2 |
+| T07 | Smart Import theo dự án | TODO | Nhận diện loại tài liệu, preview, kiểm định ZIP, ánh xạ project, import đúng cổng | 2 |
+| T08 | Telegram Series/QC/Editor/scheduler | TODO | Lệnh nghiệp vụ thật, theo dõi/retake/timecode, quyền và chống trùng | 3 |
+| T09 | Gửi MP4 gốc, preview, phụ đề, báo cáo, log | TODO | Chọn artifact được phép xuất, hash, giới hạn Bot API, queue lớn, ACK; không giả bản preview là release | 3 |
+| T10 | Mini App backend / trợ lý điều hành | TODO | HTTPS/auth initData, chống replay, API chung, phân quyền; UI chat riêng | 4 |
+| U01 | Studio 10 Tab, Screenplay/Master/Scene/Editor | UI-CHAT | Tích hợp backend và hợp đồng dữ liệu; không ghi đè nhánh UI | 4 |
+| U02 | Live Monitor, Telegram Mini App UI | UI-CHAT | Dùng trạng thái đã xác minh; thao tác đơn giản, không gọi AI trực tiếp | 4 |
+| R01 | GitHub/backup/rollback/installer | PARTIAL | Python 3.12 x64, SHA-256, giữ data, update có rollback, không force | 4/6 |
+| R02 | Nghiệm thu end-to-end / iMuse, Muse V7 parity | TODO | Phim thật, series, QC, đối chiếu chức năng; không chỉ PASS test | 5 |
+| R03 | FINAL RELEASE | TODO | Bộ cài, mã nguồn, tài liệu, backup/rollback, release có nghiệm thu | 6 |
+
+## 4. Lộ trình 6 đợt bàn giao (giữ nguyên)
+| Đợt | Mục tiêu | Điều kiện bàn giao | Trạng thái |
+|---|---|---|---|
+| 1/6 CP07 COMPLETE | Unified Engine, biên kịch, nhận tài liệu, router/recovery; nền tảng Telegram local | Kịch bản hợp lệ vào luồng duyệt; kiểm thử tích hợp; Telegram kết nối thật nếu môi trường đã sẵn sàng; ghi rõ mọi phần chưa nghiệm thu | ĐANG LÀM |
+| 2/6 CP08 COMPLETE | Creative Input, Master, Direction, Scene dispatch; Telegram input/command | Master và footage thực tế, không trùng, đúng continuity; nhập nội dung đúng project | CHƯA BÀN GIAO |
+| 3/6 CP09 COMPLETE | Series, QC, hậu kỳ, Upscale; Telegram media/điều hành | Phim MP4 thật, QC/voice/music/subtitle và series theo phạm vi nghiệm thu | CHƯA BÀN GIAO |
+| 4/6 CP10 COMPLETE | Tích hợp A–Z, UI riêng, 9 mode, Mini App backend | Dây chuyền tự động, UI tích hợp đúng API; các mode khả dụng nghiệm thu thực tế | CHƯA BÀN GIAO |
+| 5/6 FINAL RC | Nghiệm thu phim thật, đối chiếu yêu cầu | Sửa tập trung lỗi, kiểm tra an toàn và dữ liệu | CHƯA BÀN GIAO |
+| 6/6 FINAL RELEASE | Phát hành chính thức | Bộ cài có kiểm thử, rollback, tài liệu, nghiệm thu đủ | CHƯA BÀN GIAO |
+
+Các nhánh độc lập có thể triển khai trong cùng đợt; không cần đợi hoàn thành toàn bộ Engine mới code Telegram/UI. Sáu đợt là mục tiêu bàn giao, không phải bảo đảm số lượt chat hay cho phép bỏ qua lỗi. Những API không có key/quota hợp lệ được ghi chưa nghiệm thu, không giả PASS.
+
+## 5. Nhật ký cập nhật kể từ mốc Windows 7aeb2cd
+| Commit | Nhánh | Thay đổi thực tế | Kiểm thử / giới hạn |
+|---|---|---|---|
+| [f6ca399](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/f6ca39993eecf656d7c85e560fe08f3c9a8b50cf) | E08/T01/T02 | Supplemental draft review và Local Bot inbox/outbox | CODE; review thủ công, không tự lấy file đến muộn; chưa Windows/live |
+| [b78f07e](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/b78f07e0a151396fb13e211be5d7a3a819485c91) | T03 | Đọc project/progress/script từ SQLite read-only, kiểm lại quyền gửi | CODE; chưa Windows/live |
+| [ee8accb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ee8accb71404e75f89b9930bc6b9fba9213b5b12) | T04 | Local getFile, quarantine nguyên byte, SHA-256 | CODE; chưa import, Windows/live chưa chạy |
+| [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87) | T05 | /scriptfile, hàng đợi file MD, sendDocument | CODE; chưa gửi thử Local Bot thật, chưa gửi MP4 |
+| Commit map này | R01 | Tạo bản đồ, quy ước trạng thái và nhật ký | Chỉ tài liệu, không sửa Engine/UI |
+
+**Bằng chứng hiện tại:** Windows 133 passed tại 7aeb2cd; A2B HF02 JSON/MD probe thật; research JSON và safe pre-send proxy retry thật. Bản thảo Người thợ làm đồng hồ do người dùng cung cấp có Project ID/Marker đúng nhưng chưa có chứng cứ tải raw artifact tự động, không phải native receipt đã xác minh. Gateway audit xác nhận REFUSED, safe_retry=false. Không kết luận nguyên nhân từ chối hay tự sửa để vượt từ chối.
+
+## 6. Việc ưu tiên tiếp theo
+1. E08: hoàn thiện đối soát vòng đời phản hồi hợp lệ và cổng duyệt, không sửa lịch sử refusal. Đọc đúng nguồn Gateway thực tế, không phỏng đoán. Nếu không thể xác minh nguồn, giữ REVIEW_REQUIRED và ghi rõ.
+2. E01–E10: gom regression và luồng biên kịch hợp lệ → duyệt/import. Không đánh dấu COMPLETE nếu chưa có chứng cứ.
+3. T01–T05: kiểm thử tích hợp Telegram Local Bot API, thiết lập local server/token/allowlist theo môi trường người dùng. Sửa lỗi tập trung; không yêu cầu Windows test riêng từng commit.
+4. Các hạng mục CP08/09 độc lập có thể phát triển cùng lúc nhưng không làm lệch mục tiêu hoàn thành biên kịch.
+5. UI chat riêng: giữ API nghiệp vụ ổn định, tích hợp tại CP10 theo baseline và diff thực tế.
+
+## 7. Quy định duy trì bản đồ sau mỗi lần cập nhật
+- Cập nhật chính file này cùng commit nghiệp vụ hoặc commit tài liệu ngay sau khi xác minh nhánh.
+- Ghi ngày, commit, ID hạng mục, file thay đổi, trạng thái trước/sau, test đã thực chạy, lỗi/chặn còn lại; không ghi key/token/cookie/proxy password.
+- Nếu chưa có commit mới hoặc chưa test, nói đúng như vậy. Không tăng bộ đếm 0/6 cho commit làm việc.
+- Không xóa lịch sử, không đổi tên trạng thái tùy tiện, không force push. Khi baseline hoặc UI thay đổi phải đối chiếu diff trước khi tích hợp.
+- Mọi lần bàn giao phải nêu lệnh cập nhật thống nhất, test và rollback theo đúng baseline. MAIN/PRODUCTION chỉ thay đổi khi được phép.
+
+
+## Phụ lục: cách xem tiến độ
+Bản đồ dễ đọc: [ROADMAP_COMPLETE_PRO.md](ROADMAP_COMPLETE_PRO.md). Giữ nguyên chi tiết kỹ thuật và cập nhật đồng bộ hai tài liệu sau mỗi lần thay đổi nghiệp vụ.
