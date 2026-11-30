@@ -17,7 +17,29 @@ REPORT_MAX=2*1024*1024
 def hash_file(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
-def local_evidence(home,pid,shot,media_path):
+class SnapshotMediaHashes:
+    """Reuse full media hashes within ONE snapshot, never across snapshots.
+    Fully rehash each successfully read file before returning the snapshot.
+    Metadata is not evidence of unchanged content. Not atomic isolation.
+    """
+    def __init__(self):
+        self._hashes={}
+
+    def read(self,path):
+        key=Path(path).absolute()
+        if key not in self._hashes:self._hashes[key]=hash_file(key)
+        return self._hashes[key]
+
+    def verify(self):
+        from .cp07_unified_router import RouteError
+        for path,expected in self._hashes.items():
+            try:actual=hash_file(path)
+            except OSError as ex:raise RouteError('SERIES_EVIDENCE_CHANGED_DURING_SNAPSHOT') from ex
+            if actual!=expected:raise RouteError('SERIES_EVIDENCE_CHANGED_DURING_SNAPSHOT')
+        return True
+
+def local_evidence(home,pid,shot,media_path,*,media_hash_reader=None):
+    read_media=hash_file if media_hash_reader is None else media_hash_reader
     sha=shot['media_hash']
     prompt=hashlib.sha256(shot['prompt'].encode()).hexdigest()
     base={'source_sha256':sha,'prompt_sha256':prompt,
@@ -36,7 +58,7 @@ def local_evidence(home,pid,shot,media_path):
         if not report.is_file():return state('NO_CURRENT_REPORT')
         source=Path(media_path)
         if not source.is_file():return state('SOURCE_MISSING')
-        if hash_file(source)!=sha:return state('SOURCE_HASH_MISMATCH')
+        if read_media(source)!=sha:return state('SOURCE_HASH_MISMATCH')
         with report.open('rb') as f:raw=f.read(REPORT_MAX+1)
         if len(raw)>REPORT_MAX:return state('REPORT_TOO_LARGE')
         r=json.loads(raw)
@@ -65,7 +87,7 @@ def local_evidence(home,pid,shot,media_path):
             checked.append({'requested_seconds':sec,'frame_sha256':h})
         # Recheck the source and report after reading frame files. No raw path,
         # media bytes, unrestricted report fields or ASR internals leave here.
-        if hash_file(source)!=sha or hash_file(report)!=hashlib.sha256(raw).hexdigest():
+        if read_media(source)!=sha or hash_file(report)!=hashlib.sha256(raw).hexdigest():
             return state('EVIDENCE_CHANGED_DURING_READ')
         return dict(base,state='LOCAL_QC_FILE_IDENTITIES_VERIFIED',
                     report_sha256=hashlib.sha256(raw).hexdigest(),

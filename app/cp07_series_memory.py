@@ -35,6 +35,9 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
     require(isinstance(evidence_episode_ids,(list,tuple)) and all(re_episode(x) for x in evidence_episode_ids)
             and (evidence_home is not None or not evidence_episode_ids),'SERIES_EVIDENCE_SCOPE')
     scope=sorted(set(evidence_episode_ids))
+    scope_set=set(scope)
+    from .cp07_series_evidence import SnapshotMediaHashes
+    media_hashes=SnapshotMediaHashes()
     path=Path(db_path).resolve()
     require(path.is_file(),'SERIES_MEMORY_DB_MISSING')
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
@@ -84,15 +87,15 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
             require_id(sh['id']);require(sh['scene_id'] in scene_map,'SERIES_MEMORY_SHOT_SCOPE')
             refs(sh)
             local_path=sh.pop('media_path')
-            if scene_map[sh['scene_id']]['episode_id'] in scope:
+            if scene_map[sh['scene_id']]['episode_id'] in scope_set:
                 from .cp07_series_evidence import local_evidence
-                sh['actual_local_evidence']=local_evidence(evidence_home,pid,sh,local_path)
+                sh['actual_local_evidence']=local_evidence(evidence_home,pid,sh,local_path,media_hash_reader=media_hashes.read)
                 from .cp07_series_observed import shot_observations
                 import hashlib
                 ph=hashlib.sha256(sh['prompt'].encode()).hexdigest()
                 rr=db.execute('SELECT report FROM r7_audio WHERE project_id=? AND shot_id=? AND media_hash=? AND prompt_hash=?',
                               (pid,sh['id'],sh['media_hash'],ph)).fetchone()
-                sh['recorded_muse_evidence']=shot_observations(sh,local_path,rr['report'] if rr else None)
+                sh['recorded_muse_evidence']=shot_observations(sh,local_path,rr['report'] if rr else None,media_hash_reader=media_hashes.read)
                 scoped_sources[sh['id']]=local_path
             prod=decode(sh.pop('production_json'),dict)
             sh['dialogue_lock']=prod.get('dialogue_lock',[])
@@ -106,11 +109,11 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
         episode_rows={}
         for ep,group in episodes.items():
             row={'episode_id':ep,'scenes':group}
-            if ep in scope:
+            if ep in scope_set:
                 from .cp07_series_observed import episode_observations
                 from .cp07_episode_binding import context_digest
                 context_sha=context_digest(project,masters,voices,ep,group)
-                row['recorded_cp06_evidence']=episode_observations(path.parent,pid,ep,project['revision'],group,scoped_sources,context_sha=context_sha)
+                row['recorded_cp06_evidence']=episode_observations(path.parent,pid,ep,project['revision'],group,scoped_sources,context_sha=context_sha,media_hash_reader=media_hashes.read)
             row['sha256']=episode_digest(row)
             episode_rows[ep]=row
         body={'schema':SCHEMA,'project':project,'masters':masters,'voice_profiles':voices,'episodes':episode_rows,
@@ -118,6 +121,7 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
         if scope:
             body['evidence_episode_ids']=scope
             body['basis']='PLANNED_SCRIPT_RECORDED_APPROVAL_AND_SCOPED_QC_OBSERVATIONS_NOT_INDEPENDENTLY_VERIFIED'
+        media_hashes.verify()
         return dict(body,sha256=digest(body))
 
 def episode_digest(row):
@@ -184,13 +188,17 @@ def capsule(source,episode_id,*,required_episodes=(),optional_budget_bytes=25600
     target=entities(episodes[episode_id]);eligible=[k for k in episodes if k<episode_id and k not in mandatory]
     order=sorted(eligible,key=lambda k:(len(entities(episodes[k])&target),k),reverse=True)
     selected=set(mandatory);optional=[]
+    # A nonempty compact JSON array adds one comma and the object's byte size.
+    ceiling=min(limit,initial+optional_budget_bytes)
+    running=initial
     for k in order:
-        trial=selected|{k}
-        candidate=dict(base,episode_records=[episodes[x] for x in sorted(trial)])
-        if size(candidate)<=min(limit,initial+optional_budget_bytes):
-            selected=trial;optional.append(k)
+        if running>=ceiling:break
+        increment=1+size(episodes[k])
+        if running+increment<=ceiling:
+            selected.add(k);optional.append(k);running+=increment
     body=dict(base,episode_records=[episodes[x] for x in sorted(selected)])
     final=size(body)
+    require(final==running and final<=ceiling,'SERIES_MEMORY_SERIALIZED_BUDGET')
     rec={'schema':'CP07_SERIES_CONTEXT_RECEIPT_V1','source_sha256':source['sha256'],
          'project_id':source['project']['id'],'project_revision':source['project']['revision'],
          'episode_id':episode_id,'required_episode_ids':sorted(mandatory),'optional_episode_ids':sorted(optional),

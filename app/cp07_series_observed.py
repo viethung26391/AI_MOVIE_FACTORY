@@ -30,10 +30,11 @@ def observations(rows,duration,confidence=False):
         result.append(r)
     return result
 
-def source_matches(path,sha):
-    return valid_sha(sha) and bool(path) and Path(path).is_file() and hash_file(Path(path))==sha
+def source_matches(path,sha,*,media_hash_reader=None):
+    read_media=hash_file if media_hash_reader is None else media_hash_reader
+    return valid_sha(sha) and bool(path) and Path(path).is_file() and read_media(Path(path))==sha
 
-def shot_observations(shot,media_path,raw):
+def shot_observations(shot,media_path,raw,*,media_hash_reader=None):
     base={'state':'NO_CURRENT_REPORT','basis':'RECORDED_MUSE_CLAIMS_NOT_INDEPENDENTLY_VERIFIED',
           'script_context_revision':'NOT_CERTIFIED','source_sha256':shot['media_hash'],
           'approval':'NOT_GRANTED_BY_THIS_CHECK'}
@@ -42,7 +43,7 @@ def shot_observations(shot,media_path,raw):
     try:
         if not isinstance(raw,str) or len(raw.encode('utf-8'))>MAX_REPORT:return state('REPORT_TOO_LARGE_OR_INVALID')
         sha=shot['media_hash'];ph=hashlib.sha256(shot['prompt'].encode()).hexdigest()
-        if not source_matches(media_path,sha):return state('SOURCE_UNVERIFIED')
+        if not source_matches(media_path,sha,media_hash_reader=media_hash_reader):return state('SOURCE_UNVERIFIED')
         r=json.loads(raw)
         q=r.get('fix01k_p1') if isinstance(r,dict) else None
         if not isinstance(q,dict):return state('NO_SUPPORTED_MUSE_REPORT')
@@ -59,7 +60,7 @@ def shot_observations(shot,media_path,raw):
         if type(duration) is not int or duration<=0 or v.get('visual_status') not in VISUAL or v.get('speech_status') not in ('VERIFIED','UNCERTAIN'):
             return state('REPORT_SCHEMA_INVALID')
         obs=observations(v.get('observations'),duration,True)
-        if not source_matches(media_path,sha):return state('SOURCE_UNVERIFIED')
+        if not source_matches(media_path,sha,media_hash_reader=media_hash_reader):return state('SOURCE_UNVERIFIED')
         return dict(base,state='RECORDED_MUSE_OBSERVATIONS_SOURCE_MATCHED',prompt_sha256=ph,
                     report_sha256=hashlib.sha256(raw.encode('utf-8')).hexdigest(),
                     contract=q['contract'],duration_ms=duration,visual_status=v['visual_status'],
@@ -67,7 +68,7 @@ def shot_observations(shot,media_path,raw):
     except (OSError,ValueError,TypeError,AttributeError,OverflowError):
         return state('REPORT_UNREADABLE_OR_INVALID')
 
-def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=None):
+def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=None,media_hash_reader=None):
     base={'state':'NO_CURRENT_REVISION_DRAFT','basis':'RECORDED_RENDER_REVIEW_NOT_INDEPENDENTLY_VERIFIED',
           'approval':'NOT_GRANTED_BY_THIS_CHECK','revision':revision}
     def state(s):return dict(base,state=s)
@@ -98,7 +99,7 @@ def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=No
         picture=Path(r['picture']).resolve()
         if not picture.is_relative_to(root/'hf12'/pid/'drafts'/ep) or picture.name!='picture.mp4':
             return state('DRAFT_SCOPE_INVALID')
-        if not source_matches(picture,sha):return state('RENDER_HASH_MISMATCH')
+        if not source_matches(picture,sha,media_hash_reader=media_hash_reader):return state('RENDER_HASH_MISMATCH')
         by={sh['id']:sh for sc in scenes for sh in sc['shots']}
         plan=r.get('plan')
         if not isinstance(plan,dict) or (plan.get('project_id'),plan.get('episode'),plan.get('revision'))!=(pid,ep,render_revision):
@@ -110,7 +111,7 @@ def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=No
             if not isinstance(c,dict):return state('PLAN_SCHEMA_INVALID')
             sid=c.get('shot_id');sh=by.get(sid)
             if not sh or c.get('sha256')!=sh['media_hash']:return state('PLAN_SOURCE_MISMATCH')
-            if sid not in included and not source_matches(paths.get(sid),sh['media_hash']):return state('PLAN_SOURCE_MISMATCH')
+            if sid not in included and not source_matches(paths.get(sid),sh['media_hash'],media_hash_reader=media_hash_reader):return state('PLAN_SOURCE_MISMATCH')
             included.add(sid)
         muse=r.get('muse_review')
         if not isinstance(muse,dict) or muse.get('sha256')!=sha or muse.get('status') not in VISUAL:
@@ -147,7 +148,7 @@ def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=No
                     if type(sa) is not int or type(sb) is not int or not 0<=sa<=sb:return state('POST_NOTES_INVALID')
                     item.update(source_sha256=n['source_sha256'],source_start_ms=sa,source_end_ms=sb)
                 mapped.append(item)
-        if not source_matches(picture,sha) or hash_file(ref)!=hashlib.sha256(raw).hexdigest():
+        if not source_matches(picture,sha,media_hash_reader=media_hash_reader) or hash_file(ref)!=hashlib.sha256(raw).hexdigest():
             return state('EVIDENCE_CHANGED_DURING_READ')
         return dict(base,state='RECORDED_CP06_REVIEW_SOURCE_MATCHED',picture_sha256=sha,
                     report_sha256=hashlib.sha256(raw).hexdigest(),duration_ms=duration,
