@@ -1,0 +1,4 @@
+# C3C3C HOTFIX02 — explicit Muse refusal
+- HOTFIX01 Windows 22 PASS; actual Studio successfully opened Multi-AI. Live RESEARCH_PLAN returned valid JSON; SCREENPLAY draft returned 104 characters of Vietnamese refusal, intact SHA-256. Old parser misclassified INVALID_JSON / UNKNOWN. Cause of provider refusal is unknown.
+- Recognize observed wording, preserve refusal response, mark router REFUSED and candidate REVIEW_REQUIRED. Exact local receipt reconciliation on resume only, matching payload, connection/model, policy, logical key, prompt and response SHA. No resend, provider switch or refusal bypass. No new jobs in reconciliation; unmatched evidence remains unresolved.
+- Regression tests for new/legacy refusal and hash mismatch; Windows verification pending. Actual screenplay/media production not accepted.

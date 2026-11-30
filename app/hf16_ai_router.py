@@ -139,6 +139,32 @@ class MuseText:
         if matches:return self.run_prompt(matches[0],task)
         prompt,meta=build(task,context,instruction)
         return self.run_prompt(prompt,task,metadata=meta)
+    def reconcile_refusal(self,task,context,instruction):
+        """Read exact existing receipt only; never poll, submit or retry.
+        Refuse ambiguous matches and changed prompt/rule versions.
+        """
+        from .hf16_muse_contract import build,identity
+        from .hf16_collaboration import refusal
+        prompt,meta=build(task,context,instruction)
+        sha=link.sha(prompt.encode())
+        jid=hash_obj({'project':self.pid,'task':task,'prompt_sha256':sha,'account':None,'protocol':'HF16_TEXT_V1'})
+        p=self.folder/(jid+'.json')
+        if not p.is_file() or p.is_symlink():return None
+        with FileLock(str(p)+'.lock',timeout=0):
+            rec=link.load(p)
+            if (rec.get('provider')!='MUSE' or rec.get('task')!=task or rec.get('id')!=jid
+                or rec.get('prompt_sha256')!=sha or rec.get('outbound_prompt')!=prompt
+                or rec.get('logical_key')!=identity(task,context,instruction)
+                or rec.get('state')!='COMPLETED' or rec.get('cleanup_pending')):
+                return None
+            t=rec.get('text')
+            if not isinstance(t,str) or link.sha(t.encode())!=rec.get('output_sha256') or not refusal(t):
+                return None
+            # Preserve original response and hash; only correct the semantic label.
+            rec.update(semantic_state='REFUSED',safe_retry=False)
+            link.save(p,rec)
+            return MuseRefused(jid,t)
+
     def run_prompt(self,prompt,task,account=None,metadata=None):
         raw=prompt.encode();link.require(0<len(raw)<=512000,'MUSE_CONTEXT_PREFLIGHT')
         sha=link.sha(raw);jid=hash_obj({'project':self.pid,'task':task,'prompt_sha256':sha,'account':account,'protocol':'HF16_TEXT_V1'});p=self.folder/(jid+'.json')

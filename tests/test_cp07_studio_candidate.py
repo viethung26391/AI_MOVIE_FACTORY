@@ -140,3 +140,60 @@ def test_revision_one_with_unrelated_event_not_fresh(tmp_path):
         with db.transaction():db._event(pid,'OLD_EXECUTION','history')
         with pytest.raises(RouteError,match='NEW_PROJECT_ONLY'):ensure_fresh(db,pid)
     finally:db.close()
+
+
+REFUSAL_VI='Xin lỗi, tôi không thể giúp bạn xử lý yêu cầu này ngay được. Tôi còn có thể giúp bạn điều gì khác không?'
+
+class RefusingMuse(Muse):
+    def _request(self,method,path,**kw):
+        if method=='GET' and not path.endswith('/capabilities') and len(self.calls)==2:
+            return {'id':self.job['id'],'prompt_sha256':self.job['prompt_sha256'],
+                    'state':'COMPLETED','text':REFUSAL_VI,'output_sha256':link.sha(REFUSAL_VI.encode())}
+        return super()._request(method,path,**kw)
+
+@pytest.mark.parametrize('legacy',[False,True])
+def test_vietnamese_refusal_current_and_legacy_receipt(tmp_path,monkeypatch,legacy):
+    from app import hf16_collaboration
+    from app.cp07_unified_router import UnifiedTextRouter
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('Fiction','A fictional magic watch.',language='en-US')
+        m=RefusingMuse(tmp_path,pid)
+        r=runtime(tmp_path,pid,m)
+        if legacy:
+            with monkeypatch.context() as patch:
+                patch.setattr(hf16_collaboration,'refusal',lambda _:False)
+                with pytest.raises(json.JSONDecodeError):execute(db,pid,r)
+            assert link.load(current_path(tmp_path,pid))['state']=='CP07_PENDING'
+            # During recovery any HTTP request is a regression.
+            def no_http(*a,**kw):raise AssertionError('HTTP forbidden during refusal reconciliation')
+            monkeypatch.setattr(m,'_request',no_http)
+            out=execute(db,pid,r,resume=True)
+        else:
+            out=execute(db,pid,r)
+        assert out['state']=='REVIEW_REQUIRED' and out['terminal_refusal']['provider']=='MUSE'
+        assert out['terminal_refusal']['output_sha256']==link.sha(REFUSAL_VI.encode())
+        assert len(m.calls)==2
+        router=UnifiedTextRouter(tmp_path,pid,r.endpoints)
+        claims=[link.load(p) for p in router.root.glob('*.json') if not p.name.endswith('.result.json')]
+        row=next(x for x in claims if x['state']=='REFUSED')
+        assert row['refusal_job_id']==out['terminal_refusal']['job_id']
+        if legacy:assert row['reconciled_from']=='UNKNOWN'
+        assert execute(db,pid,r,resume=True)==out and len(m.calls)==2
+    finally:db.close()
+
+
+def test_refusal_reconciliation_rejects_changed_hash(tmp_path):
+    from app.hf16_muse_contract import build
+    from app.hf15_auto import hash_obj
+    pid='MOV_TEST'
+    m=Muse(tmp_path,pid)
+    t=runtime(tmp_path,pid,m).muse_transport
+    ctx={'idea':'test'};instruction='Write JSON'
+    prompt,meta=build('SCREENPLAY',ctx,instruction)
+    sha=link.sha(prompt.encode())
+    jid=hash_obj({'project':pid,'task':'SCREENPLAY','prompt_sha256':sha,'account':None,'protocol':'HF16_TEXT_V1'})
+    link.save(t.folder/(jid+'.json'),dict(meta,id=jid,provider='MUSE',task='SCREENPLAY',
+        state='COMPLETED',outbound_prompt=prompt,prompt_sha256=sha,text=REFUSAL_VI,output_sha256='0'*64))
+    assert t.reconcile_refusal('SCREENPLAY',ctx,instruction) is None
+    assert not m.calls

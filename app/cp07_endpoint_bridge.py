@@ -15,10 +15,11 @@ def gateway_endpoint(provider, connection_id, transport, *, ready):
     if not callable(ready):
         raise RouteError('READINESS_CALLBACK_REQUIRED')
     # Avoid nesting the legacy Router, which may silently change provider.
-    from .hf16_ai_router import Router
+    from .hf16_ai_router import Router,MuseText
     if isinstance(transport, Router):
         raise RouteError('NESTED_ROUTER_FORBIDDEN')
-    return TextEndpoint(provider, connection_id, transport.model, ready, transport.run)
+    return TextEndpoint(provider, connection_id, transport.model, ready, transport.run,
+                        reconcile_refusal=transport.reconcile_refusal if provider=='MUSE' and isinstance(transport,MuseText) else None)
 
 
 def direct_endpoint(adapter, connection_id, *, ready, envelope=None):

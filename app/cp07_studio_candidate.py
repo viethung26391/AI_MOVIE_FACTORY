@@ -114,7 +114,7 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             if rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):return rec
             if rec.get('state') not in ('CP07_PENDING','REVIEW_REQUIRED'):
                 raise RouteError('CP07_CANDIDATE_STATE_INVALID')
-            if rec.get('result_path'):return rec  # retain failed reviewed draft; no implicit repair/rewrite
+            if rec.get('result_path') or rec.get('terminal_refusal'):return rec  # retain reviewed terminal result; no resend
         else:
             ensure_fresh(store,pid)
             rid='REQ_'+uuid.uuid4().hex[:14].upper()
@@ -136,7 +136,14 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
         # Keep pending checkpoint before any network call. Exact task owners
         # in finish() decide whether a prior completed result can be reused.
         endpoint=runtime.screenplay(acquire_research=True,auto_fact_repair=owner['auto_fact_repair'])
-        out=finish(store,rec,endpoint,notify);link.save(current,out)
+        from .hf16_ai_router import MuseRefused
+        try:out=finish(store,rec,endpoint,notify)
+        except MuseRefused as ex:
+            out=dict(rec,state='REVIEW_REQUIRED',
+                     validation_error='MUSE_REFUSED · Job '+ex.job_id[:12]+' · Muse từ chối yêu cầu; không tự gửi lại hoặc đổi tài khoản.',
+                     terminal_refusal={'provider':'MUSE','job_id':ex.job_id,
+                                       'output_sha256':link.sha(ex.response.encode())})
+        link.save(current,out)
         return out
 
 

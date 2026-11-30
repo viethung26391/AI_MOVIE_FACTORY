@@ -84,6 +84,8 @@ class TextEndpoint:
     # Explicit caller contract: concurrent invocation and shared resource admission
     # are safe. Existing gateway/direct/pool factories leave this at one.
     parallel_limit: int = 1
+    # Optional strictly local reconciliation of a previously claimed refusal.
+    reconcile_refusal: Callable[[str, dict, str], MuseRefused | None] | None = None
 
 
 class UnifiedTextRouter:
@@ -137,6 +139,18 @@ class UnifiedTextRouter:
                     if not isinstance(value, dict) or digest(value) != prior.get('result_sha256'):
                         raise RouteError('RESULT_HASH_MISMATCH_NO_RESEND')
                     return value
+                if state in ('UNKNOWN','SEND_CLAIMED') and prior.get('provider')=='MUSE':
+                    ep=self.endpoints.get('MUSE')
+                    if (ep is not None and ep.reconcile_refusal is not None
+                        and prior.get('plan')==plan and prior.get('connection_id')==ep.connection_id
+                        and prior.get('model_id')==ep.model_id and not result_path.exists()):
+                        refused=ep.reconcile_refusal(plan['task'],context,instruction)
+                        if isinstance(refused,MuseRefused):
+                            prior.update(state='REFUSED',reconciled_from=state,
+                                         refusal_job_id=refused.job_id,
+                                         refusal_output_sha256=link.sha(refused.response.encode()))
+                            link.save(receipt,prior)
+                            raise refused
                 if state != 'WAITING_PROVIDER':
                     raise RouteError('TASK_UNRESOLVED_OR_TERMINAL_NO_RESEND')
             elif result_path.exists():
@@ -190,8 +204,9 @@ class UnifiedTextRouter:
                     rec.update(state='COMPLETED', result_sha256=checksum)
                     link.save(receipt, rec)
                     return value
-                except MuseRefused:
-                    rec.update(state='REFUSED')
+                except MuseRefused as ex:
+                    rec.update(state='REFUSED',refusal_job_id=ex.job_id,
+                               refusal_output_sha256=link.sha(ex.response.encode()))
                     link.save(receipt, rec)
                     raise
                 except Exception:

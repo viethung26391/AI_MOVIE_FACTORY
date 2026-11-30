@@ -47,7 +47,7 @@ def validate_draft(obj):
 
 def refusal(text):
     t=text.strip().casefold().replace('’',"'")
-    return t.startswith(("sorry, i can't help you with this request", "i can't help with this request", "i cannot assist with this request", "xin lỗi, tôi không thể hỗ trợ yêu cầu này"))
+    return t.startswith(("sorry, i can't help you with this request", "i can't help with this request", "i cannot assist with this request", "xin lỗi, tôi không thể hỗ trợ yêu cầu này", "xin lỗi, tôi không thể giúp bạn xử lý yêu cầu này ngay được"))
 
 def muse_advice(client,home,folder,context,instruction):
     if hasattr(client,"run_prompt"):
