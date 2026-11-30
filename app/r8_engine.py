@@ -227,6 +227,10 @@ class Engine:
                     active_scenes={x[0] for x in self.store.db.execute(
                         "SELECT DISTINCT s.scene_id FROM muse_jobs j JOIN shots s ON j.project_id=s.project_id AND j.shot_id=s.id WHERE j.project_id=? AND j.kind='video' AND LOWER(j.status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed')",(self.pid,))}
                 reason=admission(self.scene_pool,kind,self.scene_pool_admissions,scene_id,active_scenes)
+                if reason=='SCENE_VIDEO_ALREADY_ACTIVE':
+                    # An unresolved job locks its scene, not the account pool.
+                    # Existing reconciliation decides whether to wait or review.
+                    return False,'Scene còn video chưa đối soát; không gửi trùng'
                 if reason:
                     self.resource_wait=True;return False,'Đang chờ suất Muse: '+reason
             if time.monotonic()<self.deferred_until.get(t,0):
@@ -294,7 +298,9 @@ class Engine:
         if kind=='video' and refs and not self.allow_refs:raise ValueError('Cần xác nhận thử video reference tại Cài đặt')
         if self.check_stop():return
         jid=self.store.save_job(self.pid,t,'AUTO_POOL',kind)
-        if self.strict_scene_pool:self.scene_pool_admissions+=1
+        if self.strict_scene_pool:
+            self.scene_pool_admissions+=1
+            self.state['scene_pool_admission_debit']=self.scene_pool_admissions
         if kind=='image':
             with self.store.transaction():self.store.db.execute('INSERT INTO native_attempts VALUES(?,?,?,?,?)',(jid,self.pid,t,json.dumps(inputs or {}),''))
         from .hf14_policy import write
@@ -338,7 +344,8 @@ class Engine:
                     report=self.shared_muse_health.refresh()
                     self.scene_pool=report['observation']
                     self.pool_view=legacy_view(self.scene_pool)
-                    self.scene_pool_admissions=0
+                    from .cp07_scene_pool import refresh_debit
+                    self.scene_pool_admissions=refresh_debit(self.inflight)
                     self.state['shared_muse_health']=report
                 else:
                     cl=self.client.fork() if hasattr(self.client,'fork') else self.client
@@ -351,7 +358,8 @@ class Engine:
                     if self.strict_scene_pool:
                         from .cp07_scene_pool import observe
                         self.scene_pool=observe(accounts,health)
-                        self.scene_pool_admissions=0
+                        from .cp07_scene_pool import refresh_debit
+                        self.scene_pool_admissions=refresh_debit(self.inflight)
             except Exception:
                 self.pool_view=None;self.scene_pool=None
             if self.pool_view is not None:
@@ -362,6 +370,7 @@ class Engine:
                 self.capacity=min(self.configured_capacity,self.pool_count or 0)
                 self.state['scene_pool']=self.scene_pool
                 self.state['scene_pool_capacity']=self.capacity
+                self.state['scene_pool_admission_debit']=self.scene_pool_admissions
             self.state.update(pool_count=self.pool_count,pool_capacity=self.capacity,pool_view=self.pool_view)
             return
         if not self.parallel or not hasattr(self.client,'accounts') or time.monotonic()-self.pool_checked<30:return
@@ -478,7 +487,8 @@ class Engine:
             if j['status'].lower() not in ACTIVE:continue
             if not scoped and (not j['provider_jobid'] or j['account_email']!='AUTO_POOL'):continue
             jid=j['id'];status=j['status'].lower()
-            if jid in self.inflight:continue
+            if jid in self.inflight or (self.autonomous and jid in self.recovery_futures):
+                waiting=True;continue
             if self.normalize_old(j):return True,False,[]
             if not j['provider_jobid']:
                 if not self.autonomous and scoped and isinstance(self.client,MuseClient) and jid not in self.media_reviewed and j['account_email']=='AUTO_POOL':
@@ -766,10 +776,25 @@ class Engine:
         if not scenes or not shots or not slots:return 'BLOCKED',['Chưa có gói kịch bản native đã áp dụng']
         if any(not dialogue_r7.strict(sh) for sh in shots):return 'BLOCKED',['Cần kịch bản V7 có Dialogue Lock']
         original_slots=slots[:];direction_errors=[];eligible={s['id'] for s in shots}
+        dispatch=None
+        if self.strict_scene_pool and self.mode=='film':
+            from .cp07_scene_pool import dispatch_view,ordered_scenes,ordered_slots
+            dispatch=dispatch_view(scenes,shots,slots,(j for group in p.jobs.values() for j in group))
+            self.state['scene_dispatch']={k:v for k,v in dispatch.items() if k!='slot_scene'}
+            # Only scheduling order changes; scope/continuity/render order stays original.
+        direction_progress=False;direction_deferred=False
         if self.smart:
             from .hf16_shot_scope import shot_slots
             from .hf16_direction import context_for
-            for sh in shots:
+            # One new resolved/terminal direction per scheduler pass. Allow
+            # existing verified directions, reconciliation and media work to
+            # progress between new calls, rather than planning a whole series
+            # synchronously before the first media submission.
+            direction_shots=shots
+            if dispatch is not None:
+                rank={s['scene_id']:i for i,s in enumerate(dispatch['scenes'])}
+                direction_shots=sorted(shots,key=lambda sh:rank[sh['scene_id']])
+            for sh in direction_shots:
                 t=sh['id']
                 if self.check_stop():return 'WAIT',[]
                 # Already sent media is reconciled without any new direction submission.
@@ -777,10 +802,16 @@ class Engine:
                 try:
                     ctx=context_for(self.store,self.pid,sh);key=ctx['input_sha256']
                     if key in self.direction_errors:raise ValueError(self.direction_errors[key])
+                    new_direction=key not in self.direction_cache
+                    if dispatch is not None and new_direction and direction_progress:
+                        eligible.discard(t);direction_deferred=True;continue
                     try:self.direction(sh)
                     except autonomous_engine.Deferred:raise
                     except Exception as ex:
-                        self.direction_errors[key]=clean_progress_detail(ex)[:400];raise
+                        self.direction_errors[key]=clean_progress_detail(ex)[:400]
+                        if dispatch is not None and new_direction:direction_progress=True
+                        raise
+                    if dispatch is not None and new_direction:direction_progress=True
                 except Exception as ex:
                     eligible.discard(t);direction_errors.append(t+' · '+clean_progress_detail(ex)[:400])
             # Only image dependencies of eligible Shots. Shared storyboard and masters remain allowed.
@@ -793,7 +824,7 @@ class Engine:
             self.state['scope_qc']=sum(sh['status']=='QC_PASS' for sh in shots)
             if not eligible:
                 moved,waiting,errors=self.collect({s['id'] for s in shots}|{s['slot_id'] for s in original_slots})
-                if moved:return 'WORK',[]
+                if moved or (direction_progress and direction_deferred):return 'WORK',[]
                 return ('WAIT' if waiting else 'BLOCKED'),direction_errors+errors
 
         # Restore prior approved Masters, with actual backup, on worker connection.
@@ -899,23 +930,26 @@ class Engine:
         blocked_scenes={sc['id'] for sc in scenes if scene_blocked(sc)}
         if blocked_scenes:errors.append('Cần Master/bảng tham chiếu đã duyệt hoặc kịch bản hợp lệ cho: '+', '.join(sorted(blocked_scenes)))
         allowed_slots={s['slot_id'] for sc in scenes if sc['id'] not in blocked_scenes for s in p.scope(sc['episode_id'],sc['id'])[2]}
-        for slot in slots:
-            sid=slot['slot_id']
-            if sid not in allowed_slots or asset_reuse.is_master(slot) or pro_master.is_sheet(slot) or slot['selected_asset_id']:continue
-            if self.smart and sid not in image_needed:continue
-            if self.pending(sid):continue
-            if sid in self.local_errors:errors.append(self.local_errors[sid]);continue
-            candidates=self.candidates(slot)
-            if candidates:
-                try:native.select_candidate(self.store,self.pid,sid,candidates[0]['asset_id']);return 'WORK',[]
-                except Exception as ex:self.local_errors[sid]=sid+' — '+str(ex)[:200];errors.append(self.local_errors[sid]);continue
-            if any(not p.slot_by.get(x,{}).get('selected_asset_id') for x in json.loads(slot['spec']).get('depends_on_asset_keys',[])):continue
-            ok,why=self.can_submit(sid)
-            if not ok:errors.append(sid+' — '+why);continue
-            try:self._image(slot);return 'WORK',[]
-            except autonomous_engine.Deferred as ex:errors.append(sid+' — '+str(ex));continue
-            except Exception as ex:self.local_errors[sid]=sid+' — '+str(ex)[:200];errors.append(self.local_errors[sid])
-        for sc in scenes:
+        def process_images():
+            for slot in (ordered_slots(slots,dispatch) if dispatch is not None else slots):
+                sid=slot['slot_id']
+                if sid not in allowed_slots or asset_reuse.is_master(slot) or pro_master.is_sheet(slot) or slot['selected_asset_id']:continue
+                if self.smart and sid not in image_needed:continue
+                if self.pending(sid):continue
+                if sid in self.local_errors:errors.append(self.local_errors[sid]);continue
+                candidates=self.candidates(slot)
+                if candidates:
+                    try:native.select_candidate(self.store,self.pid,sid,candidates[0]['asset_id']);return True
+                    except Exception as ex:self.local_errors[sid]=sid+' — '+str(ex)[:200];errors.append(self.local_errors[sid]);continue
+                if any(not p.slot_by.get(x,{}).get('selected_asset_id') for x in json.loads(slot['spec']).get('depends_on_asset_keys',[])):continue
+                ok,why=self.can_submit(sid)
+                if not ok:errors.append(sid+' — '+why);continue
+                try:self._image(slot);return True
+                except autonomous_engine.Deferred as ex:errors.append(sid+' — '+str(ex));continue
+                except Exception as ex:self.local_errors[sid]=sid+' — '+str(ex)[:200];errors.append(self.local_errors[sid])
+            return False
+        if dispatch is None and process_images():return 'WORK',[]
+        for sc in (ordered_scenes(scenes,dispatch) if dispatch is not None else scenes):
             sid=sc['id'];ss=self.store.shots(self.pid,sid)
             if sid in blocked_scenes and any(x['status']!='QC_PASS' for x in ss):continue
             if not self.store.gates(sc)['B']:
@@ -999,6 +1033,10 @@ class Engine:
                 if key in self.local_errors:errors.append(self.local_errors[key]);continue
                 try:self.render_scene(sc,ss);return 'WORK',[]
                 except Exception as ex:self.local_errors[key]=sid+' — dựng cảnh: '+str(ex)[:200];errors.append(self.local_errors[key])
+        # With scene scheduling, try ready video/QC first; if none can
+        # progress, spend available capacity on missing scene-local images.
+        if dispatch is not None and process_images():return 'WORK',[]
+        if direction_progress and direction_deferred:return 'WORK',[]
         if self.shot_ids is not None:
             fresh=[self.store.shot(self.pid,x) for x in self.shot_ids]
             if not blocked_scenes and not waiting and all(x['status']=='QC_PASS' and x['id'] not in self.local_errors and not self.pending(x['id']) for x in fresh):

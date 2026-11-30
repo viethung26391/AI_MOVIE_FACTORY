@@ -61,3 +61,64 @@ def admission(view,kind,admitted,scene_id,active_scenes):
     if kind=='video' and scene_id in active_scenes:return 'SCENE_VIDEO_ALREADY_ACTIVE'
     if view['free'][kind]<=admitted:return 'NO_OBSERVED_FREE_ACCOUNT'
     return None
+
+
+# Ordering only: the existing R8 gate, continuity and gateway lease remain
+# authoritative. Never infer an account or create a second lease system.
+ACTIVE_VIDEO=frozenset(('submitting','unknown','started','queued','pending','running','processing','in_progress','completed'))
+
+def dispatch_view(scenes,shots,slots,jobs):
+    """Build a project-scoped scene queue from durable local jobs.
+    Unknown jobs hold their own scene, not every other scene. One shot may
+    have multiple attempts, but each existing logical job is counted once.
+    """
+    rows={s['id']:{'scene_id':s['id'],'episode_id':s['episode_id'],'video_attempts':0,
+                   'video_active':0,'unknown_video':0,'image_attempts':0,'image_active':0,
+                   'shots':0,'qc_pass':0} for s in scenes}
+    shot_scene={sh['id']:sh['scene_id'] for sh in shots if sh['scene_id'] in rows}
+    slot_scene={}
+    for slot in slots:
+        typ=slot['owner_type'];oid=slot['owner_id']
+        sid=oid if typ=='storyboard' else shot_scene.get(oid) if typ=='keyframe' else None
+        if sid in rows:slot_scene[slot['slot_id']]=sid
+    for sh in shots:
+        if sh['id'] in shot_scene:
+            row=rows[shot_scene[sh['id']]]
+            row['shots']+=1;row['qc_pass']+=int(sh['status']=='QC_PASS')
+    seen=set()
+    for job in jobs:
+        jid=job['id']
+        if jid in seen:continue
+        seen.add(jid)
+        kind=job['kind'];target=job['shot_id'];state=job['status'].lower()
+        sid=shot_scene.get(target) if kind=='video' else slot_scene.get(target) if kind=='image' else None
+        if sid not in rows:continue
+        row=rows[sid]
+        row[kind+'_attempts']+=1
+        if state in ACTIVE_VIDEO:row[kind+'_active']+=1
+        if kind=='video' and state in ('submitting','unknown'):row['unknown_video']+=1
+    ordered=sorted(rows.values(),key=lambda row:(bool(row['video_active']),row['video_attempts']))
+    return {'schema':'CP07_SCENE_DISPATCH_V1','authority':'ORDER_ONLY_EXISTING_GATES_AND_GATEWAY_LEASE',
+            'scenes':ordered,'slot_scene':slot_scene}
+
+def ordered_scenes(scenes,view):
+    rank={row['scene_id']:i for i,row in enumerate(view['scenes'])}
+    return sorted(scenes,key=lambda scene:rank[scene['id']])
+
+def ordered_slots(slots,view):
+    # Spread scene-local image work across scenes. Shared masters and
+    # unclassified slots retain their original order and priority.
+    rows={r['scene_id']:r for r in view['scenes']}
+    def rank(slot):
+        row=rows.get(view['slot_scene'].get(slot['slot_id']))
+        if row is None:return (0,0,0,0)
+        return (1,bool(row['video_active']),row['image_active'],row['image_attempts'])
+    return sorted(slots,key=rank)
+
+def refresh_debit(inflight):
+    """Conservative debit for submitted HTTP futures not yet reconciled.
+    A new pool observation cannot establish that those sends were accepted
+    or reflected in the gateway's busy count. The next refresh after drain
+    releases this temporary debit; no account-specific claim is made.
+    """
+    return len(inflight)

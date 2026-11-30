@@ -69,3 +69,84 @@ def test_engine_shared_observation_debit(tmp_path):
         e.pool_checked=-1e20;e.refresh_pool()
         assert e.can_submit(sid)[0]
     finally:e.recovery_executor.shutdown();db.close()
+
+
+def test_dispatch_across_episode_boundaries_without_changing_scope_order():
+    from app.cp07_scene_pool import dispatch_view,ordered_scenes,ordered_slots
+    scenes=[{'id':'A','episode_id':'S01E01'},{'id':'B','episode_id':'S01E01'},{'id':'C','episode_id':'S01E02'}]
+    shots=[{'id':s['id']+'1','scene_id':s['id'],'status':'PENDING'} for s in scenes]
+    slots=[{'slot_id':'M','owner_type':'character','owner_id':'MASTER'}]+[
+        {'slot_id':s['id']+'I','owner_type':'storyboard','owner_id':s['id']} for s in scenes]
+    jobs=[{'id':'J1','kind':'video','shot_id':'A1','status':'UNKNOWN'},
+          {'id':'J2','kind':'video','shot_id':'B1','status':'DOWNLOADED'},
+          {'id':'J3','kind':'image','shot_id':'BI','status':'started'},
+          {'id':'J4','kind':'video','shot_id':'OUTSIDE','status':'started'}]
+    view=dispatch_view(scenes,shots,slots,jobs+[jobs[0]])
+    assert [s['id'] for s in ordered_scenes(scenes,view)]==['C','B','A']
+    assert [s['id'] for s in scenes]==['A','B','C']
+    assert [s['slot_id'] for s in ordered_slots(slots,view)]==['M','CI','BI','AI']
+    rows={s['scene_id']:s for s in view['scenes']}
+    assert rows['A']['video_active']==rows['A']['unknown_video']==1
+    assert rows['B']['video_attempts']==1 and rows['B']['video_active']==0
+    assert rows['C']['episode_id']=='S01E02'
+    assert sum(s['video_attempts'] for s in rows.values())==2
+
+def test_refresh_does_not_release_unreconciled_send(tmp_path):
+    from concurrent.futures import Future
+    db,pid=make(tmp_path,'none');cl=PoolMuse();cl.n_accounts=1
+    e=r.Engine(db,tmp_path,pid,'','film',cl,capacity=10,autonomous=True,strict_scene_pool=True)
+    try:
+        sid=db.shots(pid)[0]['id']
+        f=Future()
+        e.inflight['pending_http']=(sid,f)
+        e.refresh_pool()
+        assert e.scene_pool_admissions==1
+        assert e.state['scene_pool_admission_debit']==1
+        assert not e.can_submit(sid)[0]
+        e.inflight.clear()
+        e.pool_checked=-1e20;e.refresh_pool()
+        assert e.can_submit(sid)[0]
+        assert not cl.calls
+    finally:e.recovery_executor.shutdown();db.close()
+
+def test_unknown_scene_is_not_account_shortage(tmp_path):
+    db,pid=make(tmp_path,'none');cl=PoolMuse();cl.n_accounts=2
+    e=r.Engine(db,tmp_path,pid,'','film',cl,capacity=10,autonomous=True,strict_scene_pool=True)
+    try:
+        first=db.shots(pid)[0]
+        second=db.add_shot(pid,first['scene_id'],'Second shot',10)
+        jid=db.save_job(pid,first['id'],'AUTO_POOL','video')
+        db.update_job(jid,'UNKNOWN',error='Uncertain')
+        e.refresh_pool()
+        ok,reason=e.can_submit(second)
+        assert not ok and 'không gửi trùng' in reason
+        assert not e.resource_wait
+    finally:e.recovery_executor.shutdown();db.close()
+
+
+def test_strict_scene_pool_prepares_direction_incrementally(tmp_path,monkeypatch):
+    from app import hf16_direction
+    db,pid=make(tmp_path,'none');cl=PoolMuse();cl.n_accounts=3
+    first=db.shots(pid)[0]
+    scene=db.add_scene(pid,'S01E02','Second episode','Story',10)
+    second=db.add_shot(pid,scene,'Independent shot',10)
+    monkeypatch.setattr(r.dialogue_r7,'strict',lambda sh:True)
+    monkeypatch.setattr(hf16_direction,'context_for',lambda store,pid,sh:{'input_sha256':sh['id']})
+    monkeypatch.setattr(r.asset_reuse,'sync',lambda *args:True)
+    e=r.Engine(db,tmp_path,pid,'','film',cl,capacity=10,autonomous=True,
+               strict_scene_pool=True,direction_gpt=object())
+    calls=[]
+    def direction(sh):
+        key=sh['id']
+        if key not in e.direction_cache:
+            calls.append(key);e.direction_cache[key]={'prepared':True}
+        e.direction_contexts[key]={'input_sha256':key}
+        return e.direction_cache[key]
+    monkeypatch.setattr(e,'direction',direction)
+    try:
+        assert e.step()[0]=='WORK'
+        assert len(calls)==1
+        assert e.step()[0]=='WORK'
+        assert set(calls)=={first['id'],second}
+        assert not cl.calls
+    finally:e.recovery_executor.shutdown();db.close()

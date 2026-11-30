@@ -99,3 +99,23 @@ def test_latest_is_display_copy_and_no_positive_on_failure(tmp_path):
     assert not health.ready('video') and health.latest()['observation'] is None
     assert data['forks']==2
     client.session.close()
+
+
+def test_shared_health_refresh_retains_pending_http_debit(tmp_path):
+    from concurrent.futures import Future
+    db,pid=make(tmp_path,'none')
+    rt,client,data=setup(tmp_path,pid,['SESSION_OK_RECORDED'])
+    e=r.Engine(db,tmp_path,pid,'','film',client,capacity=10,autonomous=True,
+               strict_scene_pool=True,shared_muse_health=rt.muse_health)
+    try:
+        sid=db.shots(pid)[0]['id']
+        e.inflight['pending_http']=(sid,Future())
+        e.refresh_pool()
+        assert e.scene_pool['free']['video']==1
+        assert e.scene_pool_admissions==1
+        assert not e.can_submit(sid)[0]
+        e.inflight.clear()
+        e.pool_checked=-1e20;e.refresh_pool()
+        assert e.scene_pool_admissions==0 and e.can_submit(sid)[0]
+        assert not data['sends']
+    finally:e.recovery_executor.shutdown();client.session.close();db.close()

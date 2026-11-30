@@ -1,0 +1,6 @@
+# CP07 MEGA02 — autonomous scene dispatch candidate
+- Accepted MEGA01 baseline: Studio 28b102f, Gateway 9a278404. Windows 689 Studio + 15 Gateway tests passed; live synthetic same-thread followup artifact PASS, logical job 26c8fead178421b7aa2388cd720126629016561db162feeeb90171c7adb0389b. Installed gateway unchanged by MEGA02.
+- Opt-in existing strict scene pool: fair scene ordering from actual scoped local jobs, across episodes only when whole-film scope is selected. Ready video/QC before unrelated image generation; scene-local images spread across scenes. Preserve original scope, shot order, continuity and all existing gates. No account-specific dispatch or new leases.
+- Interleave new direction preparation with media instead of planning all shots synchronously before any media; existing caches and refusal boundaries remain authoritative.
+- Conservative debit for outstanding HTTP futures across pool refresh, isolate unresolved video to own scene, avoid duplicate polling while reconciliation future is active. No new retries, refusal bypass, or automated creative approval.
+- Checkpoint now includes observation-only scene dispatch rows and admission debit. UI unchanged. New tests authored; Windows regression and actual multi-account film acceptance pending. No claim of full end-to-end production.
