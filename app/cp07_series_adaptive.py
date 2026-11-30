@@ -6,14 +6,16 @@ from . import hf16_rules
 from .cp07_intelligence import TRANSPORT_LIMIT,REFERENCE_LIMIT,require
 from .cp07_unified_router import digest,require_id
 from .cp07_adaptive_capsule import build,size
-from .cp07_series_memory import snapshot,capsule,assert_current,verify
+from .cp07_series_memory import snapshot,capsule,previous_episode
+from .storage import re_episode
 
 SCHEMA='CP07_SERIES_ADAPTIVE_V1'
 KEY='series_context'
 
 def prepare(home,db_path,pid,task,context,instruction,*,episode_id,provider,mode,
             required_episodes=(),enabled_providers=None,envelope_limit=TRANSPORT_LIMIT,
-            reference_cap=REFERENCE_LIMIT,series_optional_bytes=256000,skill_reserve_bytes=32000):
+            reference_cap=REFERENCE_LIMIT,series_optional_bytes=256000,skill_reserve_bytes=32000,
+            include_local_evidence=False):
     """Mandatory series context and caller context cannot be silently trimmed.
     Reserve optional room for skills, then admit whole earlier episodes.
     Explicit cross-season dependencies supported; no inferred season order.
@@ -26,7 +28,13 @@ def prepare(home,db_path,pid,task,context,instruction,*,episode_id,provider,mode
             and type(series_optional_bytes) is int and 0<=series_optional_bytes<=TRANSPORT_LIMIT
             and type(skill_reserve_bytes) is int and 0<=skill_reserve_bytes<=TRANSPORT_LIMIT,
             'SERIES_ADAPTIVE_BUDGET')
-    source=snapshot(db_path,pid)
+    require(type(include_local_evidence) is bool and re_episode(episode_id)
+            and isinstance(required_episodes,(list,tuple)) and all(re_episode(x) for x in required_episodes),
+            'SERIES_EVIDENCE_SCOPE')
+    scope=[]
+    if include_local_evidence:
+        scope=sorted({episode_id,*required_episodes,*([previous_episode(episode_id)] if previous_episode(episode_id) else [])})
+    source=snapshot(db_path,pid,evidence_home=home if scope else None,evidence_episode_ids=scope)
     task=task.upper()
     base={'instruction':instruction,'context':dict(deepcopy(context),series_context={}),
           'curated_rules':hf16_rules.route(task)}
@@ -48,10 +56,10 @@ def prepare(home,db_path,pid,task,context,instruction,*,episode_id,provider,mode
     receipt={'schema':SCHEMA,'project_id':pid,'source_sha256':source['sha256'],
              'episode_id':episode_id,'series_receipt':series_receipt,'skill_receipt':skill,
              'body_sha256':digest(body),'body_bytes':size(body),'envelope_limit_bytes':envelope_limit,
-             'reserved_skill_bytes':reserve,'dispatch_authorized':False}
+             'reserved_skill_bytes':reserve,'evidence_episode_ids':scope,'dispatch_authorized':False}
     return body,dict(receipt,sha256=digest(receipt))
 
-def assert_candidate_current(db_path,pid,body,receipt):
+def assert_candidate_current(db_path,pid,body,receipt,*,evidence_home=None):
     """Reject stale or inconsistent local candidates; not an authorization gate.
     Caller must still apply existing policy, provider and send-boundary guards.
     """
@@ -70,7 +78,9 @@ def assert_candidate_current(db_path,pid,body,receipt):
             and sk.get('body_sha256')==receipt['body_sha256']
             and sk.get('body_bytes')==receipt['body_bytes'],
             'SERIES_ADAPTIVE_NESTED_RECEIPT')
-    current=snapshot(db_path,pid)
+    scope=receipt.get('evidence_episode_ids',[])
+    require(not scope or evidence_home is not None,'SERIES_EVIDENCE_HOME_REQUIRED')
+    current=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=scope)
     require(current['sha256']==receipt['source_sha256']==sr['source_sha256'],
             'SERIES_MEMORY_SOURCE_CHANGED')
     series=body['context'][KEY]

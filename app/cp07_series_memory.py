@@ -1,7 +1,7 @@
 """FIX04 P3B1: revision-bound long series context from the existing Studio DB.
 
 Read one consistent SQLite snapshot. No new authoritative story database,
-no creative summaries, no media reads or provider calls. Database approval
+no creative summaries or provider calls. Optional scoped local evidence reads. Database approval
 and media metadata are recorded facts, not verified physical continuity.
 Required episodes and master descriptions are never silently truncated.
 """
@@ -26,12 +26,15 @@ def decode(value,kind):
 def pick(row,fields):
     return {k:row[k] for k in fields}
 
-def snapshot(db_path,pid):
+def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
     """Use the same project/scene/shot IDs and revisions as Studio.
     Only whitelisted creative fields enter the snapshot. No local media paths,
     proxy/account data, raw provider responses or credentials are selected.
     """
     require_id(pid)
+    require(isinstance(evidence_episode_ids,(list,tuple)) and all(re_episode(x) for x in evidence_episode_ids)
+            and (evidence_home is not None or not evidence_episode_ids),'SERIES_EVIDENCE_SCOPE')
+    scope=sorted(set(evidence_episode_ids))
     path=Path(db_path).resolve()
     require(path.is_file(),'SERIES_MEMORY_DB_MISSING')
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
@@ -48,7 +51,7 @@ def snapshot(db_path,pid):
         voices=rows('SELECT character_id,profile FROM r7_voice WHERE project_id=? ORDER BY character_id')
         for v in voices:v['profile']=decode(v['profile'],dict)
         scenes=rows('SELECT id,episode_id,title,script,duration_sec,character_ids,environment_id,dialogues,script_rev,board_rev,video_rev,a_rev,b_rev,c_rev FROM scenes WHERE project_id=? ORDER BY episode_id,id')
-        shots=rows('SELECT id,scene_id,position,prompt,duration_sec,character_ids,environment_id,status,qc_note,media_hash,production_json,reference_asset_ids FROM shots WHERE project_id=? ORDER BY scene_id,position,id')
+        shots=rows('SELECT id,scene_id,position,prompt,duration_sec,character_ids,environment_id,status,qc_note,media_hash,media_path,production_json,reference_asset_ids FROM shots WHERE project_id=? ORDER BY scene_id,position,id')
         require(len(scenes)<=MAX_SCENES and len(shots)<=MAX_SHOTS,'SERIES_MEMORY_SOURCE_TOO_LARGE')
         scene_map={s['id']:s for s in scenes}
         char_ids={x['id'] for x in masters['characters']}
@@ -79,6 +82,10 @@ def snapshot(db_path,pid):
         for sh in shots:
             require_id(sh['id']);require(sh['scene_id'] in scene_map,'SERIES_MEMORY_SHOT_SCOPE')
             refs(sh)
+            local_path=sh.pop('media_path')
+            if scene_map[sh['scene_id']]['episode_id'] in scope:
+                from .cp07_series_evidence import local_evidence
+                sh['actual_local_evidence']=local_evidence(evidence_home,pid,sh,local_path)
             prod=decode(sh.pop('production_json'),dict)
             sh['dialogue_lock']=prod.get('dialogue_lock',[])
             require(isinstance(sh['dialogue_lock'],list),'SERIES_MEMORY_DIALOGUE_LOCK')
@@ -91,6 +98,9 @@ def snapshot(db_path,pid):
         episode_rows={ep:{'episode_id':ep,'scenes':group,'sha256':digest(group)} for ep,group in episodes.items()}
         body={'schema':SCHEMA,'project':project,'masters':masters,'voice_profiles':voices,'episodes':episode_rows,
               'basis':'LOCAL_PLANNED_SCRIPT_AND_RECORDED_STATUS_NOT_VERIFIED_FOOTAGE'}
+        if scope:
+            body['evidence_episode_ids']=scope
+            body['basis']='PLANNED_SCRIPT_RECORDED_APPROVAL_AND_SCOPED_LOCAL_QC_NOT_SEMANTIC_CONTINUITY'
         return dict(body,sha256=digest(body))
 
 def verify(snapshot_value):
@@ -136,6 +146,8 @@ def capsule(source,episode_id,*,required_episodes=(),optional_budget_bytes=25600
               'PRESENT' if prev in episodes else 'MISSING' if prev else 'SEASON_START_OR_BOUNDARY',
           'episode_records':[episodes[k] for k in sorted(mandatory)],
           'basis':source['basis']}
+    if 'evidence_episode_ids' in source:
+        base['evidence_episode_ids']=source['evidence_episode_ids']
     initial=size(base)
     require(initial<=limit,'SERIES_MEMORY_MANDATORY_TOO_LARGE')
     def entities(row):
@@ -167,8 +179,9 @@ def capsule(source,episode_id,*,required_episodes=(),optional_budget_bytes=25600
          'size_basis':'CANONICAL_APP_JSON_NOT_HTTP_OR_TOKENS'}
     return body,dict(rec,sha256=digest(rec))
 
-def assert_current(db_path,source):
+def assert_current(db_path,source,*,evidence_home=None):
     verify(source)
-    current=snapshot(db_path,source['project']['id'])
+    current=snapshot(db_path,source['project']['id'],evidence_home=evidence_home,
+                     evidence_episode_ids=source.get('evidence_episode_ids',[]))
     require(current['sha256']==source['sha256'],'SERIES_MEMORY_SOURCE_CHANGED')
     return True
