@@ -61,6 +61,21 @@ def snapshot(db_path,pid):
         for s in scenes:
             require_id(s['id']);require(re_episode(s['episode_id']),'SERIES_MEMORY_EPISODE_ID')
             refs(s);s['dialogues']=decode(s['dialogues'],list);s['shots']=[]
+        # Gate evidence is from this same SQLite transaction, not a new story store.
+        approvals=rows('SELECT id,scene_id,gate,revision,note,approved_at FROM approvals WHERE project_id=? ORDER BY approved_at,id')
+        by_scene={}
+        for a in approvals:
+            by_scene.setdefault(a['scene_id'],[]).append(a)
+        for sc in scenes:
+            active=True; evidence=[]
+            for gate,approved,current in (('A','a_rev','script_rev'),('B','b_rev','board_rev'),('C','c_rev','video_rev')):
+                active=active and sc[approved]==sc[current] and sc[approved] is not None
+                matches=[a for a in by_scene.get(sc['id'],[]) if a['gate']==gate and a['revision']==sc[current]]
+                if active and matches:
+                    evidence.append(matches[-1])
+                else:
+                    active=False
+            sc['recorded_approval_evidence']=evidence
         for sh in shots:
             require_id(sh['id']);require(sh['scene_id'] in scene_map,'SERIES_MEMORY_SHOT_SCOPE')
             refs(sh)
