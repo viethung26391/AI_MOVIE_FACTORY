@@ -32,7 +32,7 @@ class LocalBot:
         self._url=base.rstrip('/')+'/bot'+token+'/'
         self._opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     def call(self,method,data):
-        if method not in ('getMe','getUpdates','sendMessage'):
+        if method not in ('getMe','getUpdates','sendMessage','getFile'):
             raise ValueError('TELEGRAM_METHOD_NOT_ALLOWED')
         req=urllib.request.Request(self._url+method,
             data=json.dumps(data,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')
@@ -152,7 +152,7 @@ def send_one(db,bot,*,allowed=None):
     with db:db.execute("UPDATE outbox SET state='SENT',telegram_message_id=? WHERE update_id=? AND state='SENDING'",(mid,uid))
     return True
 
-def run(home,base,token,allowed,once=False,*,reader=None):
+def run(home,base,token,allowed,once=False,*,reader=None,file_root=None):
     from filelock import FileLock
     bot=LocalBot(base,token)
     me=bot.call('getMe',{})
@@ -164,10 +164,15 @@ def run(home,base,token,allowed,once=False,*,reader=None):
     with FileLock(str(root/('bot_'+str(me['id'])+'.lock')),timeout=0):
         db=open_queue(home,me['id'])
         try:
-            with db:db.execute("UPDATE outbox SET state='UNKNOWN' WHERE state='SENDING'")
+            with db:
+                db.execute("UPDATE outbox SET state='UNKNOWN' WHERE state='SENDING'")
+                db.execute("UPDATE inbox SET state='FILE_REVIEW_REQUIRED' WHERE state='FILE_CLAIMED'")
             while True:
                 updates=bot.call('getUpdates',{'offset':next_offset(db),'timeout':0 if once else 25,'limit':100,'allowed_updates':['message']})
                 accept_batch(db,updates,allowed,reader=reader)
+                if file_root is not None:
+                    from .cp07_telegram_files import receive_one
+                    receive_one(db,bot,home,me['id'],file_root,allowed)
                 while send_one(db,bot,allowed=allowed):pass
                 if once:return
         finally:db.close()
@@ -177,6 +182,7 @@ def main():
     p.add_argument('--home',required=True)
     p.add_argument('--once',action='store_true')
     p.add_argument('--studio-db',help='Explicit existing Studio SQLite file under --home; read only')
+    p.add_argument('--local-file-root',help='Explicit existing Bot API cache root; enables quarantine intake')
     a=p.parse_args()
     allowed={int(x.strip()) for x in os.environ['HUNGPV_TELEGRAM_ALLOWED_USER_IDS'].split(',') if x.strip()}
     if not allowed or any(x<=0 for x in allowed):
@@ -185,7 +191,7 @@ def main():
     if a.studio_db:
         from .cp07_telegram_projects import StudioReader
         reader=StudioReader(a.home,a.studio_db)
-    run(a.home,os.environ.get('HUNGPV_TELEGRAM_LOCAL_URL','http://127.0.0.1:8081'),os.environ['HUNGPV_TELEGRAM_BOT_TOKEN'],allowed,a.once,reader=reader)
+    run(a.home,os.environ.get('HUNGPV_TELEGRAM_LOCAL_URL','http://127.0.0.1:8081'),os.environ['HUNGPV_TELEGRAM_BOT_TOKEN'],allowed,a.once,reader=reader,file_root=a.local_file_root)
 
 if __name__=='__main__':
     main()
