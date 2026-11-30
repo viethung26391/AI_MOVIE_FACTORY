@@ -1,0 +1,3 @@
+# A3A Native JSON intake foundation
+- A2B HF02 Windows 33 + 12 tests PASS, two actual BROWSER_DOWNLOAD results verified: JSON object 27 bytes account aa96450c3cae; Markdown 40 bytes account a3ea6df343b8. Prior array e2a5404bced7 stays UNKNOWN. Gateway PID 32384; no changes to gateway.
+- New explicit NativeMuseJSON endpoint preserves existing screenplay JSON schema instructions and adds file delivery only. Separate durable task claim, exact request fingerprint, strict JSON and file hash checks, raw bytes stored, passes dict to existing unified Router/A1. No auto fallback or resend. No activation in Studio projects yet, no Markdown creative pipeline yet. Existing refusal handling remains terminal. Windows regression pending.
