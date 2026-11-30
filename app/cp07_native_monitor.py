@@ -39,7 +39,8 @@ def one(folder,router):
         or q['id']!=digest({'version':VERSION,'identity':ident,'prompt_sha256':q['prompt_sha256']})):
         raise ValueError('NATIVE_MONITOR_REQUEST')
     row={'id':q['id'],'task':task,'state':'SUBMIT_PENDING','semantic_state':None,'account_id':None,
-         'stage':None,'native':True,'updated_at':(folder/'request.json').stat().st_mtime}
+         'stage':None,'native':True,'router_task_id':tid,'router_state':route['state'],
+         'updated_at':(folder/'request.json').stat().st_mtime}
     p=folder/'status.json'
     if not p.exists():
         if route['state']!='SEND_CLAIMED':row.update(state='UNKNOWN',semantic_state='RECEIPT_INCOMPLETE')
@@ -49,6 +50,14 @@ def one(folder,router):
         row.update(state='UNKNOWN',semantic_state='RECEIPT_CONFLICT');return row
     row.update(state=s['state'],account_id=safe_id(s.get('account_id')),stage=safe_id(s.get('stage')),
                updated_at=p.stat().st_mtime)
+    # Only bounded operational metadata; no prompt, raw error or credential.
+    attempt=s.get('attempt')
+    if type(attempt) is int and 1<=attempt<=3:row['attempt']=attempt
+    history=s.get('history')
+    if isinstance(history,list):
+        row['history']=[{k:safe_id(h.get(k)) for k in ('account_id','state','stage','error')}
+                        | {'attempt':h.get('attempt') if type(h.get('attempt')) is int and 1<=h['attempt']<=3 else None}
+                        for h in history[-3:] if isinstance(h,dict)]
     semantic=s.get('semantic_state')
     if row['state']=='COMPLETED':
         if semantic=='JSON_RECEIVED':

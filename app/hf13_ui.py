@@ -520,11 +520,13 @@ class Shell(QWidget):
         self.live_scope=QComboBox();self.live_scope.setObjectName('cp07LiveScope');self.live_scope.addItem('Dự án hiện tại',False);self.live_scope.addItem('Toàn hệ thống',True);filters.addWidget(self.live_scope)
         filters.addWidget(QLabel('AI'));self.live_provider=QComboBox();self.live_provider.setObjectName('cp07LiveProvider')
         for name,key in (('Tất cả','ALL'),('GPT','GPT'),('Muse','MUSE'),('Claude','CLAUDE'),('Gemini','GEMINI'),('Tool / chưa gán','UNASSIGNED')):self.live_provider.addItem(name,key)
-        filters.addWidget(self.live_provider);filters.addStretch()
+        filters.addWidget(self.live_provider)
+        self.live_tool_rows=QCheckBox('Hiện tiến trình kỹ thuật Tool');self.live_tool_rows.setChecked(False);filters.addWidget(self.live_tool_rows);filters.addStretch()
         split=QSplitter(Qt.Horizontal);split.setChildrenCollapsible(False);v.addWidget(split,1)
         self.jobs=QTableWidget(0,5);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.jobs.horizontalHeader().setStretchLastSection(True);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.jobs.setColumnWidth(0,150);self.jobs.setColumnWidth(1,150);self.jobs.setColumnWidth(2,155);self.jobs.setColumnWidth(3,145);self.jobs.setColumnHidden(4,True);split.addWidget(self.jobs)
-        self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);split.setStretchFactor(0,5);split.setStretchFactor(1,5);split.setSizes([650,650])
+        self.jobs.setColumnWidth(0,155);self.jobs.setColumnWidth(1,215);self.jobs.setColumnWidth(2,175);self.jobs.setColumnWidth(3,260);self.jobs.setColumnHidden(4,True);self.jobs.setWordWrap(True);split.addWidget(self.jobs)
+        self.jobs.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);split.setStretchFactor(0,6);split.setStretchFactor(1,4);split.setSizes([820,520])
         self.jobs.itemSelectionChanged.connect(self.select_live_job)
         self.jobs.cellDoubleClicked.connect(lambda *_:self.open_selected_gpt_if_any())
         controls=QHBoxLayout();v.addLayout(controls);button(controls,'Chi tiết Job',lambda:st.safe(self.open_selected_job));button(controls,'Mở cửa sổ lớn',lambda:st.safe(self.open_selected_gpt_window));button(controls,'GPT / Workflow',lambda:self.go(5));button(controls,'Muse Live',lambda:st.safe(st.r8.muse_live));button(controls,'ZIP HF16',st.r8.export_direction);self.monitor_scroll=QScrollArea();self.monitor_scroll.setWidgetResizable(True);self.monitor_scroll.setWidget(monitor);self.stack.addWidget(self.monitor_scroll)
@@ -673,13 +675,13 @@ class Shell(QWidget):
             self.unified_poll.tick(lambda:local_snapshot(home,scope,mapped))
             data=self.unified_poll.snapshot
             self.live_gpt_status.setText(self.gpt_jobs_poll.state+' · '+self.unified_poll.state+
-                ' · Receipt không phải heartbeat, Router/Exchange là lớp riêng'+
+                ' · Receipt không phải heartbeat · Gộp Native/Router: '+str(data.get('merged_native_pairs',0))+
                 (' · Dữ liệu bị giới hạn' if data.get('truncated') else '')+
                 (' · Receipt lỗi: '+str(data['invalid_receipts']) if data.get('invalid_receipts') else ''))
             other=[]
             for x in st.store.progress_rows('',100):
-                if x['project_id'] in scope:
-                    other.append(dict(project=x['project_id'],kind=x['category']+' · '+x['item_id'],
+                if x['project_id'] in scope and (self.live_tool_rows.isChecked() or provider=='UNASSIGNED'):
+                    other.append(dict(project=x['project_id'],kind='TOOL · '+x['category']+' · '+x['item_id'],
                         profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x['stage'],id=x['work_id'],provider='UNASSIGNED'))
             for project in projects:
                 project_id=project['id']
@@ -700,7 +702,8 @@ class Shell(QWidget):
                 selected_id=selected.text() if selected else None
                 self.monitor_signature=sig;self.jobs.blockSignals(True);self.jobs.setRowCount(len(rows))
                 for i,row in enumerate(rows):
-                    for k,val in enumerate(row):self.jobs.setItem(i,k,QTableWidgetItem(str(val)))
+                    for k,val in enumerate(row):
+                        item=QTableWidgetItem(str(val));item.setToolTip(str(val));self.jobs.setItem(i,k,item)
                     if selected_id==row[4]:self.jobs.selectRow(i)
                 self.jobs.blockSignals(False);self.select_live_job()
             self.live_research.refresh()

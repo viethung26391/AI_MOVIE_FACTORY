@@ -96,7 +96,10 @@ def profile_labels(profiles):
         aid=safe_id(p.get('gateway_account_id'));label=p.get('label')
         if aid=='—' or not isinstance(label,str) or not label.strip():continue
         labels.setdefault(aid,[]).append(label[:80])
-    return {k:v[0] for k,v in labels.items() if len(v)==1}
+    # A duplicate display name also cannot distinguish two accounts.
+    from collections import Counter
+    counts=Counter(v[0].strip().casefold() for v in labels.values() if len(v)==1)
+    return {k:v[0] for k,v in labels.items() if len(v)==1 and counts[v[0].strip().casefold()]==1}
 
 
 def account_rows(data,profiles,*,stale=False,now=None):

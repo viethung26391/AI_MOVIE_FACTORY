@@ -13,7 +13,7 @@ def text_monitor_rows(home,pid,profiles):
     for item in text_receipt_rows(home,pid)+native_rows(home,pid):
         jid=item['id']
         if jid in combined:
-            combined[jid]=dict(combined[jid],state='UNKNOWN',semantic_state='RECEIPT_CONFLICT',account_id=None)
+            combined[jid]=dict(combined[jid],state='UNKNOWN',semantic_state='RECEIPT_CONFLICT',account_id=None,router_task_id=None,router_state=None)
         else:combined[jid]=item
     def updated(r):
         try:return float(r.get('updated_at') or 0)
@@ -31,7 +31,9 @@ def text_monitor_rows(home,pid,profiles):
         status=' · '.join(str(x) for x in (state,semantic if semantic!=state else None, r.get('stage') if r.get('native') and r.get('stage') not in (None,'—') else None) if x)
         # No raw creative content, gateway error body or keys in summary rows.
         rows.append({'id':r['id'],'shot_id':r['task'],'kind':'MUSE TEXT','status':status,'profile':label,
-                     'elapsed':'—','queue':'—','attempt':'—','media_path':'',
+                     'elapsed':'—','queue':'—','attempt':r.get('attempt','—'),'media_path':'',
+                     'router_task_id':r.get('router_task_id'),'router_state':r.get('router_state'),
+                     'semantic_state':semantic,'receipt_state':state,
                      'error':'AI từ chối; giữ receipt, không tự gửi lại.' if key=='refused' else ('Native JSON · ' if r.get('native') else '')+'Receipt cục bộ · '+status})
     summary=('TEXT · '+str(len(rows))+' receipt hiển thị (tối đa 100) · Chờ/đang xử lý theo receipt: '+str(counts['pending'])+
              ' · JSON: '+str(counts['json'])+' · Từ chối: '+str(counts['refused'])+' · Lỗi: '+str(counts['error'])+
