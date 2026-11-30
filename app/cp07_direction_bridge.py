@@ -35,13 +35,18 @@ class DirectionEndpointRouter:
     model = 'unified-text'
     effort = 'provider-managed'
 
-    def __init__(self, home, project_id, endpoints, *, mode, enabled_providers=None, priority=None):
+    def __init__(self, home, project_id, endpoints, *, mode, enabled_providers=None, priority=None, series=None):
         self.home = Path(home)
         self.core = UnifiedTextRouter(home,project_id,endpoints)
         self.pid = project_id
         self.policy = normalize(mode,enabled_providers=enabled_providers,priority=priority)
         self.mode = mode
         self.last_provider = None
+        self.series=series
+        if series is not None:
+            from .cp07_series_direction import SeriesDirection
+            if not isinstance(series,SeriesDirection) or series.pid!=self.pid or series.home!=self.home.resolve():
+                raise RouteError('SERIES_DIRECTION_SCOPE')
 
     def binding(self,ctx):
         if ctx['project_id'] != self.pid:
@@ -51,12 +56,18 @@ class DirectionEndpointRouter:
             raise RouteError('INVALID_DIRECTION_INPUT_HASH')
         if digest({k:v for k,v in ctx.items() if k!='input_sha256'}) != sha:
             raise RouteError('DIRECTION_INPUT_HASH_MISMATCH')
-        return {'schema':'CP07_DIRECTION_OWNER_V1','project_id':self.pid,
+        owner={'schema':'CP07_DIRECTION_OWNER_V1','project_id':self.pid,
                 'input_sha256':sha,'policy':self.policy}
+        if self.series is not None:owner['series_binding']=self.series.binding(ctx)
+        return owner
 
     def run_attempt(self,task,payload,instruction,*,new_attempt):
         ctx=payload['direction_input']
-        self.binding(ctx)
+        binding=self.binding(ctx)
+        if self.series is not None:
+            marker=self.home/'hf16'/self.pid/ctx['shot_id']/ctx['input_sha256']/'cp07_direction_owner.json'
+            if not marker.is_file() or link.load(marker)!=binding:
+                raise RouteError('SERIES_DIRECTION_JOURNAL_BINDING_CHANGED')
         attempt=payload['attempt']
         if type(attempt) is not int or not 0<=attempt<=5 or task!=('SHOT_DIRECTION' if attempt==0 else 'DIRECTION_FIX'):
             raise RouteError('INVALID_DIRECTION_ATTEMPT')
@@ -71,6 +82,7 @@ class DirectionEndpointRouter:
         # Hold it across the new core's durable claim and execution.
         with FileLock(str(old)+'.lock',timeout=0):
             if old.exists():
+                if self.series is not None:raise RouteError('SERIES_DIRECTION_LEGACY_RECONCILE')
                 rec=read_route(old)
                 if owner.exists():
                     raise RouteError('CONFLICTING_LEGACY_AND_UNIFIED_OWNER')
@@ -83,6 +95,11 @@ class DirectionEndpointRouter:
                     raise RouteError('CACHED_PROVIDER_NOT_ALLOWED')
                 self.last_provider=rec['provider']
                 return rec['result']
+            outbound=payload;guard=None
+            if self.series is not None:
+                outbound=self.series.enrich(task,payload,instruction,binding['series_binding'])
+                identity['series_payload_sha256']=digest(outbound)
+                guard=lambda:self.series.assert_current(ctx,binding['series_binding'])
             if owner.exists():
                 if link.load(owner)!=identity:
                     raise RouteError('DIRECTION_ROUTE_OWNER_MISMATCH')
@@ -92,8 +109,9 @@ class DirectionEndpointRouter:
                 if not new_attempt or receipt.exists():
                     raise RouteError('DIRECTION_HISTORY_UNBOUND_NO_RESEND')
                 link.save(owner,identity)
-            value=self.core.run(task_id,task,payload,instruction,mode=self.mode,
+            value=self.core.run(task_id,task,outbound,instruction,mode=self.mode,
                                 enabled_providers=self.policy['enabled_providers'],
-                                priority=self.policy['priority'])
+                                priority=self.policy['priority'],preflight=guard)
+            if guard is not None:guard()
             self.last_provider=link.load(receipt)['provider']
             return value

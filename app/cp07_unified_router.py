@@ -104,7 +104,8 @@ class UnifiedTextRouter:
                 raise RouteError('INVALID_MODEL_ID')
 
     def run(self, task_id, task, context, instruction, *, mode,
-            enabled_providers=None, priority=None):
+            enabled_providers=None, priority=None, preflight=None):
+        if preflight is not None and not callable(preflight):raise RouteError('INVALID_PREFLIGHT_CALLBACK')
         task_id = require_id(task_id)
         if not isinstance(context, dict) or not isinstance(instruction, str):
             raise RouteError('INVALID_TEXT_INPUT')
@@ -116,6 +117,7 @@ class UnifiedTextRouter:
         receipt = self.root / (task_id + '.json')
         result_path = self.root / (task_id + '.result.json')
         with FileLock(str(receipt)+'.lock', timeout=0):
+            if preflight is not None:preflight()
             prior = link.load(receipt) if receipt.exists() else None
             if prior is not None:
                 if prior.get('identity') != identity:
@@ -160,6 +162,7 @@ class UnifiedTextRouter:
                     continue
                 # A pooled endpoint can reserve exact capacity before the send
                 # claim. No HTTP or other dispatch is allowed in prepare.
+                if preflight is not None:preflight()
                 prepared=None
                 if endpoint.prepare_with_id is not None:
                     prepared=endpoint.prepare_with_id(task_id,plan,context,instruction)

@@ -96,6 +96,11 @@ class RuntimeEndpoints:
         def build(task,ctx,instruction):
             # Preserve exact compiler contract. The package prompt already
             # carries the exported request's workflow and skill documents.
+            if task in ('SHOT_DIRECTION','DIRECTION_FIX') and 'series_context' in ctx and 'series_envelope_limit_bytes' in ctx:
+                from .cp07_adaptive_capsule import build
+                body,_=build(self.home,self.pid,task,ctx,instruction,provider=provider,mode=self.policy['mode'],
+                             enabled_providers=self.policy['enabled_providers'],envelope_limit=ctx['series_envelope_limit_bytes'])
+                return body
             bundle=hf16_rules.route(task)
             body={'instruction':instruction,'context':ctx,'curated_rules':bundle}
             if task!='SCREENPLAY_PACKAGE':
@@ -112,9 +117,9 @@ class RuntimeEndpoints:
         from .cp07_screenplay_package import PreparedScreenplayEndpoint
         return PreparedScreenplayEndpoint(self.home,self.pid,self.endpoints,**self.policy,
                  acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get)
-    def direction(self):
+    def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
-        return DirectionEndpointRouter(self.home,self.pid,self.endpoints,**self.args())
+        return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())
     def doctor(self):
         from .cp07_script_doctor_bridge import ScriptDoctorEndpoint
         return ScriptDoctorEndpoint(self.home,self.pid,self.endpoints,**self.args())

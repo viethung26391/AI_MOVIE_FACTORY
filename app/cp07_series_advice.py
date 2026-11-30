@@ -82,7 +82,7 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
     def stage(label,ctx,prompt):
         current();bounded(ctx,prompt)
         tid=scope+'_'+label
-        value=core.run(tid,task,ctx,prompt,mode=mode,enabled_providers=enabled_providers,priority=priority)
+        value=core.run(tid,task,ctx,prompt,mode=mode,enabled_providers=enabled_providers,priority=priority,preflight=current)
         rec=link.load(core.root/(tid+'.json'))
         require(rec.get('state')=='COMPLETED' and rec.get('task_id')==tid
                 and rec.get('result_sha256')==digest(value) and rec.get('provider') in route['order'],
