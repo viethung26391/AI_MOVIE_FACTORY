@@ -5,6 +5,8 @@
 > Cập nhật ngày 30/11/2026. Mã nghiệp vụ mới nhất: [ddd39fb](https://github.com/viethung26391/AI_MOVIE_FACTORY/commit/ddd39fb6ae71cd50ff9f056e41cca64f32e7ed87).
 > Mốc Windows mới nhất: **7c0aff6 — 55/55 test đạt (10,71 giây), UPDATE PASS.** Bản đồ mới hơn chỉ thay đổi tài liệu.
 
+**[🧠 XEM MIND MAP TOÀN BỘ DỰ ÁN — 9 NHÁNH](MIND_MAP_COMPLETE_PRO.md)**
+
 ## 1. Mở lên xem ngay
 
 **Tiến độ bàn giao: 0/6** — 🟨⬜⬜⬜⬜⬜
