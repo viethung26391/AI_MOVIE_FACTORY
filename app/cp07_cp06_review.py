@@ -88,7 +88,7 @@ def review_existing(client,rec,muse_report,inv,notify=lambda _:None,*,stop=None)
             'muse_status':muse_report['status'],'muse_origin':origin,'notes':notes,
             'editorial_authority':'MUSE_SCRIPT_FIRST_ONLY','approval':'NOT_GRANTED',
             'status':'REVIEW_PASS' if muse_report['status']=='PASS' and not notes else 'PASS_WITH_NOTE',
-            'second_check':'SKIPPED_PASS' if muse_report['status']=='PASS' else 'NOT_COMPLETED'}
+            'second_check':'SKIPPED_PASS' if muse_report['status']=='PASS' and not notes else 'NOT_COMPLETED'}
     if stop is not None and stop.is_set():raise RouteError('SAFE_STOP')
     try:
         with FileLock(str(root/'review.lock'),timeout=0):
@@ -98,7 +98,7 @@ def review_existing(client,rec,muse_report,inv,notify=lambda _:None,*,stop=None)
                 if any(p.name!='review.lock' for p in root.iterdir()) or any(client.core.root.glob(base_id+'_*.json')):
                     raise RouteError('CP06_POST_EXISTING_ARTIFACTS_RECONCILE')
                 link.save(marker,binding)
-            if muse_report['status']!='PASS':
+            if muse_report['status']!='PASS' or issues:
                 if origin=='LOCAL_QC_NOT_COMPLETED' or not issues:
                     result['second_check']='SKIPPED_NO_OBSERVED_ISSUES'
                 else:
@@ -110,7 +110,9 @@ def review_existing(client,rec,muse_report,inv,notify=lambda _:None,*,stop=None)
                         'Return JSON {decision: PASS|REPAIR|UNCERTAIN, reason: string, notes: [{start_ms,end_ms,observation}]}. '
                         'All timecodes are rendered-film milliseconds. No EDL or approval; do not claim unresolved issues are verified.')
                     advice=verify_advice(advice,duration)
+                    # Text advice cannot clear actual unresolved media observations.
                     result['advisory']=dict(advice,provider=provider)
+                    if advice['decision']=='PASS':result['advisory']['decision']='UNCERTAIN' if muse_report['status']=='PASS' else muse_report['status']
                     result['second_check']='ADVISORY_COMPLETED'
                     result['notes']+=map_notes(advice['notes'],ranges,duration,provider)
             if stop is not None and stop.is_set():raise RouteError('SAFE_STOP')

@@ -70,3 +70,17 @@ def test_legacy_auto_edit_cutover_forbidden(tmp_path):
     c=client(tmp_path,[])
     with pytest.raises(ValueError,match='LEGACY_EDL_AUTHORITY_NOT_ALLOWED'):
         post.auto_postproduction(None,'P','E',None,c,1,lambda _:None,'',None,False)
+
+
+def test_pass_with_issues_is_not_clean_pass(tmp_path,picture):
+    rec,_=picture;calls=[];m=Muse();c=client(tmp_path,calls)
+    def response(path,prompt,mode,folder):
+        m.calls.append(path)
+        return json.dumps({'sha256':file_sha256(path),'status':'PASS',
+                           'issues':[{'start_ms':100,'end_ms':200,'observation':'Conflicting voice evidence'}]}),[]
+    m.run=response
+    root=folder(tmp_path,rec)
+    observed,advice=post.review_video(m,c,rec['picture'],{},root,'PICTURE_REVIEW')
+    assert observed['status']=='PASS' and advice['decision']=='UNCERTAIN'
+    assert advice['second_check']=='ADVISORY_COMPLETED' and len(calls)==len(m.calls)==1
+    assert link.load(root/'review.json')['status']=='PASS_WITH_NOTE'

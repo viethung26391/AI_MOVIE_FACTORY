@@ -140,3 +140,87 @@ def main(argv=None):
     return 1 if r['collection_errors'] else 0
 
 if __name__=='__main__':raise SystemExit(main())
+
+
+# Film projection: use existing CP06 and final-mix receipts, no new render or
+# approval. Separate an objectively playable artifact from creative acceptance.
+def film_delivery(home,pid,ep,revision,rec,*,music_requested=False,burn=False):
+    from . import media
+    from .cp07_final_preview import current_mix,load_verified,technical_match
+    home=Path(home).resolve();pid=require_id(pid);ep=require_id(ep)
+    if type(revision) is not int or revision<0:raise RouteError('FILM_DELIVERY_REVISION')
+    ref=home/'fix01j'/pid/'edit'/ep/str(revision)/'draft_ref.json'
+    if ref.resolve()!=ref or not ref.is_file() or link.load(ref)!=rec:
+        raise RouteError('FILM_DELIVERY_DRAFT_CHANGED')
+    if (rec.get('project_id'),rec.get('episode'),rec.get('revision'))!=(pid,ep,revision):
+        raise RouteError('FILM_DELIVERY_IDENTITY')
+    if rec.get('editorial_engine')!='SCRIPT_FIRST_FINAL_EDITOR_V1':
+        raise RouteError('FILM_DELIVERY_SCRIPT_FIRST_REQUIRED')
+    picture_root=home/'hf12'/pid/'drafts'/ep
+    def checked(item,root,ext):
+        path=Path(item['path'])
+        if not path.is_absolute() or path.resolve()!=path or root not in path.parents or path.suffix.lower()!=ext or not path.is_file():
+            raise RouteError('FILM_DELIVERY_ARTIFACT_SCOPE')
+        if not isinstance(item.get('sha256'),str) or media.file_sha256(path)!=item['sha256']:
+            raise RouteError('FILM_DELIVERY_ARTIFACT_HASH')
+        return {'path':str(path),'sha256':item['sha256']}
+    picture=checked({'path':rec['picture'],'sha256':rec['sha256']},picture_root,'.mp4')
+    meta=media.probe_media(picture['path'])
+    ms=round(meta['duration_seconds']*1000)
+    if ms<=0 or abs(ms-rec['duration_ms'])>120:raise RouteError('FILM_DELIVERY_DURATION')
+    picture.update(kind='PICTURE_DRAFT',duration_ms=ms)
+    primary=dict(picture);variants=[];subs={};notes=[]
+    warnings=list(rec.get('warnings',[]))
+    for lang,item in rec.get('subtitles',{}).items():
+        if lang not in ('vi','en'):notes.append('SUBTITLE_LANGUAGE_UNVERIFIED');continue
+        try:
+            sub=checked(item,picture_root,'.srt');sub['formats']={}
+            for ext,alt in item.get('formats',{}).items():
+                if ext not in ('ass','vtt'):raise RouteError('FILM_DELIVERY_SUBTITLE_FORMAT')
+                sub['formats'][ext]=checked(alt,picture_root,'.'+ext)
+            subs[lang]=sub
+        except (ValueError,KeyError,TypeError,OSError):notes.append('SUBTITLE_UNVERIFIED_'+lang.upper())
+    if music_requested:
+        try:
+            mix,cue=current_mix(home,pid,rec)
+            root=home/'hf16'/pid/'post_pilot'/rec['sha256']
+            mixed=checked(mix,root,'.mp4')
+            tech=technical_match(picture['path'],mixed['path'])
+            mixed.update(kind='MIXED_INTERNAL_PREVIEW',duration_ms=tech['duration_ms'])
+            primary=mixed;variants.append(picture)
+            try:
+                final=load_verified(home,pid,ep,rec,mix,cue,burn)
+                if final is None:notes.append('FINAL_MIX_REVIEW_MISSING')
+                else:
+                    if final['state']!='INTERNAL_PREVIEW_READY':notes.append('FINAL_MIX_REVIEW_WITH_NOTES')
+                    warnings.extend(final.get('warnings',[]))
+                    for lang,item in final['burned_subtitles'].items():
+                        variant=checked(item,root,'.mp4')
+                        tech=technical_match(picture['path'],variant['path'])
+                        variants.append(dict(variant,kind='MIXED_BURNED_'+lang.upper(),duration_ms=tech['duration_ms']))
+                    if burn and any(lang not in final['burned_subtitles'] for lang in subs):notes.append('MIXED_BURNED_SUBTITLE_MISSING')
+            except (ValueError,KeyError,TypeError,OSError,RuntimeError):
+                notes.append('FINAL_MIX_REVIEW_UNVERIFIED')
+        except (ValueError,KeyError,TypeError,OSError,RuntimeError):
+            notes.append('MUSIC_MIX_UNAVAILABLE_KEEP_PICTURE')
+    if primary['kind']=='PICTURE_DRAFT':
+        for lang,item in rec.get('burned_subtitles',{}).items():
+            try:
+                if lang not in subs or item['subtitle_sha256']!=subs[lang]['sha256']:raise RouteError('FILM_DELIVERY_SUBTITLE_IDENTITY')
+                variant=checked(item,picture_root,'.mp4')
+                tech=technical_match(picture['path'],variant['path'])
+                variants.append(dict(variant,kind='PICTURE_BURNED_'+lang.upper(),duration_ms=tech['duration_ms']))
+            except (ValueError,KeyError,TypeError,OSError,RuntimeError):notes.append('BURNED_SUBTITLE_UNVERIFIED_'+str(lang))
+        if burn and any(not any(v['kind']=='PICTURE_BURNED_'+lang.upper() for v in variants) for lang in subs):notes.append('PICTURE_BURNED_SUBTITLE_MISSING')
+    if rec.get('completion')!='DRAFT_REVIEWED' or rec.get('muse_review',{}).get('status')!='PASS' or rec.get('muse_review',{}).get('issues'):
+        notes.append('PICTURE_REVIEW_WITH_NOTES')
+    if rec.get('cp07_post_review',{}).get('status')!='REVIEW_PASS':notes.append('POST_REVIEW_NOT_CLEAN_PASS')
+    if rec.get('p1_notes'):notes.append('SHOT_NOTES_PRESENT')
+    timing=rec.get('smart_duration_report')
+    if timing and timing.get('status')=='OUTSIDE_RANGE':notes.append('SMART_DURATION_OUTSIDE_RANGE')
+    body={'schema':'CP07_FILM_DELIVERY_V1','project_id':pid,'episode':ep,'revision':revision,
+          'draft_sha256':digest(rec),'primary':primary,'variants':variants,'subtitles':subs,
+          'timing':timing,'notes':list(dict.fromkeys(notes)),'warnings':list(dict.fromkeys(warnings)),
+          'state':'INTERNAL_PREVIEW_WITH_NOTES' if notes or warnings else 'INTERNAL_PREVIEW_READY',
+          'approval':'NOT_GRANTED','rights':'INTERNAL_PREVIEW_ONLY'}
+    return dict(body,sha256=digest(body))

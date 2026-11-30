@@ -1135,6 +1135,20 @@ class Engine:
                         if music['state']!='INTERNAL_PREVIEW_READY':
                             drafts[ep]['warnings']=list(drafts[ep]['warnings'])+['Nhạc chưa hoàn tất; giữ bản dựng hình. Xem CP07 music NOTE.']
                             drafts[ep]['completion']='COMPLETE_WITH_NOTES'
+                    if unified:
+                        from .cp07_output_collector import film_delivery
+                        try:
+                            delivery=film_delivery(self.home,self.pid,ep,self.store.project(self.pid)['revision'],rec,
+                                music_requested=bool(self.production_runtime is not None and p1cfg.get('cp07_auto_music_preview')),
+                                burn=p1cfg['burn_subtitles'])
+                            drafts[ep]['delivery']=delivery
+                            if delivery['state']=='INTERNAL_PREVIEW_WITH_NOTES':drafts[ep]['completion']='COMPLETE_WITH_NOTES'
+                        except Exception as ex:
+                            # Keep the original rendered draft; no automatic
+                            # rerender or AI resend for a collection failure.
+                            drafts[ep]['delivery']={'state':'OUTPUT_VERIFICATION_REQUIRED','error_type':type(ex).__name__,'approval':'NOT_GRANTED'}
+                            drafts[ep]['completion']='COMPLETE_WITH_NOTES'
+                            problems.append(ep+' — kiểm tra đường dẫn/hash thành phẩm')
                     if rec['muse_review']['status']!='PASS' and rec.get('completion')!='COMPLETE_WITH_NOTES':problems.append(ep+' — Muse yêu cầu sửa bản dựng')
                 except Exception as ex:problems.append(ep+' — '+clean_progress_detail(ex)[:250])
             self.state['fix01j_drafts']=drafts

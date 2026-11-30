@@ -80,3 +80,24 @@ def test_frame_mapping_split_and_unmapped_tail():
 def test_non_script_first_rejected(tmp_path):
     with pytest.raises(ValueError,match='REQUIRES_SCRIPT_FIRST'):
         j.auto_edit(SimpleNamespace(path=tmp_path/'db'),'P','E',None,post_endpoint=endpoint(tmp_path,[]))
+
+
+def test_cp06_pass_with_issue_triggers_advice(tmp_path,picture,monkeypatch):
+    source,_=picture;inv=fixture_inventory(source);calls=[]
+    store=SimpleNamespace(path=tmp_path/'studio.db',shot=lambda pid,sid:{'id':sid})
+    monkeypatch.setattr(d,'inventory',lambda *a,**kw:dict(inv))
+    monkeypatch.setattr(dr,'report_for',lambda *a:{})
+    monkeypatch.setattr(p,'current_notes',lambda *a:[])
+    j.configure(tmp_path,'P',{'enabled':True,'unattended':True,'burn_subtitles':False})
+    muse=Muse('PASS')
+    def response(path,prompt,mode,folder):
+        muse.calls.append(path)
+        return json.dumps({'sha256':file_sha256(path),'status':'PASS',
+                          'issues':[{'start_ms':1900,'end_ms':2100,'observation':'Seam to review'}]}),[]
+    muse.run=response
+    out=j.auto_edit(store,'P','E',muse,unified=True,post_endpoint=endpoint(tmp_path,calls))
+    q=out['cp07_post_review']
+    assert len(muse.calls)==len(calls)==1 and q['second_check']=='ADVISORY_COMPLETED'
+    assert q['status']=='PASS_WITH_NOTE' and q['advisory']['decision']=='UNCERTAIN'
+    assert q['notes'][0]['shot_id']=='S1' and q['notes'][1]['shot_id']=='S2'
+    assert out['completion']=='COMPLETE_WITH_NOTES'

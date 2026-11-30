@@ -365,6 +365,8 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
     if obj.get('sha256')!=att['sha256'] or obj.get('status') not in ('PASS','REPAIR','UNCERTAIN') or not isinstance(obj.get('issues'),list):raise ValueError('Invalid final Muse review')
     for x in obj['issues']:
         if type(x.get('start_ms')) is not int or type(x.get('end_ms')) is not int or not 0<=x['start_ms']<x['end_ms']<=att['duration_ms'] or not isinstance(x.get('observation'),str):raise ValueError('Invalid final issue')
+    if obj['issues']:
+        warnings.append('Muse final QC ghi nhận vấn đề theo timecode; giữ NOTE kể cả khi status=PASS.')
     save(folder/'final_review.json',obj);rec['muse_review']=obj
     if post_endpoint is not None:
         from .cp07_cp06_review import review_existing

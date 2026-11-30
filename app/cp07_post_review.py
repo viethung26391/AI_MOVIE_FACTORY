@@ -99,7 +99,8 @@ def review_scope(muse,client,path,context,folder,kind):
                 link.save(receipt,{'identity':identity,'provider':'MUSE','state':'COMPLETED',
                                   'result':observed,'result_sha256':digest(observed)})
             # Conditional second review. PASS does not incur another AI call.
-            if observed['status']=='PASS':
+            clean_pass=observed['status']=='PASS' and not observed['issues']
+            if clean_pass:
                 advice={'decision':'PASS','reason':'Muse review PASS; conditional second review skipped.',
                         'notes':[],'provider':None,'second_check':'SKIPPED_PASS'}
             else:
@@ -111,12 +112,12 @@ def review_scope(muse,client,path,context,folder,kind):
                 value=verify_advice(value,duration)
                 advice=dict(value,provider=provider,second_check='ADVISORY_COMPLETED')
                 # Text-only advice cannot certify an uncertain/failed media observation.
-                if advice['decision']=='PASS':advice['decision']=observed['status']
+                if advice['decision']=='PASS':advice['decision']='UNCERTAIN' if observed['status']=='PASS' else observed['status']
             if file_sha256(source)!=sha:raise RouteError('POST_REVIEW_SOURCE_CHANGED')
             report={'schema':'CP07_POST_REVIEW_V1','picture_sha256':sha,'duration_ms':duration,
                     'muse':observed,'advisory':advice,'approval':'NOT_GRANTED',
                     'editorial_authority':'MUSE_SCRIPT_FIRST_ONLY',
-                    'status':'REVIEW_PASS' if observed['status']=='PASS' else 'PASS_WITH_NOTE',
+                    'status':'REVIEW_PASS' if clean_pass else 'PASS_WITH_NOTE',
                     'notes':observed['issues']+advice['notes']}
             link.save(root/'review.json',report)
             return observed,advice
