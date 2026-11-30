@@ -41,15 +41,45 @@ def read_owner(home,pid):
 def ensure_fresh(store,pid):
     home=Path(store.path.parent)
     project=store.project(pid)
-    if not project or project['revision']!=0 or store.scenes(pid) or store.shots(pid) or store.jobs(pid) or store.proposals(pid):
+    if (not project or project['revision'] not in (0,1) or store.scenes(pid) or store.shots(pid)
+        or store.jobs(pid) or store.proposals(pid) or store.characters(pid)
+        or store.environments(pid) or store.assets(pid)):
         raise RouteError('CP07_NEW_PROJECT_ONLY')
     if store.one('SELECT request_id FROM package_requests WHERE project_id=?',(pid,)):
         raise RouteError('CP07_EXISTING_REQUEST_RECONCILE')
     if current_path(home,pid).exists() or owner_path(home,pid).exists():
         raise RouteError('CP07_EXISTING_CHECKPOINT_RECONCILE')
+    # Studio.create_project initializes dialogue policy and increments revision
+    # once. Accept only that exact initialization history, not arbitrary REV 1.
+    kinds=[r['kind'] for r in store.many(
+        'SELECT kind FROM events WHERE project_id=? ORDER BY id LIMIT 3',(pid,))]
+    expected=['PROJECT_CREATED']+(['DIALOGUE_POLICY'] if project['revision']==1 else [])
+    if kinds!=expected:raise RouteError('CP07_NEW_PROJECT_ONLY')
+    if project['revision']==1 and not (
+        store.one('SELECT mode FROM r7_policy WHERE project_id=?',(pid,))
+        and store.one('SELECT min_percent FROM r7_coverage_policy WHERE project_id=?',(pid,))):
+        raise RouteError('CP07_NEW_PROJECT_ONLY')
+    for table in ('ai_exchanges','approvals','native_slots','native_attempts','r7_voice','r7_audio','r7_repairs'):
+        if store.one('SELECT 1 AS present FROM '+table+' WHERE project_id=? LIMIT 1',(pid,)):
+            raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+    # A valid QC settings file alone is initialization, not execution history.
+    # Any other file, symlink or invalid settings still requires reconciliation.
+    qc=home/'fix01j'/pid
+    if qc.is_symlink():raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+    if qc.exists():
+        for item in qc.rglob('*'):
+            if item.is_symlink() or (item.is_file() and item!=qc/'settings.json'):
+                raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+        if (qc/'settings.json').exists():
+            from .hf16_fix01j import settings
+            try:
+                if not (qc/'settings.json').is_file():raise ValueError('Invalid settings path')
+                settings(home,pid)
+            except Exception as ex:raise RouteError('CP07_EXISTING_HISTORY_RECONCILE') from ex
     # Reject old AI execution folders even if SQLite no longer has their jobs.
-    for root in (home/'hf15'/pid,home/'fix01j'/pid,home/'ai_exchanges'/pid,home/'gpt2api_link'/pid):
-        if root.exists() and any(x.is_file() or x.is_symlink() for x in root.rglob('*')):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
+    for root in (home/'hf15'/pid,home/'ai_exchanges'/pid,home/'gpt2api_link'/pid):
+        if root.is_symlink() or (root.exists() and any(x.is_file() or x.is_symlink() for x in root.rglob('*'))):
+            raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
     root=home/'hf16'/pid
     if root.exists():
         for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio'):

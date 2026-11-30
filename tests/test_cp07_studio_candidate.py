@@ -73,3 +73,70 @@ def test_existing_request_refused_without_send(tmp_path):
         with pytest.raises(RouteError,match='EXISTING_REQUEST'):execute(db,pid,runtime(tmp_path,pid,m))
         assert not m.calls and not owner_path(tmp_path,pid).exists()
     finally:db.close()
+
+
+def test_studio_initial_dialogue_policy_revision_is_fresh(tmp_path):
+    from app.dialogue_r7 import set_policy
+    from app.hf12_director import configure
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('New Studio','A fictional magic watch.',target_sec=30)
+        set_policy(db,pid,'auto',allow_exception=True)
+        configure(db,pid,100/3)
+        assert db.project(pid)['revision']==1
+        ensure_fresh(db,pid)
+        assert db.project(pid)['revision']==1
+        assert not owner_path(tmp_path,pid).exists()
+        # Actual candidate execute also checks the same gate before exporting.
+        m=Muse(tmp_path,pid,True)
+        with pytest.raises(TimeoutError):execute(db,pid,runtime(tmp_path,pid,m))
+        rec=link.load(current_path(tmp_path,pid))
+        assert rec['base_revision']==1 and rec['state']=='CP07_PENDING' and len(m.calls)==1
+    finally:db.close()
+
+
+def test_revision_one_from_other_history_not_fresh(tmp_path):
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('Old','Existing film.')
+        db.add_character(pid,'Existing master','Description')
+        assert db.project(pid)['revision']==1
+        with pytest.raises(RouteError,match='NEW_PROJECT_ONLY'):ensure_fresh(db,pid)
+    finally:db.close()
+
+
+def test_second_dialogue_edit_not_initial_revision(tmp_path):
+    from app.dialogue_r7 import set_policy
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('New','Film.')
+        set_policy(db,pid,'auto')
+        set_policy(db,pid,'normal')
+        with pytest.raises(RouteError,match='NEW_PROJECT_ONLY'):ensure_fresh(db,pid)
+    finally:db.close()
+
+
+def test_initial_qc_configuration_is_not_execution_history(tmp_path):
+    from app.dialogue_r7 import set_policy
+    from app.hf16_fix01j import configure
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('New','Film.')
+        set_policy(db,pid,'auto')
+        configure(tmp_path,pid,{'enabled':True})
+        ensure_fresh(db,pid)
+        p=tmp_path/'fix01j'/pid/'old_receipt.json'
+        p.write_text('{}')
+        with pytest.raises(RouteError,match='EXISTING_HISTORY'):ensure_fresh(db,pid)
+    finally:db.close()
+
+
+def test_revision_one_with_unrelated_event_not_fresh(tmp_path):
+    from app.dialogue_r7 import set_policy
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('New','Film.')
+        set_policy(db,pid,'auto')
+        with db.transaction():db._event(pid,'OLD_EXECUTION','history')
+        with pytest.raises(RouteError,match='NEW_PROJECT_ONLY'):ensure_fresh(db,pid)
+    finally:db.close()
