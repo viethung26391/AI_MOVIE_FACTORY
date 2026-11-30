@@ -88,6 +88,38 @@ def exact_file(path,raw):
         raise RouteError('NATIVE_LOCAL_FILE_CHANGED')
     if not path.exists():link.atomic(path,raw)
 
+def conversation_event(folder,req,r,semantic=None):
+    """Persist exact verified response evidence, never a send/approval claim."""
+    from .cp07_conversation import observe
+    verify_identity(req,r)
+    text=r.get('text')
+    if (r.get('state')!='COMPLETED' or r.get('cleanup_pending') or
+        not isinstance(text,str) or len(text.encode())>LIMIT or
+        link.sha(text.encode())!=r.get('output_sha256')):
+        return None
+    artifact=[]
+    if semantic in ('JSON_RECEIVED','MARKDOWN_RECEIVED'):
+        a=r['native_artifact']
+        artifact=[{'name':a['filename'],'sha256':a['sha256'],'bytes':a['bytes']}]
+    if semantic=='MARKDOWN_RECEIVED':
+        # A question inside a screenplay document is not a chat clarification.
+        obs={'kind':'ARTIFACT_REVIEW','refusal_latched':False,'artifacts':artifact}
+    elif semantic=='REFUSED':
+        obs=observe(text,prior_refused=True)
+    elif r.get('native_artifact') is not None and not artifact:
+        obs={'kind':'UNVERIFIED_RESPONSE','refusal_latched':False,'artifacts':[]}
+    else:
+        obs=observe(text,attachments=artifact)
+    body={'schema':'CP07_NATIVE_CONVERSATION_EVENT_V1','job_id':req['id'],
+          'prompt_sha256':req['prompt_sha256'],'fingerprint':r['fingerprint'],
+          'response_sha256':r['output_sha256'],'response_source':r.get('response_source'),
+          'text':text,'observation':obs,'send_authorized':False,'approval_authorized':False}
+    h=digest(body);event=folder/('conversation_'+h+'.json')
+    exact_file(event,json.dumps(dict(body,sha256=h),sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
+    return {'kind':obs['kind'],'event_sha256':h,'response_sha256':r['output_sha256'],
+            'refusal_latched':obs['refusal_latched'],'send_authorized':False,'approval_authorized':False}
+
+
 def safe_retry_allowed(req,r,caps):
     """Only a fresh authenticated, exact pre-send FAILED receipt authorizes retry."""
     verify_identity(req,r)
@@ -180,6 +212,13 @@ class NativeMuseJSON:
                     or req.get('id')!=digest({'version':VERSION,'identity':identity,'prompt_sha256':req['prompt_sha256']})
                     or req.get('output_contract')!=expected_contract or req.get('account_id') is not None):
                     raise RouteError('NATIVE_CLAIM_CHANGED_NO_RESEND')
+            # A previously verified refusal is terminal even if this adapter is
+            # invoked directly rather than through the Router's REFUSED latch.
+            refused=folder/'refusal_receipt.json'
+            if refused.is_symlink():raise RouteError('NATIVE_REFUSAL_RECEIPT_LINK')
+            if refused.exists():
+                verify_result(req,link.load(refused))
+                raise RouteError('NATIVE_REFUSAL_RECEIPT_CONFLICT')
             deadline=clock()+1850
             while clock()<deadline:
                 r=self.client._request('GET','/v1/hf16/text/jobs/'+req['id'],timeout=15)
@@ -204,7 +243,31 @@ class NativeMuseJSON:
                             exact_file(folder/'refusal_receipt.json',json.dumps({k:r.get(k) for k in keys},sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
                         except (OSError,ValueError,TypeError):
                             pass
+                        try:
+                            observation=conversation_event(folder,req,r,'REFUSED')
+                            if observation:
+                                status['conversation_observation']=observation
+                                link.save(folder/'status.json',status)
+                        except (OSError,ValueError,TypeError,KeyError):pass
                         raise
+                    except (ValueError,TypeError,KeyError) as ex:
+                        # Unrecognized/missing output contract is still not a production
+                        # result. Preserve diagnostic text without starting a new job.
+                        try:
+                            observation=conversation_event(folder,req,r)
+                            if observation:
+                                status['conversation_observation']=observation
+                                status['semantic_state']='RESPONSE_REVIEW_REQUIRED'
+                                link.save(folder/'status.json',status)
+                        except (OSError,ValueError,TypeError,KeyError):pass
+                        raise
+                    observation=conversation_event(folder,req,r,semantic)
+                    if observation:
+                        status['conversation_observation']=observation
+                        if semantic=='JSON_RECEIVED' and observation['kind'] in ('CLARIFICATION','OPTIONS','CONFIRMATION'):
+                            status['semantic_state']='RESPONSE_REVIEW_REQUIRED'
+                            link.save(folder/'status.json',status)
+                            raise RouteError('NATIVE_CLARIFICATION_REVIEW_REQUIRED_NO_RESEND')
                     path=folder/req['output_contract']['filename']
                     a=r['native_artifact']
                     status.update(semantic_state=semantic,filename=path.name,artifact_sha256=a['sha256'],artifact_bytes=a['bytes'])
