@@ -126,3 +126,11 @@ Sau mỗi lần cập nhật, duy trì đồng bộ bản đồ đơn giản nà
 - Log Bữa cơm của mẹ MOV_CB0B6FA7F2: manifest 14/14 khớp; REVIEW_REQUIRED / MUSE_REFUSED; thiếu native prompt/receipt. Chưa biết nguyên nhân từ chối.
 - Đã code: bổ sung CP07 candidate, request, research, router, Native Prompt, trạng thái và artifact đã xác minh vào ZIP HF16; GET chỉ đọc phản hồi refusal còn lưu trên gateway, kiểm hash/identity, không submit; lưu refusal receipt tương lai. Sửa bộ đếm giới hạn ZIP. Kiểm định lại gói DRAFT_READY trước khi chuyển cổng duyệt/import hiện có.
 - Chưa chạy test bản này trên Windows. Cần xuất lại ZIP dự án hiện tại sau khi cập nhật Studio; không restart gateway, không chạy lại Job. Nhánh 01 Đang làm, 0/6.
+
+
+## Bằng chứng ZIP HF16 CP07 thực tế — 30/11/2026
+- ZIP HF16_DETAIL_20261130_180100_808131.zip thuộc Người thợ làm đồng hồ (MOV_6AAF233DD8), không phải Bữa cơm của mẹ. 35/35 thành viên trong manifest đúng kích thước và SHA-256; omissions rỗng.
+- Đã xong trong phạm vi nghiệm thu chức năng con: xuất bằng chứng Native CP07 (Prompt, Router, receipt, artifact research, phản hồi refusal GET chỉ đọc). Đối chiếu lại độc lập prompt hash, claim digest, Job ID, marker, refusal fingerprint, response hash và checkpoint đều khớp; research artifact/result khớp. 1 GET, 0 job mới theo evidence index. Chưa có log pytest Windows của efd33f3 trong cuộc trao đổi này.
+- Biên kịch vẫn Đang làm: yêu cầu cũ CINEMA MAX/MUSE ONLY có 35.938 byte prompt, 10 rule, 15 tài liệu context; task_contract còn chỉ định GPT là final creative authority trái lựa chọn Muse; trộn hợp đồng Markdown với dữ liệu hợp đồng production package, có lặp rule bundle. Đây là lỗi nhất quán/phân tầng context, chưa chứng minh là lý do refusal. Không có lý do cụ thể trong phản hồi generic. Không tái gửi hay thay đổi Job REFUSED.
+- Lưu ý chẩn đoán: status.json trong ZIP là snapshot trước khi bổ sung response_evidence; evidence_index.json là kết quả cuối của export. Không coi NOT_AVAILABLE trong snapshot là mất response khi file response.txt và hash đã xác minh.
+- Cần so sánh bằng chứng của Bữa cơm của mẹ sau bản Gateway 564292e; không tạo Job mới. Không đổi trạng thái toàn nhánh 01 hay bộ đếm 0/6.
