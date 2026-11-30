@@ -270,6 +270,14 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
         if not unified:raise ValueError('CP07_POST_REQUIRES_SCRIPT_FIRST')
     inv=d.inventory(store,pid,ep,editorial=unified);cfg=settings(store.path.parent,pid);best=cfg['enabled'] and cfg['unattended'];warnings=[];folder=root(store.path.parent,pid)/'edit'/ep/str(inv['revision']);folder.mkdir(parents=True,exist_ok=True);muse.notify=notify;clips=[]
     from .providers import ProviderError
+    # Capture before render/review. The binding is advisory metadata only;
+    # a failed capture never interrupts the existing production workflow.
+    episode_capture=None
+    if unified:
+        from .cp07_episode_binding import capture
+        try:episode_capture=capture(store.path,pid,ep,inv['revision'])
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):
+            pass
     qc_available=True
     try:muse.check()
     except ProviderError as ex:
@@ -378,4 +386,12 @@ def auto_edit(store,pid,ep,muse,notify=lambda _:None,*,unified=False,shot_review
     if best:
         from .hf16_fix01k_p1 import current_notes
         rec['p1_notes']=[n for n in current_notes(store,pid) if n['episode']==ep];rec['warnings']=list(dict.fromkeys(rec.get('warnings',[])+warnings));rec['completion']='COMPLETE_WITH_NOTES' if rec['p1_notes'] or warnings or obj['status']!='PASS' else 'DRAFT_REVIEWED'
+    if unified:
+        from .cp07_episode_binding import finish_binding
+        rec.pop('episode_evidence_binding',None)
+        rec.pop('episode_evidence_binding_status',None)
+        try:
+            rec['episode_evidence_binding']=finish_binding(store.path,pid,ep,inv['revision'],episode_capture,rec)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):
+            rec['episode_evidence_binding_status']='UNAVAILABLE'
     save(ref,rec);save(Path(rec['picture']).parent/'draft.json',rec);return rec

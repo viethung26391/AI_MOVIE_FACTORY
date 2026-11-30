@@ -108,7 +108,9 @@ def snapshot(db_path,pid,*,evidence_home=None,evidence_episode_ids=()):
             row={'episode_id':ep,'scenes':group}
             if ep in scope:
                 from .cp07_series_observed import episode_observations
-                row['recorded_cp06_evidence']=episode_observations(path.parent,pid,ep,project['revision'],group,scoped_sources)
+                from .cp07_episode_binding import context_digest
+                context_sha=context_digest(project,masters,voices,ep,group)
+                row['recorded_cp06_evidence']=episode_observations(path.parent,pid,ep,project['revision'],group,scoped_sources,context_sha=context_sha)
             row['sha256']=episode_digest(row)
             episode_rows[ep]=row
         body={'schema':SCHEMA,'project':project,'masters':masters,'voice_profiles':voices,'episodes':episode_rows,

@@ -1,6 +1,6 @@
 """Read-only reuse of existing Muse/CP06 observations; no new approval.
 Identity checks are not independent visual inspection, nor provenance signatures.
-Legacy CP06 draft_ref is accepted only at the exact current project revision.
+Historical CP06 drafts require an episode context binding captured during production.
 """
 import hashlib
 import json
@@ -67,23 +67,32 @@ def shot_observations(shot,media_path,raw):
     except (OSError,ValueError,TypeError,AttributeError,OverflowError):
         return state('REPORT_UNREADABLE_OR_INVALID')
 
-def episode_observations(data_root,pid,ep,revision,scenes,paths):
+def episode_observations(data_root,pid,ep,revision,scenes,paths,*,context_sha=None):
     base={'state':'NO_CURRENT_REVISION_DRAFT','basis':'RECORDED_RENDER_REVIEW_NOT_INDEPENDENTLY_VERIFIED',
           'approval':'NOT_GRANTED_BY_THIS_CHECK','revision':revision}
     def state(s):return dict(base,state=s)
     if not ID.fullmatch(pid) or not ID.fullmatch(ep):return state('INVALID_SCOPE')
     try:
         root=Path(data_root).resolve()
-        ref=(root/'fix01j'/pid/'edit'/ep/str(revision)/'draft_ref.json').resolve()
-        expected=(root/'fix01j'/pid/'edit'/ep/str(revision))
-        if ref.parent!=expected or not ref.is_file():return base
+        from .cp07_episode_binding import choose_draft,check_binding
+        selected=choose_draft(root,pid,ep,revision)
+        if selected is None:return base
+        ref,render_revision=selected
+        historical=render_revision!=revision
+        base['render_revision']=render_revision
         with ref.open('rb') as f:raw=f.read(MAX_REPORT+1)
         if len(raw)>MAX_REPORT:return state('REPORT_TOO_LARGE_OR_INVALID')
         r=json.loads(raw)
         if (not isinstance(r,dict) or r.get('schema')!='HF12_DRAFT_V1' or
-            (r.get('project_id'),r.get('episode'),r.get('revision'))!=(pid,ep,revision) or
+            (r.get('project_id'),r.get('episode'),r.get('revision'))!=(pid,ep,render_revision) or
             r.get('editorial_engine')!='SCRIPT_FIRST_FINAL_EDITOR_V1'):
             return state('DRAFT_IDENTITY_MISMATCH')
+        binding=r.get('episode_evidence_binding')
+        if binding is None and historical:return base
+        if binding is not None:
+            if not check_binding(r,context_sha):return state('EPISODE_CONTEXT_OR_BINDING_CHANGED')
+        elif r.get('episode_evidence_binding_status')=='UNAVAILABLE':
+            return state('EPISODE_BINDING_UNAVAILABLE')
         sha=r.get('sha256');duration=r.get('duration_ms')
         if not valid_sha(sha) or type(duration) is not int or duration<=0:return state('DRAFT_SCHEMA_INVALID')
         picture=Path(r['picture']).resolve()
@@ -92,7 +101,7 @@ def episode_observations(data_root,pid,ep,revision,scenes,paths):
         if not source_matches(picture,sha):return state('RENDER_HASH_MISMATCH')
         by={sh['id']:sh for sc in scenes for sh in sc['shots']}
         plan=r.get('plan')
-        if not isinstance(plan,dict) or (plan.get('project_id'),plan.get('episode'),plan.get('revision'))!=(pid,ep,revision):
+        if not isinstance(plan,dict) or (plan.get('project_id'),plan.get('episode'),plan.get('revision'))!=(pid,ep,render_revision):
             return state('PLAN_IDENTITY_MISMATCH')
         clips=plan.get('clips')
         if not isinstance(clips,list) or not clips or len(clips)>10000:return state('PLAN_SCHEMA_INVALID')
@@ -145,6 +154,8 @@ def episode_observations(data_root,pid,ep,revision,scenes,paths):
                     muse_status=muse['status'],review_origin=origin or 'RECORDED_DIRECT_REVIEW',
                     coverage='SEGMENTED_PROXY_ONLY' if origin=='SEGMENTED_PROXY_REVIEW_NOT_FULL_FILM' else 'RECORDED_DIRECT_REVIEW',
                     included_shot_ids=sorted(included),issues=issues,recorded_mapped_notes=mapped,
-                    time_basis='RENDER_LOCAL_MS',mapping_basis='RECORDED_NOT_RECOMPUTED')
+                    time_basis='RENDER_LOCAL_MS',mapping_basis='RECORDED_NOT_RECOMPUTED',
+                    episode_binding='VERIFIED' if binding is not None else 'LEGACY_CURRENT_REVISION_ONLY',
+                    historical_reuse=historical)
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
         return state('REPORT_UNREADABLE_OR_INVALID')
