@@ -70,6 +70,9 @@ def verify_result(req,r):
     if r.get('response_source')=='CHAT_REFUSAL':
         if 'native_artifact' in r or not refusal(text):raise RouteError('NATIVE_REFUSAL_INTEGRITY')
         raise MuseRefused(req['id'],text)
+    if r.get('response_source')=='CHAT_REVIEW':
+        verify_review(req,r)
+        raise RouteError('NATIVE_CHAT_REVIEW_REQUIRED_NO_RESEND')
     if r.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK'):raise RouteError('NATIVE_SOURCE')
     a=r.get('native_artifact');c=req['output_contract']
     if not isinstance(a,dict) or any(a.get(k)!=c[k] for k in ('protocol','format','filename')):
@@ -82,6 +85,19 @@ def verify_result(req,r):
     decoded,obj=strict_object(raw)
     if decoded!=text:raise RouteError('NATIVE_TEXT_FILE_CONFLICT')
     return raw,obj
+
+def verify_review(req,r):
+    verify_identity(req,r)
+    text=r.get('text')
+    if (not req.get('conversation_policy') or r.get('state')!='COMPLETED' or r.get('cleanup_pending')
+        or r.get('response_source')!='CHAT_REVIEW' or 'native_artifact' in r
+        or r.get('review_reason') not in ('CLARIFICATION_UNRESOLVED','EXPECTED_FILE_NOT_FOUND')
+        or r.get('conversation_policy_sha256')!=digest(req['conversation_policy'])
+        or not isinstance(text,str) or not 0<len(text.encode())<=LIMIT or refusal(text)
+        or link.sha(text.encode())!=r.get('output_sha256')):
+        raise RouteError('NATIVE_CHAT_REVIEW_INTEGRITY')
+    return text
+
 
 def exact_file(path,raw):
     if path.is_symlink() or (path.exists() and (not path.is_file() or path.read_bytes()!=raw)):
@@ -114,6 +130,10 @@ def conversation_event(folder,req,r,semantic=None):
           'prompt_sha256':req['prompt_sha256'],'fingerprint':r['fingerprint'],
           'response_sha256':r['output_sha256'],'response_source':r.get('response_source'),
           'text':text,'observation':obs,'send_authorized':False,'approval_authorized':False}
+    if r.get('response_source')=='CHAT_REVIEW':
+        verify_review(req,r)
+        body['review_reason']=r['review_reason']
+        body['conversation_policy_sha256']=r['conversation_policy_sha256']
     h=digest(body);event=folder/('conversation_'+h+'.json')
     exact_file(event,json.dumps(dict(body,sha256=h),sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
     return {'kind':obs['kind'],'event_sha256':h,'response_sha256':r['output_sha256'],
@@ -245,6 +265,13 @@ class NativeMuseJSON:
                     status['history']=[{k:x.get(k) for k in ('attempt','state','stage','error','account_id')}
                                        for x in history[-3:] if isinstance(x,dict)]
                 if state=='COMPLETED' and not r.get('cleanup_pending'):
+                    if r.get('response_source')=='CHAT_REVIEW':
+                        verify_review(req,r)
+                        observation=conversation_event(folder,req,r)
+                        status.update(semantic_state='RESPONSE_REVIEW_REQUIRED',conversation_observation=observation,
+                                      review_reason=r['review_reason'])
+                        link.save(folder/'status.json',status)
+                        raise RouteError('NATIVE_CHAT_REVIEW_REQUIRED_NO_RESEND')
                     try:obj,semantic=self.receive(folder,req,r)
                     except MuseRefused:
                         status['semantic_state']='REFUSED'

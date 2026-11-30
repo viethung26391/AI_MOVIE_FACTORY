@@ -93,7 +93,23 @@ def one(folder,router):
                 row['semantic_state']=semantic
             except (ValueError,OSError,TypeError,KeyError,OverflowError):row['semantic_state']='INTEGRITY_ERROR'
         elif semantic=='RESPONSE_REVIEW_REQUIRED':
-            row['semantic_state']='RESPONSE_REVIEW_REQUIRED'
+            try:
+                o=s['conversation_observation'];h=o['event_sha256']
+                if not isinstance(h,str) or not HEX.fullmatch(h):raise ValueError('EVENT_HASH')
+                event=load(folder/('conversation_'+h+'.json'),5_000_000)
+                if (event.get('sha256')!=h or digest({k:v for k,v in event.items() if k!='sha256'})!=h
+                    or event.get('job_id')!=q['id'] or event.get('prompt_sha256')!=q['prompt_sha256']
+                    or event.get('response_sha256')!=s['output_sha256'] or link.sha(event['text'].encode())!=s['output_sha256']
+                    or event.get('send_authorized') is not False or event.get('approval_authorized') is not False):
+                    raise ValueError('EVENT_INTEGRITY')
+                row['semantic_state']='RESPONSE_REVIEW_REQUIRED'
+                row['conversation_state']='REVIEW_REQUIRED'
+                if event.get('response_source')=='CHAT_REVIEW':
+                    if event.get('review_reason')!=s.get('review_reason') or event.get('review_reason') not in ('CLARIFICATION_UNRESOLVED','EXPECTED_FILE_NOT_FOUND') or event.get('conversation_policy_sha256')!=digest(q['conversation_policy']):
+                        raise ValueError('REVIEW_REASON_INTEGRITY')
+                row['review_reason']=safe_id(s.get('review_reason'))
+            except (ValueError,OSError,TypeError,KeyError,AttributeError):
+                row.update(state='UNKNOWN',semantic_state='CONVERSATION_RECEIPT_CONFLICT')
         elif semantic=='REFUSED':
             if (s.get('response_source')=='CHAT_REFUSAL' and route.get('state')=='REFUSED'
                 and route.get('refusal_job_id')==q['id'] and route.get('refusal_output_sha256')==s.get('output_sha256')):
