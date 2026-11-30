@@ -26,13 +26,19 @@ def run_probes(stage,home):
     finally:client.session.close()
 
 def run_one(client,folder,fmt,native,clock=time.monotonic,sleep=time.sleep):
+    if fmt not in ('JSON_ARRAY','JSON_OBJECT','MARKDOWN'):raise RuntimeError('PROBE_FORMAT_INVALID')
+    folder=Path(folder).absolute()
+    if folder.resolve()!=folder or not folder.is_dir():raise RuntimeError('PROBE_FOLDER_INVALID')
     p=folder/(fmt+'.request.json')
+    if p.is_symlink():raise RuntimeError('PROBE_REQUEST_LINK')
     new=not p.exists()
     if new:
         nonce=uuid.uuid4().hex
         filename='a2b_'+nonce[:12]+native.FORMATS[fmt]
         marker='HF16_NATIVE_'+nonce
-        content='exactly the JSON array ["apple","banana","orange"]' if fmt=='JSON_ARRAY' else 'exactly this Markdown: a heading "# Native artifact check" followed by a paragraph "A rose blooms."'
+        content={'JSON_ARRAY':'exactly the JSON array ["apple","banana","orange"]',
+                 'JSON_OBJECT':'exactly the JSON object {"flower":"rose","count":3}',
+                 'MARKDOWN':'exactly this Markdown: a heading "# Native artifact check" followed by a paragraph "A rose blooms."'}[fmt]
         prompt=f'Create a downloadable file named {filename} containing {content}. Attach the actual file to your reply. Request reference: {marker}'
         req={'id':sha(('A2B:'+nonce).encode()),'prompt':prompt,'prompt_sha256':sha(prompt.encode()),
              'account_id':None,'output_contract':{'protocol':native.VERSION,'format':fmt,'filename':filename,'marker':marker}}
@@ -40,7 +46,10 @@ def run_one(client,folder,fmt,native,clock=time.monotonic,sleep=time.sleep):
     else:req=json.loads(read(p))
     c=req['output_contract']
     native.validate_contract(c,req['prompt'])
-    if c['format']!=fmt or sha(req['prompt'].encode())!=req['prompt_sha256']:raise RuntimeError('PROBE_REQUEST_INVALID')
+    if (c['format']!=fmt or sha(req['prompt'].encode())!=req['prompt_sha256']
+        or not isinstance(req.get('id'),str) or len(req['id'])!=64
+        or any(x not in '0123456789abcdef' for x in req['id'])
+        or req.get('account_id') is not None):raise RuntimeError('PROBE_REQUEST_INVALID')
     if new:client._request('POST','/v1/hf16/text/jobs',json=req,timeout=15)
     deadline=clock()+1400;last=None
     while clock()<deadline:
@@ -53,10 +62,14 @@ def run_one(client,folder,fmt,native,clock=time.monotonic,sleep=time.sleep):
             if r.get('response_source')=='CHAT_REFUSAL':raise RuntimeError('PROBE_REFUSED_NO_RESEND')
             art=r['native_artifact'];raw=base64.b64decode(art['content_b64'],validate=True)
             text=native.decode(raw,fmt)
-            ok=json.loads(text)==['apple','banana','orange'] if fmt=='JSON_ARRAY' else [x.strip() for x in text.splitlines() if x.strip()]==['# Native artifact check','A rose blooms.']
+            if fmt=='JSON_ARRAY':ok=json.loads(text)==['apple','banana','orange']
+            elif fmt=='JSON_OBJECT':
+                obj=json.loads(text)
+                ok=obj=={'flower':'rose','count':3} and type(obj['count']) is int
+            else:ok=[x.strip() for x in text.splitlines() if x.strip()]==['# Native artifact check','A rose blooms.']
             if not ok:raise RuntimeError('PROBE_CONTENT_MISMATCH')
             dest=folder/c['filename']
-            if dest.exists() and read(dest)!=raw:raise RuntimeError('PROBE_FILE_CHANGED')
+            if dest.is_symlink() or (dest.exists() and read(dest)!=raw):raise RuntimeError('PROBE_FILE_CHANGED')
             if not dest.exists():link.atomic(dest,raw)
             report={'format':fmt,'job_id':req['id'],'filename':c['filename'],'account_id':r.get('account_id'),
                     'source':r['response_source'],'sha256':sha(raw),'bytes':len(raw),'state':'PASS'}
