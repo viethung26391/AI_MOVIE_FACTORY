@@ -15,6 +15,8 @@ class MuseMonitor(QDialog):
         h=QHBoxLayout();v.addLayout(h);self.cards=[]
         for label in ('Đang xử lý','Đã tải','Lỗi','Chưa rõ'):
             c=QLabel(label+'\n—');c.setAlignment(Qt.AlignCenter);c.setStyleSheet('font-size:18px;font-weight:600;padding:16px;border:1px solid #64748b;border-radius:10px;');h.addWidget(c);self.cards.append((label,c))
+        v.addWidget(QLabel('Các thẻ phía trên chỉ đếm media. TEXT có thống kê riêng; receipt cục bộ không phải heartbeat Gateway.'))
+        self.text_summary=QLabel('TEXT · Chưa đọc receipt');self.text_summary.setWordWrap(True);self.text_summary.setTextFormat(Qt.PlainText);v.addWidget(self.text_summary)
         v.addWidget(QLabel('Dữ liệu Job Studio của dự án hiện tại. Account chỉ hiển thị khi Gateway trả ID xác thực; thời gian là dữ liệu báo cáo, không phải % render.'))
         self.table=QTableWidget(0,6);self.table.setHorizontalHeaderLabels(['Tài nguyên','Loại','Trạng thái','Profile Muse','Thời gian (s)','Job']);self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows);self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers);self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch);v.addWidget(self.table,2)
         self.detail=QPlainTextEdit();self.detail.setReadOnly(True);v.addWidget(self.detail,1)
@@ -46,7 +48,10 @@ class MuseMonitor(QDialog):
             label=(profiles.get(aid,'Gateway ID '+aid) if aid else 'Chưa xác minh')
             vals[0]+=st in ('QUEUED','RUNNING','SUBMIT_PENDING');vals[1]+=st=='COMPLETED';vals[2]+=st=='FAILED';vals[3]+=st=='UNKNOWN'
             extra.append({'id':x['id'],'shot_id':x.get('input_sha256','')[:12],'kind':x.get('mode','MEDIA'),'status':st+' · '+stage,'profile':label,'elapsed':'—','queue':'—','attempt':x.get('recovery_attempts',0),'media_path':'','error':x.get('error','')+(' · Chờ quyền '+domain if domain else '')+' · Checkpoint '+str(max(0,int(time.time()-x.get('updated_at',time.time()))))+'s trước (không phải heartbeat)'})
-        data=extra+data
+        from .cp07_muse_monitor_rows import text_monitor_rows
+        text_rows,text_summary=text_monitor_rows(root,self.pid,store.login_profiles())
+        self.text_summary.setText(text_summary)
+        data=text_rows+extra+data
         for (label,c),n in zip(self.cards,vals):c.setText(str(n)+'\n'+label)
         sig=[(x['id'],x['status'],x['profile'],x['elapsed'],x['queue'],x['attempt'],x['media_path'],x['error']) for x in data]
         if sig==self.signature:return

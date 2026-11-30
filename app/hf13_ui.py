@@ -664,7 +664,9 @@ class Shell(QWidget):
             for project in projects:
                 rows.extend((project['title']+' / '+j['shot_id'],j['kind'],identity(st.store,j['id'])['profile_label'],j['status'],j['id']) for j in st.store.jobs(project['id'])[:50])
                 from .hf16_ai_router import text_receipt_rows
-                rows.extend((project['title'], 'MUSE TEXT · '+x['task'], x.get('account_id') or 'Chưa xác minh',' · '.join(str(v) for v in (x['state'],x.get('semantic_state'),x.get('stage'),x.get('error')) if v),x['id']) for x in text_receipt_rows(st.store.path.parent,project['id']))
+                text_rows=[(project['title'], 'MUSE TEXT · '+x['task'], x.get('account_id') or 'Chưa xác minh',' · '.join(str(v) for v in (x['state'],x.get('semantic_state'),x.get('stage'),x.get('error')) if v),x['id']) for x in text_receipt_rows(st.store.path.parent,project['id'])]
+                if project['id']==pid:rows[0:0]=text_rows
+                else:rows.extend(text_rows)
             sig=(pid,tuple(rows))
             if sig!=self.monitor_signature:
                 selected=self.jobs.item(self.jobs.currentRow(),4) if self.jobs.currentRow()>=0 else None

@@ -1,0 +1,29 @@
+"""Local Muse TEXT evidence for the project-scoped media monitor.
+Do not equate delivery with creative success or receipt age with live health.
+"""
+from .hf16_ai_router import text_receipt_rows
+from .cp07_gateway_live import profile_labels
+from .cp07_live_snapshot import safe_id
+
+def text_monitor_rows(home,pid,profiles):
+    names=profile_labels(profiles);rows=[]
+    counts={'pending':0,'json':0,'refused':0,'error':0,'unknown':0}
+    for r in text_receipt_rows(home,pid):
+        state=r.get('state');semantic=r.get('semantic_state')
+        aid=safe_id(r.get('account_id'))
+        label=names.get(aid,'Gateway ID '+aid) if aid!='—' else 'Chưa xác minh'
+        if state in ('SUBMIT_PENDING','QUEUED','RUNNING'):key='pending'
+        elif state=='COMPLETED' and semantic=='JSON_RECEIVED':key='json'
+        elif state=='COMPLETED' and semantic=='REFUSED':key='refused'
+        elif state=='FAILED' or semantic in ('INVALID_JSON','INTEGRITY_ERROR'):key='error'
+        else:key='unknown'
+        counts[key]+=1
+        status=' · '.join(str(x) for x in (state,semantic if semantic!=state else None) if x)
+        # No raw creative content, gateway error body or keys in summary rows.
+        rows.append({'id':r['id'],'shot_id':r['task'],'kind':'MUSE TEXT','status':status,'profile':label,
+                     'elapsed':'—','queue':'—','attempt':'—','media_path':'',
+                     'error':'AI từ chối; giữ receipt, không tự gửi lại.' if key=='refused' else 'Receipt cục bộ · '+status})
+    summary=('TEXT · '+str(len(rows))+' receipt hiển thị (tối đa 100) · Chờ/đang xử lý theo receipt: '+str(counts['pending'])+
+             ' · JSON: '+str(counts['json'])+' · Từ chối: '+str(counts['refused'])+' · Lỗi: '+str(counts['error'])+
+             ' · Chưa rõ: '+str(counts['unknown']))
+    return rows,summary

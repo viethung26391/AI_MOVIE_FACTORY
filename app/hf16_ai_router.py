@@ -255,7 +255,7 @@ def from_studio(st,pid,folder):
 
 def text_receipts(home,pid):
     home=Path(home);paths=[]
-    for root,pattern in [(home/'hf16'/pid/'muse','*.json'),(home/'hf15'/pid,'*/muse/*.json'),(home/'gpt2api_link'/pid,'*/muse_jobs/*.json')]:
+    for root,pattern in [(home/'hf16'/pid/'muse','*.json'),(home/'hf16'/pid/'runtime_studio'/'muse','*.json'),(home/'hf15'/pid,'*/muse/*.json'),(home/'gpt2api_link'/pid,'*/muse_jobs/*.json')]:
         paths.extend(root.glob(pattern))
     out=[]
     for p in sorted(paths,key=lambda p:str(p),reverse=True):
@@ -267,7 +267,18 @@ def text_receipts(home,pid):
                 if r.get('state')=='COMPLETED':r.update(error=None,error_detail=None)
                 out.append(r)
         except (OSError,ValueError,KeyError):continue
-    return sorted(out,key=lambda r:float(r.get('updated_at') or 0),reverse=True)
+    # Exact copies across legacy/current locations are one receipt. Conflicting
+    # copies are not authoritative evidence of a successful delivery.
+    by_id={}
+    for r in out:
+        jid=r['id'];old=by_id.get(jid)
+        if old is None:by_id[jid]=r
+        elif old!=r:by_id[jid]=dict(old,state='UNKNOWN',semantic_state='RECEIPT_CONFLICT',
+                                  account_id=None,error='RECEIPT_CONFLICT',text=None,outbound_prompt=None)
+    def updated(r):
+        try:return float(r.get('updated_at') or 0)
+        except (ValueError,TypeError):return 0
+    return sorted(by_id.values(),key=updated,reverse=True)
 
 def text_receipt_rows(home,pid):
     return [{k:r.get(k) for k in ('id','task','state','semantic_state','account_id','stage','error','error_detail','attempt','safe_retry','send_boundary','updated_at')} for r in text_receipts(home,pid)[:100]]
