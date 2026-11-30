@@ -65,14 +65,28 @@ def decode(raw, fmt):
 
 
 def evidence(raw, contract, source):
-    if source not in ('DIRECT_LINK', 'BROWSER_DOWNLOAD'):
+    if source not in ('DIRECT_LINK', 'BROWSER_DOWNLOAD','CHAT_JSON'):
         raise ValueError('ARTIFACT_SOURCE')
+    if source=='CHAT_JSON' and contract['format'] not in ('JSON_OBJECT','JSON_ARRAY'):raise ValueError('ARTIFACT_INLINE_FORMAT')
     text = decode(raw, contract['format'])
+    if source=='CHAT_JSON' and not inline_candidate([text],contract):raise ValueError('ARTIFACT_INLINE_NOT_RESULT')
     if refusal(text): raise ValueError('ARTIFACT_REFUSAL')
     return text, {'response_source': source, 'native_artifact': {
         'protocol': VERSION, 'filename': contract['filename'], 'format': contract['format'],
         'bytes': len(raw), 'sha256': sha(raw), 'content_b64': base64.b64encode(raw).decode('ascii')}}
 
+
+def inline_candidate(texts,contract):
+    # Only an entire stable single JSON bubble, never a fragment, prose,
+    # Markdown fence, question/options/approval, or inferred file contents.
+    if contract['format'] not in ('JSON_OBJECT','JSON_ARRAY') or len(texts)!=1:return None
+    try:
+        raw=texts[0].encode('utf-8')
+        obj=json.loads(decode(raw,contract['format']))
+        if isinstance(obj,dict) and (obj.get('schema')=='CP07_CONVERSATION_QUESTION_V1'
+                or obj.get('kind') in ('CLARIFICATION','OPTIONS','CONFIRMATION')):return None
+        return raw
+    except (ValueError,TypeError,AttributeError,UnicodeError):return None
 
 def verify_receipt(r):
     c=r.get('output_contract')
@@ -90,12 +104,13 @@ def verify_receipt(r):
                     and bool(re.fullmatch(r'[a-f0-9]{64}',r['conversation_policy_sha256']))
                     and 0<len(text.encode())<=LIMIT)
         a=r['native_artifact']
-        if (r['response_source'] not in ('DIRECT_LINK','BROWSER_DOWNLOAD') or a['protocol']!=VERSION
+        if (r['response_source'] not in ('DIRECT_LINK','BROWSER_DOWNLOAD','CHAT_JSON') or a['protocol']!=VERSION
             or a['filename']!=c['filename'] or a['format']!=c['format']
             or not isinstance(a['content_b64'],str) or len(a['content_b64'])>LIMIT*4//3+8):return False
         raw=base64.b64decode(a['content_b64'],validate=True)
         return (type(a['bytes']) is int and len(raw)==a['bytes'] and sha(raw)==a['sha256']
-                and decode(raw,c['format'])==text and not refusal(text))
+                and decode(raw,c['format'])==text and not refusal(text)
+                and (r['response_source']!='CHAT_JSON' or inline_candidate([text],c)==raw))
     except (KeyError,ValueError,TypeError,UnicodeError,AttributeError):return False
 
 
@@ -292,6 +307,15 @@ def collect(engine, cookies, expires, aid, prompt, c, progress=lambda **kw:None,
         if cards==1:
             progress(stage='ARTIFACT_DOWNLOAD')
             return finish_artifact(engine,c,thread,download(engine,c,thread),'BROWSER_DOWNLOAD')
+        if not pending and not cards and not links and clock()-stable>=15:
+            raw=inline_candidate(texts,c)
+            if raw is not None:
+                now=snapshot(engine,c,thread=thread);require_bound(now,thread,c)
+                if now.get('texts')==texts and not now.get('cards') and not now.get('links'):
+                    refused=[t for t in now.get('prior_texts',[])+texts if refusal(t)]
+                    if refused:return refused[-1],{'response_source':'CHAT_REFUSAL'}
+                    progress(stage='CHAT_JSON_CAPTURE')
+                    return evidence(raw,c,'CHAT_JSON')
         if conversation is not None and not pending and not review_reason and clock()-stable>=15:
             q=convo.exact_question(texts,conversation)
             if q is not None:

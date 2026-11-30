@@ -137,3 +137,28 @@ def test_exact_question_same_thread(native,monkeypatch):
     assert json.loads(text)=={'ok':True} and meta['response_source']=='DIRECT_LINK'
     assert len(e.sends)==2 and e.resets==1
     assert 'Vietnamese' in e.sends[1]
+
+
+def test_inline_json_receipt_strict():
+    import hf16_native_artifacts as native
+    raw=b'{"schema":"HF16_CINEMA_ADVICE_V1","proposals":[]}'
+    assert native.inline_candidate([raw.decode()],C)==raw
+    for value in ['{"x":1,"x":2}','{"x":NaN}','{"x":1} extra','{"kind":"CLARIFICATION"}','[1]','```json\n{"x":1}\n```']:
+        assert native.inline_candidate([value],C) is None
+    assert native.inline_candidate(['{"x":1}','{"x":2}'],C) is None
+    text,meta=native.evidence(raw,C,'CHAT_JSON')
+    r=dict(meta,state='COMPLETED',text=text,output_sha256=native.sha(raw),output_contract=C)
+    assert native.verify_receipt(r)
+    r['native_artifact']['sha256']='0'*64
+    assert not native.verify_receipt(r)
+
+def test_collect_inline_json_no_resend(native,monkeypatch):
+    e=Engine();clk=Clock();events=[]
+    def snap(engine,c,action='inspect',thread=''):
+        if not e.sends:return {'thread':'https://muse.ai/thread/new','users':0,'stop':False,'approval':False}
+        return {'thread':'https://muse.ai/thread/abcdefghijk','users':1,'bound':True,'stop':False,'approval':False,
+                'texts':['{"ok":true}'],'prior_texts':[],'cards':0,'links':[]}
+    monkeypatch.setattr(native,'snapshot',snap)
+    text,meta=native.collect(e,{},None,'A',P,C,progress=lambda **kw:events.append(kw),timeout=35,clock=clk.now,sleep=clk.sleep)
+    assert json.loads(text)=={'ok':True} and meta['response_source']=='CHAT_JSON'
+    assert len(e.sends)==1 and e.resets==1

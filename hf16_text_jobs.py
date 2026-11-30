@@ -82,7 +82,7 @@ def install(app,auth,cfg,engine,pool,slots,bind,clear,renew,sync):
         return root/jid/'status.json'
     @app.get('/v1/hf16/text/capabilities')
     def caps(_=Depends(auth)):
-        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False,'conversation_protocol':convo.VERSION,'conversation_max_turns':convo.MAX_TURNS,'conversation_live_verified':False,'conversation_exact_questions_v2':True,'conversation_review_receipt_v1':True,'conversation_late_observation_seconds':120}
+        return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':MAX_PROMPT,'max_result_bytes':MAX_RESULT,'account_pin':True,'live_verified':False,'safe_retry_v1':True,'max_attempts':3,'receipt_version':'FIX01E','pool_health_v1':True,'pre_send_proxy_retry':True,'native_artifact_protocol':native.VERSION,'native_artifact_formats':list(native.FORMATS),'native_artifact_max_bytes':native.LIMIT,'native_artifact_live_verified':False,'conversation_protocol':convo.VERSION,'conversation_max_turns':convo.MAX_TURNS,'conversation_live_verified':False,'inline_json_receipt_v1':True,'conversation_exact_questions_v2':True,'conversation_review_receipt_v1':True,'conversation_late_observation_seconds':120}
     @app.get('/v1/hf16/text/jobs/{jid}')
     def status(jid:str,_=Depends(auth)):
         f=locate(jid)
