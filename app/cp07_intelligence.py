@@ -16,6 +16,13 @@ LEVELS=('low','medium','high')
 PROFILES={
     'SCREENPLAY':('high','CREATIVE',512000),
     'SCREENPLAY_PACKAGE':('high','CREATIVE',0), # already carries workflow/capsule
+    # Native author, source mapping and staged package planning.
+    # Their explicit task envelopes already contain the scoped reference data.
+    'SCREENPLAY_MARKDOWN':('high','CREATIVE',0),
+    'SCREENPLAY_MAP':('medium','CREATIVE_REVIEW',0),
+    'PACKAGE_MASTER_PLAN':('high','DIRECTING',0),
+    'PACKAGE_SCENE_DIRECTION':('high','DIRECTING',0),
+    'PACKAGE_DOCUMENTS':('medium','DIRECTING',0),
     'SCENE_CONSULTATION':('high','CREATIVE',256000),
     'SCRIPT_DOCTOR':('high','CREATIVE_REVIEW',384000),
     'SCREENPLAY_REVISION':('high','CREATIVE',512000),

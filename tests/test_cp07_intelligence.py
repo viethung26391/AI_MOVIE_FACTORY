@@ -22,6 +22,18 @@ def test_nine_modes_no_new_provider_or_model(mode):
 def test_all_text_tasks_explicit_profile():
     assert all(t in PROFILES for t,c in TASK_CAPABILITIES.items() if c['kind']=='TEXT')
 
+@pytest.mark.parametrize('task,effort',[
+    ('SCREENPLAY_MARKDOWN','high'),('SCREENPLAY_MAP','medium'),
+    ('PACKAGE_MASTER_PLAN','high'),('PACKAGE_SCENE_DIRECTION','high'),
+    ('PACKAGE_DOCUMENTS','medium'),
+])
+def test_native_profiles_preserve_scope(task,effort):
+    p=plan(task=task)
+    assert p['route']['order']==['MUSE']
+    assert p['requested_reasoning']==effort
+    assert p['optional_reference_budget_bytes']==0
+    assert not p['dispatch_authorized']
+
 def test_reasoning_auto_and_manual():
     assert profile('JSON_NORMALIZE')['target_reasoning']=='low'
     assert plan(task='RESEARCH_PLAN')['requested_reasoning']=='medium'

@@ -5,9 +5,10 @@ from app.storage import Store
 from app import gpt_gateway_link as link
 from app.cp07_runtime import RuntimeEndpoints
 from app.cp07_studio_candidate import execute,read_owner,ensure_fresh,current_path
-from app.cp07_native_output import VERSION,PROTOCOL
+from app.cp07_native_output import VERSION,PROTOCOL,verify_result
 from app.cp07_production_policy import normalize
-from app.cp07_unified_router import RouteError
+from app.cp07_unified_router import RouteError,digest
+from app.hf16_ai_router import MuseRefused
 from app.hf16_ai_router import MuseText
 from test_cp07_studio_candidate import Muse,REFUSAL_VI
 
@@ -51,7 +52,45 @@ def test_native_owner_and_real_package(tmp_path,refuse):
         assert not db.proposals(pid)
         native=tmp_path/'hf16'/pid/'native_text_v1'
         assert len(list(native.glob('*/request.json')))==2
-        assert len(list(native.glob('*/*.json')))==(5 if refuse else 6)
+        # Validate exact receipt semantics rather than counting unrelated JSON
+        # files. P2B1 adds one hash-bound conversation event per terminal job
+        # and a durable refusal receipt instead of an output artifact.
+        claims=list(native.glob('*/request.json'))
+        seen=set();refusals=0
+        for claim in claims:
+            folder=claim.parent
+            saved=link.load(claim);req=saved['request']
+            assert saved['sha256']==digest({k:v for k,v in saved.items() if k!='sha256'})
+            seen.add(req['id'])
+            status=link.load(folder/'status.json')
+            assert status['id']==req['id'] and status['prompt_sha256']==req['prompt_sha256']
+            assert status['state']=='COMPLETED'
+            obs=status['conversation_observation']
+            events=list(folder.glob('conversation_*.json'))
+            assert len(events)==1
+            assert events[0].name=='conversation_'+obs['event_sha256']+'.json'
+            event=link.load(events[0])
+            assert event['sha256']==obs['event_sha256']==digest({k:v for k,v in event.items() if k!='sha256'})
+            assert event['job_id']==req['id']
+            assert event['prompt_sha256']==req['prompt_sha256']
+            assert event['fingerprint']==link.sha(json.dumps(req,sort_keys=True,ensure_ascii=False).encode())
+            assert event['response_sha256']==status['output_sha256']==link.sha(event['text'].encode())
+            assert not event['send_authorized'] and not event['approval_authorized']
+            artifact=folder/req['output_contract']['filename']
+            refusal_receipt=folder/'refusal_receipt.json'
+            if status['semantic_state']=='REFUSED':
+                refusals+=1
+                assert obs['refusal_latched'] and not artifact.exists()
+                receipt=link.load(refusal_receipt)
+                assert receipt['output_sha256']==event['response_sha256']
+                with pytest.raises(MuseRefused):verify_result(req,receipt)
+            else:
+                assert status['semantic_state']=='JSON_RECEIVED'
+                assert not obs['refusal_latched'] and not refusal_receipt.exists()
+                assert artifact.is_file() and link.sha(artifact.read_bytes())==status['artifact_sha256']
+                assert json.loads(artifact.read_bytes().decode('utf-8-sig'))==json.loads(event['text'])
+        assert seen=={q['id'] for q in m.requests}
+        assert refusals==int(refuse)
         assert execute(db,pid,r,resume=True)==out and len(m.requests)==2
         with pytest.raises(RouteError,match='NATIVE_OUTPUT_OWNER_CHANGED'):
             execute(db,pid,rt(tmp_path,pid,m,False),resume=True)
