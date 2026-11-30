@@ -42,6 +42,11 @@ def read_owner(home,pid):
     from .cp07_native_output import VERSION as NATIVE_VERSION
     if 'native_output_version' in rec and (rec['native_output_version']!=NATIVE_VERSION or 'MUSE' not in rec['policy']['enabled_providers']):
         raise RouteError('NATIVE_OUTPUT_OWNER_INVALID')
+    if 'creative_output_version' in rec:
+        from .cp07_creative_workflow import VERSION as CREATIVE_VERSION,check_policy
+        if rec['creative_output_version']!=CREATIVE_VERSION or 'draft_context_version' in rec:
+            raise RouteError('CREATIVE_OUTPUT_OWNER_INVALID')
+        check_policy(rec['policy'],rec.get('native_output_version')==NATIVE_VERSION,True)
     if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
     return rec
 
@@ -105,6 +110,9 @@ def check_intelligence_owner(owner,runtime):
     from .cp07_native_output import VERSION
     if owner.get('native_output_version')!=(VERSION if getattr(runtime,'native_screenplay',False) else None):
         raise RouteError('NATIVE_OUTPUT_OWNER_CHANGED')
+    from .cp07_creative_workflow import VERSION as CREATIVE_VERSION
+    if owner.get('creative_output_version')!=(CREATIVE_VERSION if getattr(runtime,'creative_markdown',False) else None):
+        raise RouteError('CREATIVE_OUTPUT_OWNER_CHANGED')
 
 def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True):
     home=Path(store.path.parent).resolve();require_id(pid)
@@ -134,12 +142,16 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                   'auto_fact_repair':auto_fact_repair is True}
             if getattr(runtime,'studio_intelligence',False):
                 body['studio_intelligence']=True
-                if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST':
+                if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST' and not getattr(runtime,'creative_markdown',False):
                     from .cp07_screenplay_context import VERSION
                     body['draft_context_version']=VERSION
             if getattr(runtime,'native_screenplay',False):
                 from .cp07_native_output import VERSION as NATIVE_VERSION
                 body['native_output_version']=NATIVE_VERSION
+            if getattr(runtime,'creative_markdown',False):
+                from .cp07_creative_workflow import VERSION as CREATIVE_VERSION,check_policy
+                check_policy(runtime.policy,getattr(runtime,'native_screenplay',False),True)
+                body['creative_output_version']=CREATIVE_VERSION
             owner=dict(body,sha256=digest(body));link.save(path,owner)
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)

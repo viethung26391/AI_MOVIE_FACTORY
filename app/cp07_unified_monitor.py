@@ -22,7 +22,7 @@ def merge_native_router(text_rows,route_rows):
         if len(items)!=1 or len(rs)!=1:continue
         t=items[0];r=rs[0];s=t.get('receipt_state');sem=t.get('semantic_state')
         if r['task']!=t['task'] or r['state']!=t.get('router_state'):continue
-        if r['state']=='COMPLETED':ok=s=='COMPLETED' and sem=='JSON_RECEIVED'
+        if r['state']=='COMPLETED':ok=s=='COMPLETED' and sem==('MARKDOWN_RECEIVED' if t['task']=='SCREENPLAY_MARKDOWN' else 'JSON_RECEIVED')
         elif r['state']=='REFUSED':ok=s=='COMPLETED' and sem=='REFUSED'
         elif r['state']=='SEND_CLAIMED':ok=s in ('SUBMIT_PENDING','QUEUED','RUNNING')
         elif r['state']=='UNKNOWN':ok=s in ('FAILED','UNKNOWN') and sem not in ('RECEIPT_CONFLICT','INTEGRITY_ERROR')

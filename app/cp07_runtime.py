@@ -15,7 +15,7 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -34,6 +34,9 @@ class RuntimeEndpoints:
         if type(native_screenplay) is not bool or (native_screenplay and 'MUSE' not in connections):
             raise RouteError('NATIVE_SCREENPLAY_CONFIG')
         self.native_screenplay=native_screenplay
+        from .cp07_creative_workflow import check_policy
+        check_policy(self.policy,native_screenplay,creative_markdown)
+        self.creative_markdown=creative_markdown
         self.endpoints={};self.muse_transport=None;self.muse_health=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
@@ -95,7 +98,7 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
@@ -105,12 +108,12 @@ class RuntimeEndpoints:
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
         if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
+        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
     def envelope(self,provider):
         def build(task,ctx,instruction):
@@ -140,11 +143,17 @@ class RuntimeEndpoints:
         if self.native_screenplay:
             from .cp07_native_output import NativeMuseJSON,VERSION
             old=endpoints['MUSE']
-            endpoints['MUSE']=NativeMuseJSON(self.muse_transport.client,self.home,self.pid).endpoint(old.connection_id,old.model_id,old.ready)
+            adapter=NativeMuseJSON
+            if self.creative_markdown:
+                from .cp07_creative_workflow import CreativeMuseNative
+                adapter=CreativeMuseNative
+            endpoints['MUSE']=adapter(self.muse_transport.client,self.home,self.pid).endpoint(old.connection_id,old.model_id,old.ready)
             version=VERSION
+        from .cp07_creative_workflow import VERSION as CREATIVE_VERSION
         return PreparedScreenplayEndpoint(self.home,self.pid,endpoints,**self.policy,
                  acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get,
-                 draft_context_version=draft_context_version,native_output_version=version)
+                 draft_context_version=draft_context_version,native_output_version=version,
+                 creative_output_version=CREATIVE_VERSION if self.creative_markdown else None)
     def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
         return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())

@@ -8,7 +8,7 @@ from .cp07_native_monitor import rows as native_rows
 
 def text_monitor_rows(home,pid,profiles):
     names=profile_labels(profiles);rows=[]
-    counts={'pending':0,'json':0,'refused':0,'error':0,'unknown':0}
+    counts={'pending':0,'json':0,'markdown':0,'refused':0,'error':0,'unknown':0}
     combined={}
     for item in text_receipt_rows(home,pid)+native_rows(home,pid):
         jid=item['id']
@@ -24,6 +24,7 @@ def text_monitor_rows(home,pid,profiles):
         label=names.get(aid,'Gateway ID '+aid) if aid!='—' else 'Chưa xác minh'
         if state in ('SUBMIT_PENDING','QUEUED','RUNNING'):key='pending'
         elif state=='COMPLETED' and semantic=='JSON_RECEIVED':key='json'
+        elif state=='COMPLETED' and semantic=='MARKDOWN_RECEIVED':key='markdown'
         elif state=='COMPLETED' and semantic=='REFUSED':key='refused'
         elif state=='FAILED' or semantic in ('INVALID_JSON','INTEGRITY_ERROR'):key='error'
         else:key='unknown'
@@ -34,8 +35,8 @@ def text_monitor_rows(home,pid,profiles):
                      'elapsed':'—','queue':'—','attempt':r.get('attempt','—'),'media_path':'',
                      'router_task_id':r.get('router_task_id'),'router_state':r.get('router_state'),
                      'semantic_state':semantic,'receipt_state':state,
-                     'error':'AI từ chối; giữ receipt, không tự gửi lại.' if key=='refused' else ('Native JSON · ' if r.get('native') else '')+'Receipt cục bộ · '+status})
+                     'error':'AI từ chối; giữ receipt, không tự gửi lại.' if key=='refused' else (('Native Markdown · ' if r['task']=='SCREENPLAY_MARKDOWN' else 'Native JSON · ') if r.get('native') else '')+'Receipt cục bộ · '+status})
     summary=('TEXT · '+str(len(rows))+' receipt hiển thị (tối đa 100) · Chờ/đang xử lý theo receipt: '+str(counts['pending'])+
-             ' · JSON: '+str(counts['json'])+' · Từ chối: '+str(counts['refused'])+' · Lỗi: '+str(counts['error'])+
+             ' · JSON: '+str(counts['json'])+' · Markdown: '+str(counts['markdown'])+' · Từ chối: '+str(counts['refused'])+' · Lỗi: '+str(counts['error'])+
              ' · Chưa rõ: '+str(counts['unknown']))
     return rows,summary

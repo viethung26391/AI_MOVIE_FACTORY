@@ -21,7 +21,7 @@ PACKAGE_MD={'script/screenplay.md':'screenplay.md','script/story_bible.md':'stor
 
 def contract(task):
     """Existing production inputs still require JSON. Markdown is a local view."""
-    return {'task':task,'wire_format':'JSON_OBJECT','local_json':True,
+    return {'task':task,'wire_format':'MARKDOWN' if task=='SCREENPLAY_MARKDOWN' else 'JSON_OBJECT','local_json':True,
             'local_markdown':task in ('SCREENPLAY','SCREENPLAY_PACKAGE'),
             'authority':'DELIVERY_ONLY_NOT_CREATIVE_APPROVAL'}
 

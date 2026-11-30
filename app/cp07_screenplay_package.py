@@ -20,7 +20,7 @@ def assert_legacy_owner(folder):
 
 
 class PreparedScreenplayEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None,native_output_version=None):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None,native_output_version=None,creative_output_version=None):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
@@ -36,6 +36,12 @@ class PreparedScreenplayEndpoint:
         if native_output_version is not None and (native_output_version!=NATIVE_VERSION or 'MUSE' not in self.policy['enabled_providers']):
             raise RouteError('NATIVE_OUTPUT_POLICY_MISMATCH')
         self.native_output_version=native_output_version
+        from .cp07_creative_workflow import VERSION as CREATIVE_VERSION,check_policy
+        if creative_output_version is not None:
+            if creative_output_version!=CREATIVE_VERSION or draft_context_version is not None:
+                raise RouteError('CREATIVE_OUTPUT_POLICY_MISMATCH')
+            check_policy(self.policy,native_output_version==NATIVE_VERSION,True)
+        self.creative_output_version=creative_output_version
 
 
 def same_documents(a,b,*,ignore_manifest=False):
@@ -94,6 +100,7 @@ def finish_prepared(store,rec,client,notify):
              'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
     if client.draft_context_version is not None:binding['draft_context_version']=client.draft_context_version
     if client.native_output_version is not None:binding['native_output_version']=client.native_output_version
+    if client.creative_output_version is not None:binding['creative_output_version']=client.creative_output_version
     receipt=client.core.root/(task_id+'.json')
     enriched_path=folder/'UNIFIED_REQUEST_ENRICHED.zip'
     dispatch=folder/'cp07_screenplay_dispatch.json'

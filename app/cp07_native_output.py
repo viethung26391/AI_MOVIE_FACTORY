@@ -138,6 +138,15 @@ class NativeMuseJSON:
         def only_id(*_):raise RouteError('NATIVE_TASK_ID_REQUIRED')
         return TextEndpoint('MUSE',connection_id,model_id,check,only_id,run_with_id=self.run,
                             recover_with_id=self.recover)
+    def request_for(self,task_id,task,context,instruction):
+        return make_request(self.pid,task_id,task,context,instruction)
+    def contract_for(self,task,identity):
+        return {'protocol':PROTOCOL,'format':'JSON_OBJECT',
+                'filename':task.lower()+'_'+identity[:16]+'.json','marker':'HF16_NATIVE_'+identity[:32]}
+    def receive(self,folder,req,r):
+        raw,obj=verify_result(req,r)
+        exact_file(folder/req['output_contract']['filename'],raw)
+        return obj,'JSON_RECEIVED'
     def recover(self,task_id,task,context,instruction):
         # Cannot create a new claim or submit a new job through recovery.
         return self.run(task_id,task,context,instruction,resume_only=True)
@@ -156,7 +165,7 @@ class NativeMuseJSON:
             if new and resume_only:raise RouteError('NATIVE_MISSING_CLAIM_NO_RESEND')
             if new:
                 if any(p.name!='task.lock' for p in folder.iterdir()):raise RouteError('NATIVE_ORPHAN_NO_SEND')
-                identity,req=make_request(self.pid,task_id,task,context,instruction)
+                identity,req=self.request_for(task_id,task,context,instruction)
                 caps=self.capabilities()
                 if len(req['prompt'].encode())>caps['max_prompt_bytes']:raise RouteError('NATIVE_PROMPT_CAP')
                 envelope={'identity':identity,'request':req}
@@ -165,8 +174,7 @@ class NativeMuseJSON:
             else:
                 saved=link.load(claim);req=saved['request']
                 envelope={'identity':identity,'request':req}
-                expected_contract={'protocol':PROTOCOL,'format':'JSON_OBJECT',
-                    'filename':task.lower()+'_'+identity[:16]+'.json','marker':'HF16_NATIVE_'+identity[:32]}
+                expected_contract=self.contract_for(task,identity)
                 if (saved!=dict(envelope,sha256=digest(envelope)) or link.sha(req['prompt'].encode())!=req['prompt_sha256']
                     or req.get('id')!=digest({'version':VERSION,'identity':identity,'prompt_sha256':req['prompt_sha256']})
                     or req.get('output_contract')!=expected_contract or req.get('account_id') is not None):
@@ -184,15 +192,14 @@ class NativeMuseJSON:
                     status['history']=[{k:x.get(k) for k in ('attempt','state','stage','error','account_id')}
                                        for x in history[-3:] if isinstance(x,dict)]
                 if state=='COMPLETED' and not r.get('cleanup_pending'):
-                    try:raw,obj=verify_result(req,r)
+                    try:obj,semantic=self.receive(folder,req,r)
                     except MuseRefused:
                         status['semantic_state']='REFUSED'
                         link.save(folder/'status.json',status)
                         raise
                     path=folder/req['output_contract']['filename']
-                    exact_file(path,raw)
                     a=r['native_artifact']
-                    status.update(semantic_state='JSON_RECEIVED',filename=path.name,artifact_sha256=a['sha256'],artifact_bytes=a['bytes'])
+                    status.update(semantic_state=semantic,filename=path.name,artifact_sha256=a['sha256'],artifact_bytes=a['bytes'])
                     link.save(folder/'status.json',status)
                     return obj
                 link.save(folder/'status.json',status)

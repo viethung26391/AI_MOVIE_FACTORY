@@ -62,7 +62,12 @@ def collaborate(client,folder,base_id,raw,pack,notify):
                 raise RouteError('DRAFT_CONTEXT_REPORT_MISSING_NO_RESEND')
             link.save(marker,report)
     notify('Unified AI · xây dựng bản nháp')
-    draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',draft_ctx,instruction)
+    source_mapping=None
+    if getattr(client,'creative_output_version',None) is not None:
+        from .cp07_creative_workflow import creative_draft
+        draft,draft_provider,source_mapping=creative_draft(client,folder,base_id,raw,ctx,notify)
+    else:
+        draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',draft_ctx,instruction)
     draft=legacy.validate_draft(draft)
     scenes=draft['scenes'] if mode=='CINEMA MAX' else [s for s in draft['scenes'] if s['priority']]
     if not scenes:
@@ -79,7 +84,8 @@ def collaborate(client,folder,base_id,raw,pack,notify):
                                        'Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE,
                                        muse_only=True)
         rows.append({'scene_id':sc['id'],'provider':provider,'advice':legacy.validate_advice(advice)})
-    return {'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
+    return {**({'source_mapping':source_mapping} if source_mapping is not None else {}),
+            'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
             'draft_provider':draft_provider,'gpt_draft':draft,
             'muse_proposal':rows,'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}
 

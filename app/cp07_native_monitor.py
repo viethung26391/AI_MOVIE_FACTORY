@@ -34,7 +34,9 @@ def one(folder,router):
         or route.get('provider')!='MUSE' or task not in TASK_CAPABILITIES or TASK_CAPABILITIES[task]['kind']!='TEXT'
         or route.get('state') not in ('SEND_CLAIMED','COMPLETED','UNKNOWN','REFUSED')):
         raise ValueError('NATIVE_MONITOR_ROUTE')
-    expected={'protocol':PROTOCOL,'format':'JSON_OBJECT','filename':task.lower()+'_'+ident[:16]+'.json','marker':'HF16_NATIVE_'+ident[:32]}
+    fmt='MARKDOWN' if task=='SCREENPLAY_MARKDOWN' else 'JSON_OBJECT'
+    ext='.md' if fmt=='MARKDOWN' else '.json'
+    expected={'protocol':PROTOCOL,'format':fmt,'filename':task.lower()+'_'+ident[:16]+ext,'marker':'HF16_NATIVE_'+ident[:32]}
     if (c!=expected or q.get('account_id') is not None or link.sha(q['prompt'].encode())!=q['prompt_sha256']
         or q['id']!=digest({'version':VERSION,'identity':ident,'prompt_sha256':q['prompt_sha256']})):
         raise ValueError('NATIVE_MONITOR_REQUEST')
@@ -60,18 +62,25 @@ def one(folder,router):
                         for h in history[-3:] if isinstance(h,dict)]
     semantic=s.get('semantic_state')
     if row['state']=='COMPLETED':
-        if semantic=='JSON_RECEIVED':
+        if semantic in ('JSON_RECEIVED','MARKDOWN_RECEIVED'):
             try:
                 if s.get('filename')!=c['filename'] or s.get('response_source') not in ('BROWSER_DOWNLOAD','DIRECT_LINK'):
                     raise ValueError('SOURCE')
                 raw=read(folder/c['filename'],LIMIT)
-                text,obj=strict_object(raw)
+                if fmt=='MARKDOWN':
+                    from .cp07_creative_markdown import handoff
+                    received,ctx=handoff(q,load(folder/'artifact_receipt.json',5_000_000))
+                    if received!=raw or semantic!='MARKDOWN_RECEIVED':raise ValueError('MARKDOWN_CONFLICT')
+                    text=ctx['creative_draft_markdown'];obj={'source_manifest':ctx['source_manifest']}
+                else:
+                    if semantic!='JSON_RECEIVED':raise ValueError('JSON_CONFLICT')
+                    text,obj=strict_object(raw)
                 if (type(s.get('artifact_bytes')) is not int or s['artifact_bytes']!=len(raw)
                     or link.sha(raw)!=s.get('artifact_sha256') or link.sha(text.encode())!=s.get('output_sha256')):
                     raise ValueError('HASH')
                 if route['state']=='COMPLETED' and digest(obj)!=route.get('result_sha256'):
                     raise ValueError('ROUTER_RESULT_HASH')
-                row['semantic_state']='JSON_RECEIVED'
+                row['semantic_state']=semantic
             except (ValueError,OSError,TypeError,KeyError,OverflowError):row['semantic_state']='INTEGRITY_ERROR'
         elif semantic=='REFUSED':
             if (s.get('response_source')=='CHAT_REFUSAL' and route.get('state')=='REFUSED'
