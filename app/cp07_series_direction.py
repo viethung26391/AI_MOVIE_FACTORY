@@ -14,7 +14,7 @@ from .storage import re_episode
 class SeriesDirection:
     def __init__(self,home,db_path,pid,*,required_episodes=(),limit=400000,
                  optional_bytes=128000,skill_reserve_bytes=32000,include_local_evidence=True,
-                 automatic_partition=False):
+                 automatic_partition=False,max_parallel_parts=1):
         self.home=Path(home).resolve();self.db_path=Path(db_path).resolve();self.pid=require_id(pid)
         require(self.db_path.is_file(),'SERIES_DIRECTION_DB_MISSING')
         require(isinstance(required_episodes,(list,tuple)) and all(isinstance(x,str) and re_episode(x) for x in required_episodes),'SERIES_DIRECTION_DEPENDENCIES')
@@ -26,6 +26,8 @@ class SeriesDirection:
         self.optional_bytes=optional_bytes;self.skill_reserve_bytes=skill_reserve_bytes
         self.include_local_evidence=include_local_evidence
         self.automatic_partition=automatic_partition
+        require(type(max_parallel_parts) is int and 1<=max_parallel_parts<=10,'SERIES_PARALLEL_LIMIT')
+        self.max_parallel_parts=max_parallel_parts
 
     def _source(self,ctx):
         require(ctx['project_id']==self.pid,'SERIES_DIRECTION_PROJECT')
@@ -89,7 +91,7 @@ class SeriesDirection:
         require(size(dict(base,context=combined))<=self.limit,'SERIES_DIRECTION_FINAL_BUDGET')
         return combined
 
-    def enrich_partition(self,core,task,payload,instruction,binding,policy):
+    def enrich_partition(self,core,task,payload,instruction,binding,policy,*,stop=None):
         """Retain the exact target scene, common master/index and original
         direction locks; older mandatory records are processed in full by the
         advisory stages, not re-sent in full to the final direction specialist.
@@ -129,7 +131,8 @@ class SeriesDirection:
                    evidence_home=self.home if binding['evidence_episode_ids'] else None,
                    evidence_episode_ids=binding['evidence_episode_ids'],
                    expected_source_sha256=binding['source_sha256'],
-                   extra_preflight=lambda:self.assert_current(ctx,binding))
+                   extra_preflight=lambda:self.assert_current(ctx,binding),
+                   stop=stop,max_parallel_parts=self.max_parallel_parts)
         require(result['source_sha256']==source['sha256'] and result['manifest_sha256']==manifest['sha256']
                 and result['state']=='ADVISORY_ONLY' and not result['raw_source_replaced'],
                 'SERIES_DIRECTION_PARTITION_ADVICE_BINDING')

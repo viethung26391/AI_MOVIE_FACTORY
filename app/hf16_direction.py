@@ -205,7 +205,7 @@ class DirectionJournal:
                 # GPTTransport uses the deterministic request key; restart polls same job.
                 try:
                     instruction=INSTRUCTION+'\n'+continuity.INSTRUCTION+('\nCorrect every listed finding; preserve all locked input.' if attempt else '')
-                    if unified:obj=gpt.run_attempt(task,payload,instruction,new_attempt=prior is None)
+                    if unified:obj=gpt.run_attempt(task,payload,instruction,new_attempt=prior is None,stop=stop)
                     else:obj=gpt.run(task,payload,instruction)
                 except Exception as ex:
                     from .hf16_ai_router import MuseRefused

@@ -81,6 +81,9 @@ class TextEndpoint:
     validate_plan: Callable[[dict], None] | None = None
     run_with_id: Callable[[str, str, dict, str], dict] | None = None
     prepare_with_id: Callable[[str, dict, dict, str], Callable[[], dict] | None] | None = None
+    # Explicit caller contract: concurrent invocation and shared resource admission
+    # are safe. Existing gateway/direct/pool factories leave this at one.
+    parallel_limit: int = 1
 
 
 class UnifiedTextRouter:
@@ -100,6 +103,8 @@ class UnifiedTextRouter:
             if provider not in ('GPT', 'CLAUDE', 'GEMINI', 'MUSE') or endpoint.provider != provider:
                 raise RouteError('ENDPOINT_PROVIDER_MISMATCH')
             require_id(endpoint.connection_id)
+            if type(endpoint.parallel_limit) is not int or not 1<=endpoint.parallel_limit<=10:
+                raise RouteError('INVALID_ENDPOINT_PARALLEL_LIMIT')
             if not isinstance(endpoint.model_id, str) or not endpoint.model_id or len(endpoint.model_id)>200:
                 raise RouteError('INVALID_MODEL_ID')
 

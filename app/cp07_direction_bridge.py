@@ -61,7 +61,7 @@ class DirectionEndpointRouter:
         if self.series is not None:owner['series_binding']=self.series.binding(ctx)
         return owner
 
-    def run_attempt(self,task,payload,instruction,*,new_attempt):
+    def run_attempt(self,task,payload,instruction,*,new_attempt,stop=None):
         ctx=payload['direction_input']
         binding=self.binding(ctx)
         if self.series is not None:
@@ -120,7 +120,9 @@ class DirectionEndpointRouter:
                             raise RouteError('SERIES_PARTITION_HISTORY_UNBOUND_NO_RESEND')
                         link.save(pm,pi)
                     partition_owned=True
-                    outbound=self.series.enrich_partition(self.core,task,payload,instruction,sb,self.policy)
+                    outbound=self.series.enrich_partition(self.core,task,payload,instruction,sb,self.policy,stop=stop)
+                    from .cp07_series_advice import check_stop
+                    check_stop(stop)
                 identity['series_payload_sha256']=digest(outbound)
                 guard=lambda:self.series.assert_current(ctx,sb)
             if owner.exists():

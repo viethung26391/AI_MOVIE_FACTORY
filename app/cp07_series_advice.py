@@ -4,6 +4,8 @@ Uses existing durable router, not a new transport. All outputs are advisory
 text, not final direction or creative approval. No implicit Studio activation.
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from filelock import FileLock
 from . import gpt_gateway_link as link
 from .cp07_unified_router import UnifiedTextRouter,digest,require_id,plan_route
@@ -15,6 +17,38 @@ from .cp07_series_partition import inputs,pack,packet,PLAN,signed
 PART_RESULT='CP07_SERIES_PART_ADVICE_V1'
 SYNTH_RESULT='CP07_SERIES_SYNTHESIS_V1'
 MAX_NOTE_CHARS=4000
+MAX_PARALLEL_PARTS=10
+
+def check_parallel_limit(core,route,workers):
+    require(type(workers) is int and 1<=workers<=MAX_PARALLEL_PARTS,'SERIES_PARALLEL_LIMIT')
+    if workers>1:
+        configured=[core.endpoints[p] for p in route['order'] if p in core.endpoints]
+        require(bool(configured) and all(e.parallel_limit>=workers for e in configured),
+                'SERIES_PARALLEL_ENDPOINT_NOT_CERTIFIED')
+    return workers
+
+def check_stop(stop):
+    if stop is not None and (stop() if callable(stop) else stop.is_set()):
+        raise ValueError('SAFE_STOP')
+
+def ordered_batches(items,workers,invoke,stop=None):
+    """Bounded batches; no unbounded queue. Drain in-flight tasks on failure.
+    Never retry here. Durable router owns recovery. Preserve source order.
+    This is per-workflow scheduling, not a global provider quota controller.
+    """
+    if workers==1:
+        for item in items:
+            check_stop(stop)
+            yield invoke(item)
+        return
+    with ThreadPoolExecutor(max_workers=workers,thread_name_prefix='series-part') as pool:
+        for offset in range(0,len(items),workers):
+            check_stop(stop)
+            futures=[pool.submit(invoke,item) for item in items[offset:offset+workers]]
+            # Context manager waits for every submitted future even on error.
+            # No additional batch is admitted until the entire batch succeeds.
+            for future in futures:yield future.result()
+
 # Application payload only. Real transport compiler still owns final preflight.
 PLANNER_INSTRUCTION=(
     'Plan grouping of the listed complete source units for a later SHOT_DIRECTION advisory pass. '
@@ -54,7 +88,7 @@ def check_rows(value,schema,binding_key,binding,expected):
 
 def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
         enabled_providers=None,priority=None,required_episodes=(),limit=TRANSPORT_LIMIT,
-        evidence_home=None,evidence_episode_ids=(),stop=None,expected_source_sha256=None,extra_preflight=None):
+        evidence_home=None,evidence_episode_ids=(),stop=None,expected_source_sha256=None,extra_preflight=None,max_parallel_parts=1):
     """Explicit candidate run with existing router receipts and stable workflow ID.
     Reject changed sources between stages; unresolved sends use existing no-resend
     protection. Caller must schedule in a worker, and use a stable workflow ID.
@@ -64,6 +98,8 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
     require(isinstance(core,UnifiedTextRouter) and core.project_id==pid,'SERIES_ADVICE_ROUTER_SCOPE')
     task='SHOT_DIRECTION'
     route=plan_route(mode,task,enabled_providers=enabled_providers,priority=priority)
+    workers=check_parallel_limit(core,route,max_parallel_parts)
+    check_stop(stop)
     source=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=evidence_episode_ids)
     require(expected_source_sha256 is None or source['sha256']==expected_source_sha256,'SERIES_MEMORY_SOURCE_CHANGED')
     require(extra_preflight is None or callable(extra_preflight),'SERIES_ADVICE_PREFLIGHT')
@@ -73,11 +109,16 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
     owner=core.root/(scope+'.owner.json')
     identity=signed({'schema':'CP07_SERIES_ADVICE_OWNER_V1','workflow_id':workflow_id,
                      'manifest_sha256':m['sha256'],'route':route})
+    preflight_lock=Lock()
     def current():
-        if stop is not None and stop.is_set():raise ValueError('SAFE_STOP')
-        if extra_preflight is not None:extra_preflight()
-        now=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=evidence_episode_ids)
-        require(now['sha256']==source['sha256'],'SERIES_MEMORY_SOURCE_CHANGED')
+        # Serialize the heavyweight snapshot and caller checks. Do not share
+        # SQLite connections or concurrent Store recovery across workers.
+        with preflight_lock:
+            check_stop(stop)
+            if extra_preflight is not None:extra_preflight()
+            now=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=evidence_episode_ids)
+            require(now['sha256']==source['sha256'],'SERIES_MEMORY_SOURCE_CHANGED')
+            check_stop(stop)
     def bounded(ctx,prompt):
         # This is a candidate app envelope, not tokenizer or HTTP size.
         require(size({'context':ctx,'instruction':prompt,'curated_rules':original['curated_rules']})<=limit,
@@ -116,10 +157,14 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
         # Validate ALL part envelopes before any part dispatch.
         for req in requests:bounded(req,PART_INSTRUCTION)
         result_rows=[];provenance=[]
-        for i,(p,req) in enumerate(zip(parts,requests),1):
+        def analyze(item):
+            i,p,req=item
             value,prov=stage('PART_'+str(i),req,PART_INSTRUCTION)
             expected={u['unit_id']:digest(u) for u in p['units']}
             check_rows(value,PART_RESULT,'part_sha256',req['part_sha256'],expected)
+            return value,prov
+        items=[(i,p,req) for i,(p,req) in enumerate(zip(parts,requests),1)]
+        for value,prov in ordered_batches(items,workers,analyze,stop):
             result_rows.extend(value['rows']);provenance.append(prov)
         evidence={'source_sha256':source['sha256'],'manifest_sha256':m['sha256'],
                   'plan_sha256':digest(plan),'original_task':original,
