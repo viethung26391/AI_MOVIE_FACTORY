@@ -54,7 +54,7 @@ def check_rows(value,schema,binding_key,binding,expected):
 
 def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
         enabled_providers=None,priority=None,required_episodes=(),limit=TRANSPORT_LIMIT,
-        evidence_home=None,evidence_episode_ids=(),stop=None):
+        evidence_home=None,evidence_episode_ids=(),stop=None,expected_source_sha256=None,extra_preflight=None):
     """Explicit candidate run with existing router receipts and stable workflow ID.
     Reject changed sources between stages; unresolved sends use existing no-resend
     protection. Caller must schedule in a worker, and use a stable workflow ID.
@@ -65,6 +65,8 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
     task='SHOT_DIRECTION'
     route=plan_route(mode,task,enabled_providers=enabled_providers,priority=priority)
     source=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=evidence_episode_ids)
+    require(expected_source_sha256 is None or source['sha256']==expected_source_sha256,'SERIES_MEMORY_SOURCE_CHANGED')
+    require(extra_preflight is None or callable(extra_preflight),'SERIES_ADVICE_PREFLIGHT')
     m,common,units,original=inputs(source,episode_id,required_episodes,task,context,instruction,limit)
     args=dict(required_episodes=required_episodes,task=task,context=context,instruction=instruction,limit=limit)
     scope='SP_'+digest(workflow_id)[:32]
@@ -73,6 +75,7 @@ def run(core,db_path,pid,workflow_id,episode_id,*,context,instruction,mode,
                      'manifest_sha256':m['sha256'],'route':route})
     def current():
         if stop is not None and stop.is_set():raise ValueError('SAFE_STOP')
+        if extra_preflight is not None:extra_preflight()
         now=snapshot(db_path,pid,evidence_home=evidence_home,evidence_episode_ids=evidence_episode_ids)
         require(now['sha256']==source['sha256'],'SERIES_MEMORY_SOURCE_CHANGED')
     def bounded(ctx,prompt):

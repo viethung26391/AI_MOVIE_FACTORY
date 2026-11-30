@@ -95,18 +95,41 @@ class DirectionEndpointRouter:
                     raise RouteError('CACHED_PROVIDER_NOT_ALLOWED')
                 self.last_provider=rec['provider']
                 return rec['result']
-            outbound=payload;guard=None
+            outbound=payload;guard=None;partition_owned=False
             if self.series is not None:
-                outbound=self.series.enrich(task,payload,instruction,binding['series_binding'])
+                sb=binding['series_binding']
+                try:
+                    outbound=self.series.enrich(task,payload,instruction,sb)
+                except RouteError as ex:
+                    if not self.series.automatic_partition or str(ex)!='SERIES_MEMORY_MANDATORY_TOO_LARGE':
+                        raise
+                    # Claim the advisory route under the same legacy lock BEFORE
+                    # any paid stage. Stable across process restarts. The final
+                    # send still has its own original owner/receipt guard.
+                    pm=old.with_suffix('.series-partition-owner')
+                    pi={'schema':'CP07_DIRECTION_PARTITION_OWNER_V1','task_id':task_id,
+                        'payload_sha256':identity['payload_sha256'],'series_binding_sha256':digest(sb)}
+                    if pm.exists():
+                        if link.load(pm)!=pi:raise RouteError('SERIES_PARTITION_OWNER_MISMATCH')
+                        if owner.exists() and not receipt.exists():
+                            raise RouteError('DIRECTION_CLAIM_INCOMPLETE_NO_RESEND')
+                        if receipt.exists() and not owner.exists():
+                            raise RouteError('DIRECTION_HISTORY_UNBOUND_NO_RESEND')
+                    else:
+                        if not new_attempt or owner.exists() or receipt.exists():
+                            raise RouteError('SERIES_PARTITION_HISTORY_UNBOUND_NO_RESEND')
+                        link.save(pm,pi)
+                    partition_owned=True
+                    outbound=self.series.enrich_partition(self.core,task,payload,instruction,sb,self.policy)
                 identity['series_payload_sha256']=digest(outbound)
-                guard=lambda:self.series.assert_current(ctx,binding['series_binding'])
+                guard=lambda:self.series.assert_current(ctx,sb)
             if owner.exists():
                 if link.load(owner)!=identity:
                     raise RouteError('DIRECTION_ROUTE_OWNER_MISMATCH')
                 if not receipt.exists():
                     raise RouteError('DIRECTION_CLAIM_INCOMPLETE_NO_RESEND')
             else:
-                if not new_attempt or receipt.exists():
+                if (not new_attempt and not partition_owned) or receipt.exists():
                     raise RouteError('DIRECTION_HISTORY_UNBOUND_NO_RESEND')
                 link.save(owner,identity)
             value=self.core.run(task_id,task,outbound,instruction,mode=self.mode,

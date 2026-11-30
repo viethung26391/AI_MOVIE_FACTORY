@@ -181,7 +181,7 @@ class Router:
         p=self.folder/('route_'+hash_obj({'task':task,'context':context,'instruction':instruction})+'.json')
         with FileLock(str(p)+'.lock',timeout=0):
             from .cp07_legacy_receipts import read_route
-            if p.with_suffix('.unified-owner').exists():raise ValueError('UNIFIED_DIRECTION_OWNER_NO_LEGACY_SEND')
+            if p.with_suffix('.unified-owner').exists() or p.with_suffix('.series-partition-owner').exists():raise ValueError('UNIFIED_DIRECTION_OWNER_NO_LEGACY_SEND')
             prior=read_route(p) if p.exists() else {}
             if prior.get('state')=='REFUSED':
                 raise MuseRefused(prior['job_id'],prior['response'])
