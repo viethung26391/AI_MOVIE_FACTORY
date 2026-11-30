@@ -32,12 +32,12 @@ class LocalBot:
         self._url=base.rstrip('/')+'/bot'+token+'/'
         self._opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     def call(self,method,data):
-        if method not in ('getMe','getUpdates','sendMessage','getFile'):
+        if method not in ('getMe','getUpdates','sendMessage','getFile','sendDocument'):
             raise ValueError('TELEGRAM_METHOD_NOT_ALLOWED')
         req=urllib.request.Request(self._url+method,
             data=json.dumps(data,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')
         try:
-            with self._opener.open(req,timeout=35) as r:
+            with self._opener.open(req,timeout=1800 if method=='sendDocument' else 35) as r:
                 raw=r.read(MAX_RESPONSE+1)
             if len(raw)>MAX_RESPONSE:
                 raise ValueError('oversize')
@@ -72,6 +72,8 @@ def open_queue(home,bot_id):
       update_id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, body TEXT NOT NULL,
       state TEXT NOT NULL, telegram_message_id INTEGER);
     """)
+    from .cp07_telegram_delivery import install
+    install(db)
     return db
 
 def next_offset(db):
@@ -119,13 +121,22 @@ def accept_batch(db,updates,allowed,now=None,*,reader=None):
                             reply=('AI MOVIE FACTORY — Local Bot API đã nhận lệnh. '
                                    'Nền tảng inbox đang hoạt động; chưa điều khiển sản xuất.'
                                    if command=='/status' else
-                                   'Lệnh cơ bản: /status, /help. Khi đã nối DB: /projects, /progress ID, /script ID. Ý tưởng và file lưu chờ xem xét; chưa tự sản xuất.')
+                                   'Lệnh cơ bản: /status, /help. Khi đã nối DB: /projects, /progress ID, /script ID, /scriptfile ID. Ý tưởng và file lưu chờ xem xét; chưa tự sản xuất.')
                             db.execute('INSERT OR IGNORE INTO outbox VALUES(?,?,?,\'PENDING\',NULL)',(uid,chat_id,reply))
                         elif reader is not None and kind=='TEXT' and command.split(maxsplit=1)[0:1] in (['/projects'],['/progress'],['/script']):
                             from .cp07_telegram_projects import reply_for
                             reply=reply_for(reader,command)
                             state='LOCAL_READ_ONLY'
                             db.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,?,'PENDING',NULL)",(uid,chat_id,reply))
+                        elif reader is not None and kind=='TEXT' and command.split(maxsplit=1)[0:1]==['/scriptfile']:
+                            from .cp07_telegram_delivery import queue_script
+                            parts=command.split()
+                            state='LOCAL_READ_ONLY'
+                            try:
+                                if len(parts)!=2:raise ValueError('SYNTAX')
+                                queue_script(db,reader,uid,chat_id,parts[1])
+                            except (ValueError, OSError, sqlite3.Error):
+                                db.execute("INSERT OR IGNORE INTO outbox VALUES(?,?,?,'PENDING',NULL)",(uid,chat_id,'Không tạo được file. Cú pháp: /scriptfile PROJECT_ID; cần có Scene đã lưu.'))
                         db.execute('INSERT OR IGNORE INTO inbox VALUES(?,?,?,?,?,?,?)',(uid,chat_id,user_id,kind,body,state,now))
             offset=max(offset,uid+1)
         db.execute('UPDATE cursor_state SET next_offset=? WHERE id=1',(offset,))
@@ -167,6 +178,7 @@ def run(home,base,token,allowed,once=False,*,reader=None,file_root=None):
             with db:
                 db.execute("UPDATE outbox SET state='UNKNOWN' WHERE state='SENDING'")
                 db.execute("UPDATE inbox SET state='FILE_REVIEW_REQUIRED' WHERE state='FILE_CLAIMED'")
+                db.execute("UPDATE document_outbox SET state='UNKNOWN' WHERE state='SENDING'")
             while True:
                 updates=bot.call('getUpdates',{'offset':next_offset(db),'timeout':0 if once else 25,'limit':100,'allowed_updates':['message']})
                 accept_batch(db,updates,allowed,reader=reader)
@@ -174,6 +186,8 @@ def run(home,base,token,allowed,once=False,*,reader=None,file_root=None):
                     from .cp07_telegram_files import receive_one
                     receive_one(db,bot,home,me['id'],file_root,allowed)
                 while send_one(db,bot,allowed=allowed):pass
+                from .cp07_telegram_delivery import deliver_one
+                deliver_one(db,bot,home,me['id'],allowed)
                 if once:return
         finally:db.close()
 
