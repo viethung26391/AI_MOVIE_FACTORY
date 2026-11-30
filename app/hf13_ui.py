@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabe
 from .hf12_ui import Editor as OldEditor,label,button,card
 from . import hf12_director as d,hf13_contract as c,r8_engine as eng
 from .media import file_sha256
+from .hf16_live import Poller
 
 
 def heading(layout,title,sub):
@@ -511,7 +512,6 @@ class Shell(QWidget):
         button(v,'XUẤT ZIP CHẨN ĐOÁN HF16 (kể cả đang chạy)',st.r8.export_direction);button(v,'Kiểm tra trạng thái Gateway',lambda:st.safe(st.gateway_control.refresh));button(v,'FIX01K · MODEL / QC / NHỊP PHIM',lambda:st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(st)));button(v,'Cài đặt đầy đủ / Classic',lambda:self.go(4));v.addStretch();self.stack.addWidget(sys_page)
         monitor=QWidget();v=QVBoxLayout(monitor);v.setContentsMargins(12,10,12,10);v.setSpacing(6)
         heading(v,'Live Production Center PRO','GPT / Muse / Claude / Gemini · Media / hậu kỳ · Receipt và Gateway tách biệt · Chỉ đọc');self.live_health=label('Chờ kiểm tra');v.addWidget(self.live_health)
-        from .hf16_live import Poller
         from .hf10_monitor import MonitorPane
         from .hf16_adaptive_ui import ResearchPanel
         self.gpt_jobs_poll=Poller();self.live_gpt_status=label('Chưa kiểm tra GPT');v.addWidget(self.live_gpt_status)

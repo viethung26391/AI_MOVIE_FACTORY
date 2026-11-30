@@ -1,0 +1,2 @@
+# MEGA04 Windows regression correction
+- Windows 9a51911: 781 passed, 2 failed / 258.23s. Preview GUI assertion compared Qt slash notation with Windows backslash notation; compare actual resolved paths, also verify folder action. Live Monitor refresh failed NameError because Poller import was local to constructor; import at module scope. Extend R8 GUI smoke to exercise scope selection and refresh. No tests skipped, no Gateway change, no production data mutation. Full Windows acceptance pending.

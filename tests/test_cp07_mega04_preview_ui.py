@@ -45,6 +45,8 @@ def test_existing_workspace_preview_buttons(tmp_path,picture,monkeypatch):
     ws.show_final()
     assert ws.play_btn.isEnabled() and not ws.approve_film.isEnabled() and not ws.music_btn.isEnabled()
     assert ws.current_film() is None
-    ws.play();assert opened==[rec['picture']]
+    ws.play();assert len(opened)==1 and Path(opened[0]).resolve(strict=True)==Path(rec['picture']).resolve(strict=True)
+    opened.clear();ws.folder()
+    assert len(opened)==1 and Path(opened[0]).resolve(strict=True)==Path(rec['picture']).resolve(strict=True).parent
     assert 'MP4 đã xác minh' in ws.final_msg.text()
     st.close()

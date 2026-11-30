@@ -78,6 +78,17 @@ def main():
                 assert not shell.editor.plan.isVisible()
                 shell.go(10);app.processEvents();assert shell.stack.currentIndex()==4
                 shell.go(11);app.processEvents();assert shell.stack.currentIndex()==5
+                # Exercise both scope choices through the existing refresh path.
+                assert shell.unified_scope is not None
+                initial_scope=shell.unified_scope
+                initial_choice=shell.live_scope.currentIndex()
+                assert shell.live_scope.count()>=2
+                shell.live_scope.setCurrentIndex(1 if initial_choice==0 else 0)
+                shell.refresh();app.processEvents()
+                # With a single project both choices legitimately yield the same IDs.
+                assert shell.unified_scope is not None and shell.unified_scope[0]==initial_scope[0]
+                shell.live_scope.setCurrentIndex(initial_choice);shell.refresh();app.processEvents()
+                assert not errors,errors
                 st.muse_token.setText('TEST');st.muse_browser_confirm.setChecked(True)
                 st.tabs.setCurrentIndex(1);app.processEvents();ws.create_master.click();wait(lambda:not ws.busy())
                 assert not errors,errors
