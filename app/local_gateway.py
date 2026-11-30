@@ -47,6 +47,23 @@ def muse_keys(directory):
         return keys
     return {}
 
+def studio_muse_keys(directory,*,environ=None):
+    """Separate explicitly selected read-only key source from gateway startup.
+    With no explicit source, preserve smoke-test isolation and old behavior.
+    The source is a data-home path, never a credential or remote URL.
+    """
+    env=os.environ if environ is None else environ
+    source=env.get('HUNGPV_MUSE_KEY_SOURCE_HOME')
+    if source:
+        home=Path(source)
+        if not home.is_absolute():raise m.ManagedError('MUSE_KEY_SOURCE_ABSOLUTE_REQUIRED')
+        folder=home/'gateway'/'muse2api'
+        if not (folder/'.env').is_file() or not (folder/'app.py').is_file():
+            raise m.ManagedError('MUSE_KEY_SOURCE_NOT_INSTALLED')
+        return muse_keys(folder)
+    if env.get('HUNGPV_DISABLE_AUTO_GATEWAYS'):return {}
+    return muse_keys(directory)
+
 def save_muse_keys(client,admin):
     m.save_local_keys(muse_vault(),{'client':client,'admin':admin or client})
 

@@ -1636,9 +1636,10 @@ class Studio(QMainWindow):
         scope=hp.muse_scope(self.muse_url.text(),self.muse_token.text())
         if scope:hp.write(self._muse_pref_path,{'scope':scope,'confirmed':self.muse_browser_confirm.isChecked(),'reference':self.muse_video_ref_experiment.isChecked()})
     def load_local_muse_keys(self):
-        if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS'):return False
-        from .local_gateway import muse_keys
-        try:keys=muse_keys(self.gateway_manager.directory)
+        # Explicit external key source can be read without starting a service.
+        if self.muse_url.text().strip().rstrip('/')!='http://127.0.0.1:18610':return False
+        from .local_gateway import studio_muse_keys
+        try:keys=studio_muse_keys(self.gateway_manager.directory)
         except Exception:return False
         if keys and self.muse_url.text().strip().rstrip('/')=='http://127.0.0.1:18610':
             self.muse_token.setText(keys['client']);self.muse_admin_token.setText(keys.get('admin',keys['client']));return True
