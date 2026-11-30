@@ -15,7 +15,7 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -31,6 +31,9 @@ class RuntimeEndpoints:
         if type(studio_intelligence) is not bool or (studio_intelligence and not shared_muse_health):
             raise RouteError('STUDIO_INTELLIGENCE_CONFIG')
         self.studio_intelligence=studio_intelligence
+        if type(native_screenplay) is not bool or (native_screenplay and 'MUSE' not in connections):
+            raise RouteError('NATIVE_SCREENPLAY_CONFIG')
+        self.native_screenplay=native_screenplay
         self.endpoints={};self.muse_transport=None;self.muse_health=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
@@ -92,7 +95,7 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
@@ -102,12 +105,12 @@ class RuntimeEndpoints:
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
         if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence)
+        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
 
     def envelope(self,provider):
         def build(task,ctx,instruction):
@@ -132,9 +135,16 @@ class RuntimeEndpoints:
         return {k:self.policy[k] for k in ('mode','enabled_providers','priority')}
     def screenplay(self,*,acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None):
         from .cp07_screenplay_package import PreparedScreenplayEndpoint
-        return PreparedScreenplayEndpoint(self.home,self.pid,self.endpoints,**self.policy,
+        endpoints=dict(self.endpoints)
+        version=None
+        if self.native_screenplay:
+            from .cp07_native_output import NativeMuseJSON,VERSION
+            old=endpoints['MUSE']
+            endpoints['MUSE']=NativeMuseJSON(self.muse_transport.client,self.home,self.pid).endpoint(old.connection_id,old.model_id,old.ready)
+            version=VERSION
+        return PreparedScreenplayEndpoint(self.home,self.pid,endpoints,**self.policy,
                  acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get,
-                 draft_context_version=draft_context_version)
+                 draft_context_version=draft_context_version,native_output_version=version)
     def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
         return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())

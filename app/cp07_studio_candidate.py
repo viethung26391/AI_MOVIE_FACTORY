@@ -39,6 +39,9 @@ def read_owner(home,pid):
         or not rec.get('studio_intelligence',False) or rec['policy']['mode']!='MUSE ONLY'
         or rec['policy']['creativity']=='FAST'):
         raise RouteError('DRAFT_CONTEXT_OWNER_INVALID')
+    from .cp07_native_output import VERSION as NATIVE_VERSION
+    if 'native_output_version' in rec and (rec['native_output_version']!=NATIVE_VERSION or 'MUSE' not in rec['policy']['enabled_providers']):
+        raise RouteError('NATIVE_OUTPUT_OWNER_INVALID')
     if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
     return rec
 
@@ -87,7 +90,7 @@ def ensure_fresh(store,pid):
             raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
     root=home/'hf16'/pid
     if root.exists():
-        for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio'):
+        for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio','native_text_v1'):
             p=root/name
             if p.exists() and any(x.is_file() or x.is_symlink() for x in p.rglob('*')):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
 
@@ -99,6 +102,9 @@ def connection_snapshot(runtime):
 def check_intelligence_owner(owner,runtime):
     if owner.get('studio_intelligence',False)!=getattr(runtime,'studio_intelligence',False):
         raise RouteError('STUDIO_INTELLIGENCE_OWNER_CHANGED')
+    from .cp07_native_output import VERSION
+    if owner.get('native_output_version')!=(VERSION if getattr(runtime,'native_screenplay',False) else None):
+        raise RouteError('NATIVE_OUTPUT_OWNER_CHANGED')
 
 def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True):
     home=Path(store.path.parent).resolve();require_id(pid)
@@ -131,6 +137,9 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                 if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST':
                     from .cp07_screenplay_context import VERSION
                     body['draft_context_version']=VERSION
+            if getattr(runtime,'native_screenplay',False):
+                from .cp07_native_output import VERSION as NATIVE_VERSION
+                body['native_output_version']=NATIVE_VERSION
             owner=dict(body,sha256=digest(body));link.save(path,owner)
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)

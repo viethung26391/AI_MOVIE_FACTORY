@@ -26,7 +26,7 @@ def gpt_ready(t):
     try:return bool(t.check())
     except UsageLimit:return False  # exact existing gateway's pre-send limit gate
 
-def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=None,studio_intelligence=False):
+def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=None,studio_intelligence=False,native_screenplay=False):
     """Same runtime factory used by launch; never chooses an unselected model."""
     policy=normalize(**policy)
     providers=set(policy['enabled_providers']);direct=providers&DIRECT
@@ -36,6 +36,11 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
     if type(studio_intelligence) is not bool:raise RouteError('STUDIO_INTELLIGENCE_CONFIG')
     if previous is not None and previous.get('studio_intelligence',False)!=studio_intelligence:
         raise RouteError('STUDIO_INTELLIGENCE_OWNER_CHANGED')
+    from .cp07_native_output import VERSION
+    if type(native_screenplay) is not bool or (native_screenplay and 'MUSE' not in providers):
+        raise RouteError('NATIVE_SCREENPLAY_CONFIG')
+    if previous is not None and previous.get('native_output_version')!=(VERSION if native_screenplay else None):
+        raise RouteError('NATIVE_OUTPUT_OWNER_CHANGED')
     legacy=legacy_direct(previous)
     if bool(legacy_values)!=bool(legacy) or (legacy and legacy!=direct):
         raise RouteError('CP07_LEGACY_CONNECTION_SCOPE')
@@ -50,7 +55,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
     if not legacy:
-        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence)
+        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
     # Only a previously bound FIX02 direct owner may use this compatibility
     # path. Exact owner comparison is still required before use by launch.
     output=legacy_values['output']
@@ -64,7 +69,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GeminiTextAdapter(home,pid,model=m,policy=policy['mode'],enabled_providers=providers,
               transport=GeminiHttpTransport(legacy_values['GEMINI'],max_output_tokens=output))
         add('GEMINI',t,{'model':m,'output':output},lambda:True)
-    return RuntimeEndpoints(home,pid,policy,cfg,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence)
+    return RuntimeEndpoints(home,pid,policy,cfg,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay)
 
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
@@ -90,6 +95,12 @@ def launch(panel,*,resume=False,bind_only=False):
     intelligence.setChecked(bool(previous and previous.get('studio_intelligence',False)))
     intelligence.setEnabled(previous is None)
     form.addRow('Sản xuất',intelligence)
+    native_output=QCheckBox('Muse Native JSON · tự tải file kịch bản (A3B thử nghiệm)')
+    native_output.setObjectName('cp07NativeScreenplay')
+    native_output.setChecked(bool(previous and previous.get('native_output_version')))
+    native_output.setEnabled(previous is None)
+    native_output.setToolTip('Chỉ áp dụng các tác vụ kịch bản qua Muse; khóa theo dự án, không tự đổi sang Chat.')
+    form.addRow('Kết quả Muse',native_output)
     keys={};base=None;output=None
     if legacy:
         for p in sorted(legacy):
@@ -160,7 +171,7 @@ def launch(panel,*,resume=False,bind_only=False):
     if legacy:
         values={p:w.text() for p,w in keys.items()};values.update(output=output.value(),base=base.text().strip() if base is not None else None)
         for w in keys.values():w.clear()
-    runtime=assemble_runtime(panel,home,pid,policy,chosen_models,previous=previous,legacy_values=values,studio_intelligence=intelligence.isChecked())
+    runtime=assemble_runtime(panel,home,pid,policy,chosen_models,previous=previous,legacy_values=values,studio_intelligence=intelligence.isChecked(),native_screenplay=native_output.isChecked())
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
     if previous:bound_runtime(home,pid,runtime)
     if bind_only:

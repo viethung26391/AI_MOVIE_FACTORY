@@ -20,7 +20,7 @@ def assert_legacy_owner(folder):
 
 
 class PreparedScreenplayEndpoint:
-    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None):
+    def __init__(self,home,project_id,endpoints,*,mode,enabled_providers=None,priority=None,creativity='FAST',acquire_research=False,auto_fact_repair=False,research_get=None,draft_context_version=None,native_output_version=None):
         self.home=Path(home).resolve()
         self.pid=require_id(project_id)
         self.core=UnifiedTextRouter(self.home,self.pid,endpoints)
@@ -32,6 +32,10 @@ class PreparedScreenplayEndpoint:
         if draft_context_version is not None and (draft_context_version!=VERSION or mode!='MUSE ONLY' or creativity=='FAST'):
             raise RouteError('DRAFT_CONTEXT_POLICY_MISMATCH')
         self.draft_context_version=draft_context_version
+        from .cp07_native_output import VERSION as NATIVE_VERSION
+        if native_output_version is not None and (native_output_version!=NATIVE_VERSION or 'MUSE' not in self.policy['enabled_providers']):
+            raise RouteError('NATIVE_OUTPUT_POLICY_MISMATCH')
+        self.native_output_version=native_output_version
 
 
 def same_documents(a,b,*,ignore_manifest=False):
@@ -89,6 +93,7 @@ def finish_prepared(store,rec,client,notify):
              'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
              'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
     if client.draft_context_version is not None:binding['draft_context_version']=client.draft_context_version
+    if client.native_output_version is not None:binding['native_output_version']=client.native_output_version
     receipt=client.core.root/(task_id+'.json')
     enriched_path=folder/'UNIFIED_REQUEST_ENRICHED.zip'
     dispatch=folder/'cp07_screenplay_dispatch.json'
