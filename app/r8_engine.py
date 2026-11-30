@@ -94,7 +94,7 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
     return r
 
 class Engine:
-    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None):
+    def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None,strict_scene_pool=False):
         from .cp07_studio_candidate import owner_path,authorize_production
         if owner_path(home,pid).exists() and mode!='export':
             runtime=authorize_production(store,pid,production_runtime,mode)
@@ -103,6 +103,8 @@ class Engine:
                 direction_gpt=runtime.direction();post_endpoint=runtime.post()
         elif production_runtime is not None:raise ValueError('CP07_RUNTIME_OWNER_REQUIRED')
         self.production_runtime=production_runtime
+        if type(strict_scene_pool) is not bool or (strict_scene_pool and not autonomous):raise ValueError('SCENE_POOL_REQUIRES_AUTONOMOUS')
+        self.strict_scene_pool=strict_scene_pool;self.scene_pool=None;self.scene_pool_admissions=0
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
         self.post_endpoint=post_endpoint
         if post_endpoint is not None:
@@ -206,6 +208,17 @@ class Engine:
             kind='image' if native.get_slot(self.store,self.pid,t) else 'video'
             if self.pool_view is None or not self.pool_view['eligible'].get(kind,0):
                 self.resource_wait=True;return False,'Đang chờ suất Muse phù hợp ('+kind+')'
+            if self.strict_scene_pool:
+                from .cp07_scene_pool import admission
+                sc=self.store.shot(self.pid,t) if kind=='video' else None
+                scene_id=sc['scene_id'] if sc else None
+                active_scenes=set()
+                if scene_id:
+                    active_scenes={x[0] for x in self.store.db.execute(
+                        "SELECT DISTINCT s.scene_id FROM muse_jobs j JOIN shots s ON j.project_id=s.project_id AND j.shot_id=s.id WHERE j.project_id=? AND j.kind='video' AND LOWER(j.status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed')",(self.pid,))}
+                reason=admission(self.scene_pool,kind,self.scene_pool_admissions,scene_id,active_scenes)
+                if reason:
+                    self.resource_wait=True;return False,'Đang chờ suất Muse: '+reason
             if time.monotonic()<self.deferred_until.get(t,0):
                 self.recovery_waiting=True;return False,'Đang chờ đối soát'
         elif self.parallel and self.pool_count==0:return False,'Đang chờ suất Muse (gateway chưa có tài khoản khả dụng)'
@@ -271,6 +284,7 @@ class Engine:
         if kind=='video' and refs and not self.allow_refs:raise ValueError('Cần xác nhận thử video reference tại Cài đặt')
         if self.check_stop():return
         jid=self.store.save_job(self.pid,t,'AUTO_POOL',kind)
+        if self.strict_scene_pool:self.scene_pool_admissions+=1
         if kind=='image':
             with self.store.transaction():self.store.db.execute('INSERT INTO native_attempts VALUES(?,?,?,?,?)',(jid,self.pid,t,json.dumps(inputs or {}),''))
         from .hf14_policy import write
@@ -316,10 +330,20 @@ class Engine:
                 finally:
                     if cl is not self.client:cl.session.close()
                 self.pool_view=autonomous_engine.pool_view(accounts,health)
-            except Exception:self.pool_view=None
+                if self.strict_scene_pool:
+                    from .cp07_scene_pool import observe
+                    self.scene_pool=observe(accounts,health)
+                    self.scene_pool_admissions=0
+            except Exception:
+                self.pool_view=None;self.scene_pool=None
             if self.pool_view is not None:
                 n=max(self.pool_view['eligible'].values());self.pool_count=n;self.capacity=max(1,min(self.configured_capacity,n))
             else:self.pool_count=None
+            if self.strict_scene_pool:
+                self.pool_count=None if self.scene_pool is None else self.scene_pool['ready_or_busy_total']
+                self.capacity=min(self.configured_capacity,self.pool_count or 0)
+                self.state['scene_pool']=self.scene_pool
+                self.state['scene_pool_capacity']=self.capacity
             self.state.update(pool_count=self.pool_count,pool_capacity=self.capacity,pool_view=self.pool_view)
             return
         if not self.parallel or not hasattr(self.client,'accounts') or time.monotonic()-self.pool_checked<30:return
