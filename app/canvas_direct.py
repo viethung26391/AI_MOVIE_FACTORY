@@ -90,6 +90,8 @@ class Plan:
         return scenes,shots,[s for s in self.slots if s['slot_id'] in wanted]
     def gate_b(self,c):
         _,shots,slots=self.scope(c['episode_id'],c['id'])
+        from .cp07_master_reference_plan import filter_slots
+        slots=filter_slots(self.store,self.pid,self,c,slots)
         for s in slots:
             if not s['selected_asset_id'] or not exists(self.assets.get(s['selected_asset_id'],{}).get('local_path')):return action('blocked','Chờ duyệt ảnh',c['id'],'Còn ảnh chưa khóa: '+s['role']+' · '+s['owner_id'])
         if not exists(c['storyboard_path']):return action('blocked','Thiếu storyboard',c['id'],'Cần ảnh storyboard thực')

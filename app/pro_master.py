@@ -80,6 +80,23 @@ def references(store,pid,slot,spec,refs):
     """
     keys=list(spec['reference_asset_keys']);extra={}
     if slot['owner_type'] not in ('storyboard','keyframe'):return keys,extra
+    from .cp07_studio_candidate import owner_path
+    if owner_path(store.path.parent,pid).is_file():
+        from .canvas_direct import Plan
+        from .cp07_master_reference_plan import decision
+        plan=Plan(store,pid)
+        scene_id=slot['owner_id'] if slot['owner_type']=='storyboard' else store.shot(pid,slot['owner_id'])['scene_id']
+        scene=store.scene(pid,scene_id)
+        authored=decision(store,pid,plan,scene) if scene else None
+        if authored is not None:
+            for row in authored['sheets']:
+                sid=row['sheet_id']
+                if slot['slot_id'] not in row['image_slots'] or sid in keys:continue
+                aa=native.resolve(store,pid,sid)
+                if aa['asset_id'] in [refs[x]['asset_id'] for x in keys if x in refs] or aa['asset_id'] in [x['asset_id'] for x in extra.values()]:continue
+                if len(keys)>=10:raise ValueError('AI Master reference plan exceeds 10 image references')
+                keys.append(sid);extra[sid]=aa
+            return keys,extra
     text=spec.get('prompt','').lower()
     close=any(w in text for w in ('close-up','close up','closeup','expression','reaction','extreme close'))
     layout=any(w in text for w in ('overhead','top-down','bird\'s-eye','floor plan','isometric'))
@@ -136,6 +153,8 @@ def all_ready(store,pid):
     sheets=scoped_sheets(store,pid,slots)
     expected={(s['owner_type'],s['owner_id'],r) for s in masters for r in ROLES[s['owner_type']]}
     if expected!={(s['owner_type'],s['owner_id'],s['role']) for s in sheets}:return False
+    from .cp07_master_reference_plan import scope_sheets
+    plan=Plan(store,pid);sheets=scope_sheets(store,pid,plan,plan.scenes,sheets)
     try:
         for s in masters+sheets:native.resolve(store,pid,s['slot_id'])
         return True

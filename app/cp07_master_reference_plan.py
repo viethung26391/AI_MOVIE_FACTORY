@@ -39,7 +39,6 @@ def scene_context(store,pid,plan,scene):
     def slot(s):return dict(slot_id=s['slot_id'],owner_type=s['owner_type'],owner_id=s['owner_id'],role=s['role'],spec=spec(s))
     protected=set()
     for s in slots:
-        if pro_master.is_sheet(s):continue
         for k in ('reference_asset_keys','depends_on_asset_keys','required_locked_asset_keys'):protected.update(spec(s).get(k,[]))
     shot_rows=[]
     for sh in shots:
@@ -105,7 +104,7 @@ def acquire(store,pid,plan,scene,runtime):
     if ctx is None:return 'LEGACY_REQUIRED'
     if read_completed(store,pid,ctx):return 'REUSED'
     downstream={x['slot_id'] for x in ctx['image_slots']}|{x['id'] for x in ctx['shots']}
-    if any(j['shot_id'] in downstream for j in store.jobs(pid)) or any(s.get('media_path') for s in store.shots(pid,scene['id'])):
+    if any(j['shot_id'] in downstream for j in store.jobs(pid)) or any(s.get('media_path') for s in store.shots(pid,scene['id'])) or scene.get('storyboard_path') or any(s['slot_id'] in downstream and s['selected_asset_id'] for s in plan.slots):
         return 'LEGACY_MEDIA_ALREADY_STARTED'
     router=UnifiedTextRouter(store.path.parent,pid,runtime.endpoints)
     result=router.run(task_id(ctx),TASK,ctx,INSTRUCTION,**runtime.args())
