@@ -259,6 +259,11 @@ class Studio(QMainWindow):
         self.progress_timer=QTimer(self)
         self.progress_timer.timeout.connect(self.refresh_progress)
         self.progress_timer.start(2000)
+        self.review_timer=QTimer(self)
+        self.review_timer.timeout.connect(self.review_tick)
+        self.review_timer.start(30000)
+        self._review_thread=None
+        self.review_tick()
         self.skill_timer=QTimer(self);self.skill_timer.timeout.connect(lambda:self.safe(self.skill_resume_tick));self.skill_timer.start(15000)
         self.refresh_progress()
     def install_canvas_workspace(self):
@@ -560,7 +565,23 @@ class Studio(QMainWindow):
         }
         category,label=labels.get(caller,('BACKGROUND_TASK','Tác vụ nền '+caller))
         return self.tracked_worker(category,label,caller,lambda report:fun(),on_success)
+    def review_tick(self):
+        # Read existing ledgers in an independent read-only SQLite connection.
+        # Never share a GUI-thread Store with the review worker.
+        from . import ai_review_sync as review
+        import threading
+        if review._current is None or (self._review_thread and self._review_thread.is_alive()):return
+        ctx=review._current;db=self.store.path
+        def collect():
+            try:ctx.collect(db)
+            except Exception as ex:
+                from . import crash_trace
+                crash_trace.record('review_collection_unavailable',error_type=type(ex).__name__)
+        self._review_thread=threading.Thread(target=collect,name='AIReviewCollector',daemon=True)
+        self._review_thread.start()
     def error(self,ex):
+        from .ai_review_sync import record_exception
+        record_exception(ex)
         QMessageBox.critical(self,'Không thể thực hiện',str(ex)[:1200])
         self.statusBar().showMessage('Lỗi: '+str(ex)[:120],12000)
     def safe(self,fn):
@@ -2460,6 +2481,13 @@ class Studio(QMainWindow):
         logs=QPushButton('XUẤT LOG CHẨN ĐOÁN .TXT');logs.clicked.connect(lambda:self.safe(self.do_export_log))
         folder=QPushButton('MỞ THƯ MỤC LƯU DỮ LIỆU');folder.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(APP_HOME))))
         v.addLayout(row(backup,logs,folder))
+        from . import ai_review_sync as review
+        if review._current is not None:
+            sync=QPushButton('AI REVIEW · MỞ THƯ MỤC CHIA SẺ')
+            sync.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(review._current.root))))
+            refresh_review=QPushButton('AI REVIEW · CẬP NHẬT BÁO CÁO')
+            refresh_review.clicked.connect(self.review_tick)
+            v.addLayout(row(sync,refresh_review))
         diag=QPushButton('XUẤT ZIP CHẨN ĐOÁN AN TOÀN THEO NGÀY');diag.clicked.connect(lambda:self.safe(self.canvas_diagnostics));v.addWidget(diag)
         detailed=QPushButton('XUẤT ZIP HF16 CHI TIẾT (DỰ ÁN HIỆN TẠI)');detailed.clicked.connect(lambda:self.safe(lambda:self.r8.export_direction() if self.r8 else self.canvas_diagnostics()));v.addWidget(detailed)
         probe=QPushButton('TEST MUSE THAM VẤN (POOL · TEXT/JSON)');probe.clicked.connect(lambda:self.safe(self.fix01_muse_probe));v.addWidget(probe)
@@ -2564,6 +2592,7 @@ class Studio(QMainWindow):
         if hasattr(self,'canvas_timer'):self.canvas_timer.stop()
         if hasattr(self,'canvas'):self.canvas.direct_timer.stop();self.canvas.stop_auto();self.canvas.shutdown()
         self.auto_timer.stop();self.progress_timer.stop()
+        if hasattr(self,'review_timer'):self.review_timer.stop()
         if self.r8:self.r8.timer.stop()
         if hasattr(self,'hf12_shell'):
             self.hf12_shell.timer.stop();self.hf12_shell.editor.preview.load('');self.hf12_shell.review.load('')
@@ -2576,6 +2605,8 @@ class Studio(QMainWindow):
         self.store.close();event.accept()
 
 def main():
+    from . import ai_review_sync
+    ai_review_sync.start(Path(__file__).resolve().parents[1])
     from . import crash_trace
     try:crash_trace.start(APP_HOME)
     except OSError:pass
