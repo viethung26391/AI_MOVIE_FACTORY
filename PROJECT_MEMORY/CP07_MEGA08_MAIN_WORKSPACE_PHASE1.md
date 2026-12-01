@@ -1,0 +1,7 @@
+# MEGA08 — Main workspace transition (phase 1)
+
+Candidate derived from MEGA07 Windows 1361/1361 PASS. This adds a Windows launcher using the existing path configuration and local media audit; no new production engine. Default launcher uses the existing original Documents studio.db and original GPT/Muse gateways. -LiveFilm uses the existing CP07 live film data from the same main source. No database merge, no new account store, no key export; auto gateway startup disabled intentionally. Both data roots are already outside Git. Use explicit -DataHome for a verified alternative existing workspace. Do not move the existing gateway roots or active media paths.
+
+Audit inventories media under the source checkout and locally reachable Git history, excludes common dependency and reparse directories, outputs only a local JSON report. It does not delete or move media. Review tracked files, runtime dependencies and absolute DB/receipt paths before relocation; do not infer unused status by extension. No Git history rewrite or force push.
+
+Integration: verify clean source and ancestry; backup both existing SQLite DBs, keep source rollback ref and Git bundle outside repo; checkout candidate, run tests with isolated data and no auto gateway startup; validate existing launcher key source without printing secrets; only then fast-forward main and normal push. Do not close or reinstall gateways. Windows tests for this transition and real film completion are not yet observed.
