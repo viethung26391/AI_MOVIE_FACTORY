@@ -3,6 +3,7 @@
 param(
     [switch]$LiveFilm,
     [switch]$CheckOnly,
+    [switch]$StartGateways,
     [string]$DataHome,
     [string]$MuseHome,
     [string]$GptRoot
@@ -30,7 +31,7 @@ $vars = @{
     HUNGPV_MUSE_GATEWAY_HOME = $MuseHome
     HUNGPV_MUSE_KEY_SOURCE_HOME = $MuseHome
     HUNGPV_GPT_GATEWAY_ROOT = $GptRoot
-    HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
+    HUNGPV_DISABLE_AUTO_GATEWAYS = $(if ($StartGateways -and !$CheckOnly) { $null } else { '1' })
     PYTHONDONTWRITEBYTECODE = '1'
     QT_QPA_PLATFORM = $null
 }
@@ -45,7 +46,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Workspace preflight failed.' }
     Write-Host "SOURCE: $Root"
     Write-Host "PROJECT DATA: $DataHome"
-    Write-Host 'Existing gateways retained; automatic gateway start disabled.'
+    if ($StartGateways -and !$CheckOnly) { Write-Host 'Existing gateway installations; saved auto-start settings apply.' }
+    else { Write-Host 'Existing gateways retained; automatic gateway start disabled.' }
     if (!$CheckOnly) {
         & $Py launch.py
         if ($LASTEXITCODE -ne 0) { throw 'Studio launch failed.' }
