@@ -15,3 +15,7 @@
 - Transition goal: use `D:\10. AI_Film_Studio\01. Muse Video` as the normal Windows source checkout, with Git branches for collaborative changes, not repeated installed test directories. Promote only after checking local changes and data/gateway isolation.
 - Existing live film data: `D:\10. AI_Film_Studio\CP07_LIVE_FILM_01_DATA` is already outside that source root. Preserve it and existing default Muse home; no physical move or DB migration performed by this preparation change.
 - Candidate transition branch adds collaboration instructions and ignore rules only. No source runtime behavior change; no remote main update, no local deployment, no live test claim.
+
+## 01/12/2026 — MEGA08 main acceptance and FIX01 candidate
+- User supplied Windows MEGA08 main transition: 9/9 SHA-256, 20/20 targeted, 1363/1363 full regression, 2/2 SQLite backup, existing Muse key source verified, main push `5038bd219b4b7d06281284f215f68b74c5ee7e89`. Media audit found 0 source/tracked/history media in its scanned scope. Live production acceptance still pending.
+- FIX01 candidate branch `gpt/mega08-fix01-storage-layout` adds the storage layout migration and managed episode output routing; see `CP07_MEGA08_FIX01_STORAGE_LAYOUT.md`. It deliberately retains the original account/database home and installed gateway/runtime physical locations through verified junctions. Existing original and live DBs are not merged. Windows acceptance and storage migration are not yet observed. GPT2API chat-only enforcement remains separate.
