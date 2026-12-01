@@ -146,3 +146,16 @@ def test_terminal_diagnostic_malformed_details_are_bounded():
     d=s.terminal_diagnostic(q,r)
     assert d['error'] is None and d['error_detail']['file'] is None
     assert d['frames']==[{'module':'engine.py','function':'ensure_page','line':874}]
+
+
+def test_readiness_probe_identity_distinct():
+    ids={s.probe_request(g)['id'] for g in ('ORIGINAL','BOUNDARY_FIX','READINESS_RECHECK')}
+    assert len(ids)==3
+
+def test_readiness_recheck_probe_get_only_reuse(tmp_path):
+    c=Client()
+    c.raw=json.dumps(s.probe_request('READINESS_RECHECK')['conversation_policy']['facts']).encode()
+    r=s.live_probe(c,tmp_path,allow_new=True,generation='READINESS_RECHECK')
+    assert r['state']=='SAME_THREAD_FACTS_AND_RESULT_PASS'
+    assert s.live_probe(c,tmp_path,generation='READINESS_RECHECK')==r
+    assert sum(m=='POST' for m,p in c.calls)==1

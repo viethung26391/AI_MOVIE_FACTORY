@@ -27,8 +27,10 @@ def need(ok,code):
 def probe_request(generation='ORIGINAL'):
     # The corrective test is a different, explicitly authorized benign
     # question. Never reuse or overwrite the historical UNKNOWN claim.
-    need(generation in ('ORIGINAL','BOUNDARY_FIX'),'SR02_PROBE_GENERATION')
-    language,target,lo,hi=('Vietnamese',30,25,40) if generation=='ORIGINAL' else ('English',35,30,45)
+    options={'ORIGINAL':('Vietnamese',30,25,40),'BOUNDARY_FIX':('English',35,30,45),
+             'READINESS_RECHECK':('Vietnamese',40,35,50)}
+    need(generation in options,'SR02_PROBE_GENERATION')
+    language,target,lo,hi=options[generation]
     facts=facts_from({'language':language,'target_sec':target},
                      {'smart_duration_policy':policy(target,'FLEXIBLE',min_seconds=lo,max_seconds=hi)},enhanced=True)
     need(set(facts)==set(FIELDS),'SR02_FACT_POLICY')
@@ -226,13 +228,69 @@ def original_unknown(client,report):
             'phase':'ensure_page','no_resend':True}
 
 
+def readiness_recheck(client,report,*,authorized=False):
+    """Reconcile old claims, then test the affected pages via existing action.
+
+    New benign conversation probe is gated by both page tests and explicit
+    authorization. Never reset or retry either historical job.
+    """
+    from .cp07_sr02_readiness import readiness
+    from .cp07_scene_pool import observe
+    BoundaryRelease.verify_new(client)
+    fix=report/'boundary_fix'
+    out=report/'readiness_recheck'
+    out.mkdir(exist_ok=True)
+    need(out.resolve()==out.absolute(),'SR02_REPORT_SCOPE')
+    history=[]
+    for gen,folder in (('ORIGINAL',report/'live_probe'),('BOUNDARY_FIX',fix/'live_probe')):
+        req=probe_request(gen)
+        p=folder/'probe_claim.json'
+        need(p.is_file() and p.resolve()==p.absolute() and
+             link.load(p)=={'schema':SCHEMA,'request':req,'sha256':digest(req)},
+             'SR02_OLD_CLAIM_MISMATCH')
+        r=client._request('GET','/v1/hf16/text/jobs/'+req['id'],timeout=15)
+        history.append(terminal_diagnostic(req,r))
+    link.save(out/'historical_diagnostics.json',history)
+    print('SR02 PRIOR JOBS GET ONLY',json.dumps(history,ensure_ascii=True),flush=True)
+    probe_dir=out/'live_probe'
+    if (probe_dir/'probe_claim.json').exists():
+        # Re-entry after a send: only reconcile the same job, no page test
+        # or extra provider submission.
+        return live_probe(client,probe_dir,generation='READINESS_RECHECK')
+    need(history[0]['state']=='UNKNOWN' and history[0]['safe_retry'] is False
+         and history[1]['state']=='FAILED' and history[1]['send_boundary'] is False
+         and history[1]['safe_retry'] is False
+         and all(h['cleanup_pending'] is False and h['followup_claims']==0
+                 and not h['result_present'] and not h['review_present'] for h in history),
+         'SR02_HISTORICAL_STATE_CHANGED_REVIEW_REQUIRED')
+    if not authorized:return {'state':'AUTHORIZATION_REQUIRED'}
+    # Never run two concurrent maintenance checks or repeat an uncertain
+    # account-test transport on invocation re-entry.
+    with FileLock(str(out/'readiness.lock'),timeout=0):
+        marker=out/'readiness_claim.json'
+        need(not marker.exists() and not marker.is_symlink(),
+             'SR02_READINESS_ALREADY_CLAIMED_REVIEW_REQUIRED')
+        link.save(marker,{'schema':'SR02_READINESS_CLAIM_V1','authorized':True})
+        result=readiness(client,observe,authorized=True,
+                         save=lambda r:link.save(out/'readiness.json',r))
+        link.save(out/'readiness.json',result)
+        print('SR02 GATEWAY PAGE READINESS',json.dumps(result,ensure_ascii=True),flush=True)
+        if result['state']!='AFFECTED_PAGES_READY':return result
+        # No automatic retry/failover of this fresh probe. Both historical
+        # failures remain immutable. Existing gateway admission still applies.
+        return live_probe(client,probe_dir,allow_new=True,
+                          allow_pre_send_recovery=False,generation='READINESS_RECHECK')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source-root',required=True,type=Path)
     p.add_argument('--report-root',required=True,type=Path)
     p.add_argument('--allow-authorized-text-probe',action='store_true')
     p.add_argument('--apply-boundary-fix',action='store_true',help='Install exact SR02 successor; old UNKNOWN is never replayed.')
+    p.add_argument('--readiness-recheck',action='store_true',help='Recheck affected pages and one separately authorized fresh text probe; no Gateway installation.')
     a=p.parse_args()
+    if a.readiness_recheck and a.apply_boundary_fix:p.error('Select one acceptance path')
     try:
         from .d_storage import read_policy,active_roots,configure_d_storage
         from .workspace_paths import read_layout,same_path
@@ -250,10 +308,16 @@ def main():
         configure_d_storage(root,pol,install_guard=False)
         manager=GatewayManager(pol['muse_home'])
         with FileLock(str(home/'studio_instance.lock'),timeout=0),FileLock(str(home/'r8_production.lock'),timeout=0),FileLock(str(manager.data_home/'gateway'/'mega01_release.lock'),timeout=0):
-            if not a.apply_boundary_fix:
+            if a.readiness_recheck:
+                need(current(manager.directory,spec=BoundaryRelease)[0]=='CANDIDATE' and manager.managed_pid() is not None,'SR02_BOUNDARY_GATEWAY_REQUIRED')
+            elif not a.apply_boundary_fix:
                 need(current(manager.directory)[0]=='CANDIDATE' and manager.managed_pid() is not None,'SR02_SR01_GATEWAY_REQUIRED')
             secret=manager.secret();client=MuseClient(secret,LOCAL_URL,timeout=10,admin_key=secret)
             try:
+                if a.readiness_recheck:
+                    result=readiness_recheck(client,report,authorized=a.allow_authorized_text_probe)
+                    print('SR02 ACCEPTANCE',json.dumps(result,ensure_ascii=True),flush=True)
+                    return 0 if result['state']=='SAME_THREAD_FACTS_AND_RESULT_PASS' else 3
                 if a.apply_boundary_fix:
                     fix=report/'boundary_fix'
                     fix.mkdir(exist_ok=True)
