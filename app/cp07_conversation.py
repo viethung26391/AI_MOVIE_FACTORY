@@ -9,7 +9,7 @@ KINDS={'CLARIFICATION','OPTIONS','CONFIRMATION'}
 
 def observe(text,*,attachments=(),prior_refused=False):
     from .hf16_collaboration import refusal
-    from .hf15_auto import parse_json
+    from .cp07_native_output import strict_object
     if not isinstance(text,str) or len(text.encode())>2400000:raise ValueError('CONVERSATION_TEXT')
     if not isinstance(attachments,(tuple,list)) or len(attachments)>50:raise ValueError('CONVERSATION_ATTACHMENTS')
     artifacts=[]
@@ -22,8 +22,10 @@ def observe(text,*,attachments=(),prior_refused=False):
     if blocked:
         out['kind']='REFUSED_WITH_SUPPLEMENT_REVIEW' if artifacts or (prior_refused and text.strip() and not refusal(text)) else 'REFUSED'
         return out
-    try:value=parse_json(text)
-    except ValueError:value=None
+    # Do not extract a JSON fragment from arbitrary prose or accept duplicate keys.
+    # Noncanonical responses remain evidence for review, never a send authority.
+    try:_,value=strict_object(text.encode('utf-8'))
+    except (ValueError,UnicodeError):value=None
     if isinstance(value,dict) and value.get('schema')=='CP07_CONVERSATION_QUESTION_V1':
         if set(value)=={'schema','kind','question_id','fields','question'} and value.get('kind') in KINDS and isinstance(value.get('question_id'),str) and re.fullmatch(r'[A-Za-z0-9_-]{1,120}',value['question_id']) and isinstance(value.get('question'),str) and value['question'].strip() and isinstance(value.get('fields'),list) and all(isinstance(x,str) for x in value['fields']) and len(value['fields'])==len(set(value['fields'])):
             out.update(kind=value['kind'],question=deepcopy(value))

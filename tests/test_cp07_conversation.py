@@ -24,3 +24,11 @@ def test_receipt_hash():
     t='{"hello":1}';r={'state':'COMPLETED','text':t,'output_sha256':link.sha(t.encode())}
     assert receipt_projection(r)['kind']=='JSON_RECEIVED'
     r['text']='changed';assert receipt_projection(r)['kind']=='UNVERIFIED_RECEIPT'
+
+
+def test_untrusted_json_fragment_and_duplicate_keys_do_not_propose():
+    for raw in ('Here is a question: '+question(),question().replace('"question_id": "Q1"', '"question_id": "Q1", "question_id": "Q2"')):
+        observed=observe(raw)
+        assert observed['kind']!='CLARIFICATION'
+        assert not observed['send_authorized']
+        assert propose(observed,{'language':'vi-VN'},turns=1)['action']=='REVIEW'

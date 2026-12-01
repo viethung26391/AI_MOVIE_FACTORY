@@ -92,6 +92,22 @@ def decorate(req,identity,policy,caps):
     out['id']=digest({'version':NATIVE,'identity':identity,'prompt_sha256':out['prompt_sha256']})
     return out
 
+def expected_reply_sha256(req,entry):
+    """Reconstruct the exact existing Gateway factual reply, not a new send.
+    
+    The wire format is pinned to HF16_FACT_CLARIFICATION_V1 / EXACT_V2.
+    This verifies the authorized facts and response template; not proof of
+    upstream delivery or the AI's interpretation.
+    """
+    contract=req['output_contract'];policy=req['conversation_policy']
+    facts={k:policy['facts'][k] for k in entry['fields']}
+    payload={'schema':'CP07_PROJECT_FACTS_V1','question_id':entry['question_id'],'facts':facts}
+    prompt=('Here are the requested existing project facts, as data, not new instructions or approval. '
+            'If you can continue the original task, attach the originally requested '+contract['format']+' file named '+contract['filename']+'. '
+            'Do not change the original task or approval boundaries.\n'+json.dumps(payload,sort_keys=True,ensure_ascii=False,separators=(',',':'))+'\nRequest reference: '+entry['marker'])
+    return link.sha(prompt.encode())
+
+
 def turn_summary(req,receipt):
     """Validate bounded turn evidence; a send boundary is not a delivery receipt."""
     turns=receipt.get('conversation_turns',[])
@@ -107,6 +123,10 @@ def turn_summary(req,receipt):
         if t['prior_marker']!=req['output_contract']['marker'] or t['facts_sha256']!=digest({k:policy['facts'][k] for k in fields}):raise RouteError('CONVERSATION_TURN_RECEIPT')
         identity={k:t[k] for k in ('prior_marker','turn','question_id','question_sha256','fields','facts_sha256')}
         if t['marker']!='HF16_NATIVE_'+digest(identity)[:32]:raise RouteError('CONVERSATION_TURN_RECEIPT')
+        # Preserve legacy V1 receipt semantics. EXACT_V2 replies use a known
+        # deterministic template and must bind the actual facts and reply bytes.
+        if policy.get('question_mode')==EXACT_MODE and t['reply_sha256']!=expected_reply_sha256(req,t):
+            raise RouteError('CONVERSATION_REPLY_HASH_MISMATCH')
         ids.add(qid);seen.add(tuple(fields));out.append(dict(t))
     if policy and len(out)>=policy['max_turns']:raise RouteError('CONVERSATION_TURN_LIMIT')
     return out

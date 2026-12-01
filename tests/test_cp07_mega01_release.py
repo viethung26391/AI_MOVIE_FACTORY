@@ -77,7 +77,9 @@ def receipt(req,with_turn=True):
        'response_source':'DIRECT_LINK','native_artifact':dict(c,bytes=len(raw),sha256=link.sha(raw),content_b64=base64.b64encode(raw).decode())}
     if with_turn:
         t={'prior_marker':c['marker'],'turn':2,'question_id':'q1','question_sha256':'a'*64,'fields':['language'],'facts_sha256':digest({'language':'Vietnamese'})}
-        r['conversation_turns']=[dict(t,marker='HF16_NATIVE_'+digest(t)[:32],reply_sha256='b'*64)]
+        from app.cp07_conversation_integration import expected_reply_sha256
+        entry=dict(t,marker='HF16_NATIVE_'+digest(t)[:32])
+        r['conversation_turns']=[dict(entry,reply_sha256=expected_reply_sha256(req,entry))]
     return r
 
 def test_probe_requires_followup_and_artifact():

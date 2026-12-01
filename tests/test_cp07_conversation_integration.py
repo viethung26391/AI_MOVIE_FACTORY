@@ -97,3 +97,29 @@ def test_exact_capability_requires_all_fields():
     assert not c.supports_exact_conversation(dict(caps,conversation_max_turns=2))
     assert not c.supports_exact_conversation(dict(caps,conversation_exact_questions_v2=1))
     assert not c.supports_exact_conversation(None)
+
+
+def test_exact_reply_hash_binds_facts_and_wire_template():
+    ident,req=n.make_request('P','T','SCREENPLAY',{},'schema')
+    policy=dict(POLICY,question_mode=c.EXACT_MODE)
+    req=c.decorate(req,ident,policy,dict(CAPS,conversation_exact_questions_v2=True,conversation_review_receipt_v1=True))
+    t=entry(req)
+    t['reply_sha256']=c.expected_reply_sha256(req,t)
+    assert c.turn_summary(req,{'conversation_turns':[t]})==[t]
+    with pytest.raises(RouteError,match='REPLY_HASH'):
+        c.turn_summary(req,{'conversation_turns':[dict(t,reply_sha256='b'*64)]})
+
+
+def test_exact_second_fact_turn_and_limit():
+    ident,req=n.make_request('P','T','SCREENPLAY',{},'schema')
+    p=dict(POLICY,question_mode=c.EXACT_MODE)
+    req=c.decorate(req,ident,p,dict(CAPS,conversation_exact_questions_v2=True,conversation_review_receipt_v1=True))
+    first=entry(req)
+    first['reply_sha256']=c.expected_reply_sha256(req,first)
+    second={'prior_marker':req['output_contract']['marker'],'turn':3,'question_id':'q2',
+            'question_sha256':'e'*64,'fields':['aspect'],'facts_sha256':digest({'aspect':'9:16'})}
+    second['marker']='HF16_NATIVE_'+digest(second)[:32]
+    second['reply_sha256']=c.expected_reply_sha256(req,second)
+    assert c.turn_summary(req,{'conversation_turns':[first,second]})==[first,second]
+    with pytest.raises(RouteError):c.turn_summary(req,{'conversation_turns':[first,second,second]})
+    with pytest.raises(RouteError):c.turn_summary(req,{'conversation_turns':[second]})
