@@ -298,12 +298,53 @@ def read_login_slots_csv(path, existing_count=0):
 
 
 
+def monitor_profile_dir(home, profile_id, *, source_root=None):
+    """Select an existing Chrome profile for human viewing only.
+
+    Production DB/media and locks remain in LIVE_FILM. A recovered legacy
+    slot may open its original browser directory in place; Chrome owns that
+    browser state. Never copy credentials, create a junction, import a session,
+    read an archived DB, create a missing folder or relax the storage guard.
+    """
+    if not re.fullmatch(r'MPL_[A-F0-9]{12}', str(profile_id)):
+        raise LoginError('Profile ID không hợp lệ')
+    active=Path(home).resolve()
+
+    def existing(base):
+        folder=base/'muse_login_profiles'/profile_id
+        # Reject junctions, symlinks (including dangling ones), and non-dirs.
+        if folder.parent.resolve()!=folder.parent or folder.resolve()!=folder:
+            raise LoginError('Đường dẫn Chrome Profile không hợp lệ')
+        if os.path.lexists(folder):
+            if not folder.is_dir():
+                raise LoginError('Chrome Profile không phải thư mục')
+            return folder
+        return None
+
+    selected=existing(active)
+    if selected is not None:
+        return selected
+    from .d_storage import read_policy
+    from .workspace_paths import read_layout,same_path
+    root=Path(source_root) if source_root is not None else Path(__file__).resolve().parents[1]
+    policy=read_policy(root)
+    if policy is not None and same_path(active,policy['active_home']):
+        layout=read_layout(root)
+        if layout is None or not same_path(policy['muse_home'],layout['muse_home']):
+            raise LoginError('Đường dẫn Chrome Profile cũ chưa được xác minh')
+        original=Path(policy['muse_home']).resolve()
+        if original!=active:
+            selected=existing(original)
+            if selected is not None:
+                return selected
+    raise LoginError('Không tìm thấy thư mục Chrome Profile tại LIVE_FILM hoặc ORIGINAL. Giữ nguyên slot, không tự tạo lại.')
+
+
 def run_monitor(profile,proxy_password,home,stop):
     """Open existing Studio login profile for human viewing only; never import cookies.
     Gateway owns a different session; actual gateway window/visibility is not asserted.
     """
-    pid=profile['id'];folder=safe_profile_dir(home,pid)
-    if not folder.is_dir():raise LoginError('Profile chưa có thư mục đăng nhập')
+    pid=profile['id'];folder=monitor_profile_dir(home,pid)
     proxy={'server':normalize_http_proxy(profile['proxy_server'],profile['proxy_username']),'username':profile['proxy_username'],'password':proxy_password}
     lock=Path(home)/'profile_locks'/f'{pid}.lock';lock.parent.mkdir(parents=True,exist_ok=True)
     try:
