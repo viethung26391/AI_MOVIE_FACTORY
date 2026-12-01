@@ -21,7 +21,13 @@ def legacy(job,response):
 def pre_send(job,response):
     raw=raw_for(job,response);rec=raw.get('media_recovery') or {};hist=rec.get('history') or []
     if not (raw and rec.get('protocol')=='HF16_MEDIA_RECOVERY_V1' and rec.get('send_boundary') is False and hist and not raw.get('requested_account_id')):return False
-    if not all(isinstance(x,dict) and x.get('send_boundary') is False and x.get('error_code') in (None,'PROXY_ERROR','SESSION_AUTH_ERROR','POOL_WAIT') for x in hist):return False
+    if not isinstance(hist,list) or not all(isinstance(x,dict) and x.get('send_boundary') is False for x in hist):return False
+    # MEGA07: exact terminal browser preparation failure observed in FIX02C.
+    # Generic generation errors after SEND_INTENT, unknown stages or missing
+    # account/attempt identity never authorize replacement.
+    if raw.get('error')=='MuseGenerationError':
+        return browser_prepare_failed(raw,hist)
+    if not all(x.get('error_code') in (None,'PROXY_ERROR','SESSION_AUTH_ERROR','POOL_WAIT') for x in hist):return False
     last=hist[-1];code=last.get('error_code')
     if raw.get('error')=='PROXY_ERROR' and code=='PROXY_ERROR':return True
     if raw.get('error')=='POOL_WAIT':return len(hist)==1 and code=='POOL_WAIT' and last.get('stage')=='ACCOUNT_WAIT' and last.get('account_id') is None and last.get('attempt')==0
@@ -29,6 +35,30 @@ def pre_send(job,response):
     if raw.get('error')=='MuseAuthError' and code=='SESSION_AUTH_ERROR':
         return len(hist)>=2 and hist[-2].get('stage')=='SESSION_RENEW' and hist[-2].get('account_id')==last.get('account_id') and hist[-2].get('attempt')==last.get('attempt')
     return False
+
+def browser_prepare_failed(raw,hist):
+    if len(hist)<4 or raw.get('error')!='MuseGenerationError':return False
+    terminal=hist[-1];account=terminal.get('account_id');attempt=terminal.get('attempt')
+    if (not isinstance(account,str) or not account or type(attempt) is not int or attempt<1 or
+        terminal.get('stage')!='FAILED' or terminal.get('error_code')!='MuseGenerationError'):return False
+    # The final attempt must explicitly record each of the pre-send stages.
+    # Earlier proxy/session retries are allowed only if every entry is pre-send
+    # and has an allowlisted technical stage/error.
+    final=hist[-4:]
+    if [x.get('stage') for x in final]!=['SESSION_RENEW','BROWSER_START','BROWSER_PREPARE','FAILED']:return False
+    if not all(x.get('account_id')==account and x.get('attempt')==attempt and x.get('send_boundary') is False for x in final):return False
+    if any(x.get('error_code') is not None for x in final[:-1]):return False
+    return all(x.get('stage') in ('SESSION_RENEW','BROWSER_START','BROWSER_PREPARE','REFERENCE_UPLOAD','PRE_SEND_RETRY','ACCOUNT_WAIT') and
+               x.get('error_code') in (None,'PROXY_ERROR','SESSION_AUTH_ERROR','POOL_WAIT') and
+               type(x.get('attempt')) is int and 0<=x['attempt']<attempt
+               for x in hist[:-4])
+
+def recovery_reason(home,pid,job):
+    if refusal_recorded(job):return 'REFUSED_NO_RESEND'
+    if pre_send(job,response_for(job)):
+        return 'PRE_SEND_REPLACEMENT_ELIGIBLE' if evidence(home,pid,job) else 'SOURCE_EVIDENCE_MISSING'
+    if permit(home,pid,job):return 'REVIEWED_LEGACY_REPLACEMENT_ELIGIBLE'
+    return 'EXACT_GET_RECONCILIATION_REQUIRED'
 
 def response_for(job):
     try:
