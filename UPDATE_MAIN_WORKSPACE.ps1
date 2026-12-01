@@ -102,6 +102,7 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_fix01d1_chat_policy.py')) { $Targeted += 'tests/test_fix01d1_chat_policy.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml

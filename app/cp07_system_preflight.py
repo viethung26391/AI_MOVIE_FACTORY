@@ -7,12 +7,10 @@ import shutil
 import subprocess
 
 REQUIRED_QC=('enabled','auto_muse_qc','unattended')
-DEFAULT_MODEL='faster-whisper-small'
+from .workspace_paths import DEFAULT_ASR_MODEL as DEFAULT_MODEL, asr_model_candidates
 
 def default_model(source_root):
-    source=Path(source_root).resolve()
-    candidates=(source/'models'/DEFAULT_MODEL,
-                source.parent/'06. RUNTIME'/'MODELS'/DEFAULT_MODEL)
+    candidates=asr_model_candidates(source_root)
     for p in candidates:
         if (p/'model.bin').is_file():return str(p.resolve())
     return str(candidates[0])

@@ -138,7 +138,20 @@ def setup_studio(audio=True):
 
 
 def gateway_paths():
-    home = Path(os.environ.get('HUNGPV_MOVIE_HOME') or (Path.home()/'Documents'/'HungPV_AI_Movie_Studio_R1')).resolve()
+    from app.workspace_paths import setup_workspace, read_layout, same_path
+    from app.d_storage import read_policy
+    if setup_workspace(ROOT) is not None:
+        policy = read_policy(ROOT)
+        layout = read_layout(ROOT, active_only=True)
+        if layout is None or not same_path(policy["muse_home"], layout["muse_home"]):
+            raise RuntimeError("D_STORAGE_GATEWAY_HOME_MISMATCH")
+        home = Path(policy["muse_home"]).resolve()
+        for key in ("HUNGPV_MUSE_GATEWAY_HOME", "HUNGPV_MUSE_KEY_SOURCE_HOME"):
+            value = os.environ.get(key)
+            if value and not same_path(value, home):
+                raise RuntimeError("D_STORAGE_GATEWAY_HOME_MISMATCH")
+    else:
+        home = Path(os.environ.get('HUNGPV_MUSE_GATEWAY_HOME') or os.environ.get('HUNGPV_MOVIE_HOME') or (Path.home()/'Documents'/'HungPV_AI_Movie_Studio_R1')).resolve()
     return home/'gateway'/'.venv_muse2api', home/'gateway'/'muse2api'
 
 
@@ -170,18 +183,34 @@ def setup_gateway():
 
 
 def install_model():
+    from app.workspace_paths import model_install_destination, setup_environment
+    model, download = model_install_destination(ROOT)
+    env = setup_environment(ROOT)
     setup_studio(audio=True)
     p = exe(ROOT/'.venv')
-    # Explicit install repairs PyAV even when imports previously succeeded.
-    run([p,'-m','pip','install',*AUDIO],cwd=ROOT)
-    run([p,'-m','pip','check'],cwd=ROOT)
-    # Existing model directory is reused; no destructive deletion.
-    model=ROOT/'models'/'faster-whisper-small'
-    if not all((model/f).is_file() for f in ('model.bin','config.json','tokenizer.json','vocabulary.json')):
-        run([p,'-c',"from huggingface_hub import snapshot_download; from pathlib import Path; snapshot_download('Systran/faster-whisper-small',local_dir=str(Path('models')/'faster-whisper-small'))"], cwd=ROOT)
-    # Test actual CPU model load + decode of a short silent WAV. Not a language accuracy test.
-    run([p,'-c',"import tempfile,wave; from pathlib import Path; from faster_whisper import WhisperModel; m=WhisperModel('models/faster-whisper-small',device='cpu',compute_type='int8',cpu_threads=4,num_workers=1,local_files_only=True); t=tempfile.TemporaryDirectory(); p=Path(t.name)/'silence.wav'; w=wave.open(str(p),'wb'); w.setparams((1,2,16000,0,'NONE','not compressed')); w.writeframes(bytes(32000)); w.close(); list(m.transcribe(str(p),language='en',vad_filter=True)[0]); t.cleanup(); print('CPU model load/decode OK')"],cwd=ROOT)
-    print('Audio QC ready. Select models\\faster-whisper-small in Tab 10. Test real VI and EN-US videos.')
+    # Explicit install only; do not mutate existing model bytes.
+    run([p,'-m','pip','install',*AUDIO],cwd=ROOT,env=env)
+    run([p,'-m','pip','check'],cwd=ROOT,env=env)
+    if download:
+        run([p,'-c',"import sys; from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small',local_dir=sys.argv[1])",model],cwd=ROOT,env=env)
+    # Actual local CPU model load/decode, no provider API or auto download.
+    run([p,'-c',"import sys,tempfile,wave; from pathlib import Path; from faster_whisper import WhisperModel; m=WhisperModel(sys.argv[1],device='cpu',compute_type='int8',cpu_threads=4,num_workers=1,local_files_only=True); t=tempfile.TemporaryDirectory(); p=Path(t.name)/'silence.wav'; w=wave.open(str(p),'wb'); w.setparams((1,2,16000,0,'NONE','not compressed')); w.writeframes(bytes(32000)); w.close(); list(m.transcribe(str(p),language='en',vad_filter=True)[0]); t.cleanup(); print('CPU model load/decode OK')",model],cwd=ROOT,env=env)
+    print('Audio QC ready. Select local model:',model)
+
+
+def build_exe():
+    from app.workspace_paths import build_destinations, setup_environment
+    work, dist = build_destinations(ROOT, stamp())
+    env = setup_environment(ROOT)
+    setup_studio(audio=False)
+    p = exe(ROOT/'.venv')
+    run([p,'-m','pip','install','pyinstaller>=6,<7'],cwd=ROOT,env=env)
+    # Use the tracked spec rather than regenerating it in the source checkout.
+    run([p,'-m','PyInstaller','--noconfirm','--clean','--workpath',work,
+         '--distpath',dist,ROOT/'HungPV_Movie_Studio.spec'],cwd=ROOT,env=env)
+    artifact=dist/'HungPV_Movie_Studio'/'HungPV_Movie_Studio.exe'
+    if not artifact.is_file():raise RuntimeError('BUILD_ARTIFACT_MISSING')
+    print('EXE created at:',artifact)
 
 
 def restore_previous(env):
@@ -204,11 +233,15 @@ def restore_previous(env):
 
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('mode',choices=['ensure','studio','audio','gateway','recover','restore-studio','restore-gateway']); a=ap.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('mode',choices=['ensure','studio','audio','gateway','recover','restore-studio','restore-gateway','build']); a=ap.parse_args()
     if not python_ok(): raise SystemExit('Requires Python 3.12 x64. No changes.')
+    # Apply setup cache/temp routing before any explicit setup subprocess.
+    from app.workspace_paths import setup_environment
+    os.environ.update(setup_environment(ROOT))
     if a.mode=='ensure': setup_studio(audio=False)
     elif a.mode=='studio': setup_studio(audio=True)
     elif a.mode=='audio': install_model()
+    elif a.mode=='build': build_exe()
     elif a.mode=='gateway': setup_gateway()
     elif a.mode=='restore-studio': restore_previous(ROOT/'.venv')
     elif a.mode=='restore-gateway':

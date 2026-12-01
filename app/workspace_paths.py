@@ -297,3 +297,124 @@ def gateway_environment():
         env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
                    PYTHONPYCACHEPREFIX=str(runtime_directory("PYCACHE")))
     return env
+
+
+# MEGA10: explicit setup/build routes. These entrypoints run before Studio,
+# so read the installed policy rather than assuming its environment is set.
+DEFAULT_ASR_MODEL = "faster-whisper-small"
+MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.json")
+
+
+def setup_workspace(source_root):
+    from .d_storage import read_policy, physical_path, active_roots
+    source = Path(source_root).absolute()
+    policy = read_policy(source)
+    if policy is None:
+        if os.name == "nt" and source.name == "01. Muse Video" and source.drive.upper() == "D:":
+            raise ValueError("D_STORAGE_ACTIVATION_REQUIRED")
+        return None
+    root = physical_path(source.parent)
+    if physical_path(source) != root / source.name:
+        raise PermissionError("D_STORAGE_SETUP_SOURCE_REPARSE")
+    active_roots(source)
+    return root
+
+
+def setup_directory(root, *parts, create=False):
+    """Exact physical destination; reject even intra-workspace redirection."""
+    from .d_storage import physical_path, require_inside
+    root = Path(root)
+    if not parts or any(not isinstance(p, str) or not p or p in (".", "..")
+                        or "/" in p or chr(92) in p or ":" in p for p in parts):
+        raise ValueError("INVALID_SETUP_PATH")
+    dest = root.joinpath(*parts)
+    if physical_path(root) != root or require_inside(dest, root) != dest:
+        raise PermissionError("D_STORAGE_SETUP_REPARSE")
+    if create:
+        dest.mkdir(parents=True, exist_ok=True)
+        if physical_path(dest) != dest:
+            raise PermissionError("D_STORAGE_SETUP_REPARSE")
+    return dest
+
+
+def setup_environment(source_root):
+    """Child-only settings for explicit installs/builds. No OS sandbox claim."""
+    root = setup_workspace(source_root)
+    env = dict(os.environ)
+    if root is None:
+        return env
+    temp = setup_directory(root, "06. RUNTIME", "STUDIO_TEMP", "SETUP", create=True)
+    cache = setup_directory(root, "06. RUNTIME", "SETUP_CACHE", create=True)
+    env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+               PIP_CACHE_DIR=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "pip", create=True)),
+               HF_HOME=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "hf", create=True)),
+               TORCH_HOME=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "torch", create=True)),
+               XDG_CACHE_HOME=str(cache), PYTHONDONTWRITEBYTECODE="1",
+               HF_HUB_CACHE=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "hf", "hub", create=True)),
+               HF_ASSETS_CACHE=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "hf", "assets", create=True)),
+               HF_XET_CACHE=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "hf", "xet", create=True)),
+               PIP_NO_INPUT="1", PYINSTALLER_CONFIG_DIR=str(setup_directory(root, "06. RUNTIME", "SETUP_CACHE", "pyinstaller", create=True)))
+    return env
+
+
+def asr_model_candidates(source_root):
+    """Read historical models first; also recognize the new physical install root."""
+    source = Path(source_root).resolve()
+    runtime = source.parent / "06. RUNTIME"
+    return (source / "models" / DEFAULT_ASR_MODEL,
+            runtime / "MODELS" / DEFAULT_ASR_MODEL,
+            runtime / "MODELS_MANAGED" / DEFAULT_ASR_MODEL)
+
+
+def model_install_destination(source_root):
+    """Return (path, download_needed). Never repair a legacy model in place."""
+    from .d_storage import physical_path, require_inside
+    source = Path(source_root).resolve()
+    root = setup_workspace(source)
+    candidates = asr_model_candidates(source)
+    if root is None:
+        model = candidates[0]
+        return model, not all((model / f).is_file() for f in MODEL_FILES)
+    for model in candidates:
+        if not all((model / f).is_file() for f in MODEL_FILES):
+            continue
+        actual = require_inside(model, root)
+        # Only the documented runtime MODELS alias to source/models is known.
+        if actual not in (candidates[0], candidates[1], candidates[2]):
+            raise PermissionError("D_STORAGE_MODEL_READ_ALIAS_INVALID")
+        for f in MODEL_FILES:
+            if physical_path(actual / f) != actual / f:
+                raise PermissionError("D_STORAGE_MODEL_FILE_REPARSE")
+        return actual, False
+    runtime = setup_directory(root, "06. RUNTIME")
+    old = runtime / "MODELS"
+    name = "MODELS"
+    if physical_path(old) != old:
+        if physical_path(old) != source / "models":
+            raise PermissionError("D_STORAGE_MODEL_ALIAS_INVALID")
+        name = "MODELS_MANAGED"
+    dest = setup_directory(root, "06. RUNTIME", name, DEFAULT_ASR_MODEL)
+    # A partial new installation may be resumed only if it contains no links.
+    if dest.exists():
+        if not dest.is_dir():
+            raise PermissionError("D_STORAGE_MODEL_DEST_INVALID")
+        for parent, dirs, files in os.walk(dest, followlinks=False):
+            for n in dirs + files:
+                p = Path(parent) / n
+                if physical_path(p) != p:
+                    raise PermissionError("D_STORAGE_MODEL_FILE_REPARSE")
+    return dest, True
+
+
+def build_destinations(source_root, run_id):
+    source = Path(source_root).resolve()
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise ValueError("INVALID_BUILD_RUN_ID")
+    root = setup_workspace(source)
+    if root is None:
+        return source / "build", source / "dist"
+    work = setup_directory(root, "06. RUNTIME", "BUILD", run_id)
+    dist = setup_directory(root, "04. OUTPUTS", "EXPORTS", "BUILDS", run_id)
+    if os.path.lexists(work) or os.path.lexists(dist):
+        raise FileExistsError("BUILD_RUN_ALREADY_EXISTS")
+    return work, dist
