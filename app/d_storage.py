@@ -8,10 +8,9 @@ documented exceptions; no production media/data exception is allowed.
 from __future__ import annotations
 import json
 import os
-import stat
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit, unquote, parse_qs
+from urllib.parse import urlsplit, unquote
 
 POLICY_NAME = "d_drive_policy.json"
 ACTIVE_NAME = "LIVE_FILM"
@@ -124,6 +123,10 @@ class StorageGuard:
             if directory:
                 if any(p.is_relative_to(r) or r.parent == p for r in self.credential_dirs):
                     return p
+                if p.is_dir() and any(x.parent == p for x in self.exact_control):
+                    return p
+            if p.name.startswith(".hf14_") and any(x.name == "muse2api_managed_instance.json" and x.parent == p.parent for x in self.exact_control):
+                return p
             if any(p.is_relative_to(r) for r in self.credential_dirs):
                 if p.name.endswith((".dpapi", ".dpapi.lock")) or p.name.startswith(".managed-"):
                     return p
@@ -153,7 +156,7 @@ class StorageGuard:
                     value = "//" + u.netloc + "/" + value.lstrip("/")
             self.check(value)
         elif event in ("os.mkdir", "os.rmdir", "os.remove", "os.chmod", "os.utime", "os.truncate"):
-            self.check(args[0], credential=True, directory=event in ("os.mkdir","os.rmdir"))
+            self.check(args[0], credential=True, directory=event == "os.mkdir")
         elif event in ("os.rename", "os.link"):
             self.check(args[0], credential=True)
             self.check(args[1], credential=True)
@@ -184,12 +187,9 @@ def configure_d_storage(source_root, policy, *, install_guard=True):
     os.environ["HUNGPV_DISABLE_AUTO_GATEWAYS"] = "1"
     for key in ("TEMP", "TMP", "TMPDIR"):
         os.environ[key] = str(roots["runtime"])
-    for key, name in (("HF_HOME","huggingface"),("TORCH_HOME","torch"),("XDG_CACHE_HOME","cache"),
-                      ("PLAYWRIGHT_BROWSERS_PATH","playwright")):
-        # Browser binaries already installed elsewhere should remain readable.
-        # Only set cache variables that do not change the existing Chromium install.
-        if key != "PLAYWRIGHT_BROWSERS_PATH":
-            os.environ[key] = str(roots["runtime"] / name)
+    # Browser binaries already installed elsewhere remain readable.
+    for key, name in (("HF_HOME","huggingface"),("TORCH_HOME","torch"),("XDG_CACHE_HOME","cache")):
+        os.environ[key] = str(roots["runtime"] / name)
     import tempfile
     tempfile.tempdir = str(roots["runtime"])
     sys.dont_write_bytecode = True
