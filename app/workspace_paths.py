@@ -33,7 +33,7 @@ def make_junction(link, target):
     if not link.is_junction() or not same_path(link, target):
         raise OSError("JUNCTION_VERIFY_FAILED")
 
-def read_layout(source_root):
+def read_layout(source_root, *, active_only=False):
     p = layout_file(source_root)
     if not p.is_file():
         return None
@@ -45,11 +45,11 @@ def read_layout(source_root):
     root = Path(source_root).absolute().parent
     from .d_storage import read_policy
     strict = read_policy(source_root)
-    names = ("LIVE_FILM",) if strict is not None else ("ORIGINAL", "LIVE_FILM")
+    names = ("LIVE_FILM",) if strict is not None or active_only else ("ORIGINAL", "LIVE_FILM")
     for name in names:
         item = d["profiles"].get(name)
         if item is None:
-            if name == "ORIGINAL" or strict is not None:
+            if name == "ORIGINAL" or strict is not None or active_only:
                 raise ValueError("ACTIVE_WORKSPACE_REQUIRED")
             continue
         if not same_path(item["legacy"], root / "02. DATA" / name):
