@@ -199,3 +199,36 @@ def test_acl_failure_does_not_allow_unverified_changed_source(tmp_path, monkeypa
         tx.relocate(src, dst, allow_retained=True)
     assert not dst.exists()
     assert (src / "image.png").read_bytes() == b"changed"
+
+
+def test_optional_alias_failure_does_not_abort_transaction(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "link"
+    def unavailable(*args):
+        raise m.subprocess.CalledProcessError(1, ["powershell.exe"])
+    monkeypatch.setattr(m, "make_junction", unavailable)
+    tx = m.Transaction(tmp_path / "journal.json")
+    tx.optional_alias(link, target)
+    assert tx.data["optional_links"][0]["state"] == "UNAVAILABLE_RETAINED"
+    assert tx.data["operations"][0]["state"] == "FAILED"
+    assert target.is_dir() and not link.exists()
+    assert tx.data["state"] == "IN_PROGRESS"
+
+@pytest.mark.skipif(os.name != "nt", reason="real Windows directory junction")
+def test_explicit_retain_cross_volume_does_not_make_another_copy(tmp_path, monkeypatch):
+    src = tmp_path / "original"
+    src.mkdir()
+    (src / "film.mp4").write_bytes(b"film")
+    dst = tmp_path / "canonical"
+    monkeypatch.setattr(m, "on_same_volume", lambda *_: False)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must not retry blocked cross-volume copy")
+    monkeypatch.setattr(m, "cross_copy", forbidden)
+    tx = m.Transaction(tmp_path / "journal.json", retain_cross_volume=True)
+    tx.relocate(src, dst, allow_retained=True)
+    assert dst.is_junction() and w.same_path(src, dst)
+    assert (dst / "film.mp4").read_bytes() == b"film"
+    assert tx.data["retained"][0]["reason"].startswith("CROSS_VOLUME_RETAINED_BY_OPERATOR")
+    tx.rollback()
+    assert src.is_dir() and not dst.exists()
