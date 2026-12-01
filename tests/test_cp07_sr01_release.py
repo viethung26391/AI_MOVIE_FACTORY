@@ -94,3 +94,33 @@ def test_no_new_live_request_without_operator_authorization(tmp_path):
     class NoSend:
         def _request(self,*a,**kw):pytest.fail('no provider I/O')
     with pytest.raises(RouteError,match='AUTHORIZATION_REQUIRED'):s.live_probe(NoSend(),tmp_path)
+
+
+from test_cp07_native_output import InlineCapableClient,prompt
+
+class LiveFixture(InlineCapableClient):
+    def accounts(self):return [{'id':'A','enabled':True}]
+    def pool_health(self):
+        return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[
+            {'account_id':'A','state':'SESSION_OK_RECORDED','busy':False,'media_health':{}}]}
+    def _request(self,method,path,**kw):
+        out=super()._request(method,path,**kw)
+        if method=='GET' and not path.endswith('capabilities'):
+            out.update(cleanup_pending=False,attempt=1,send_boundary=True,safe_retry=False)
+        return out
+
+def test_live_probe_real_native_router_exact_get_only_reuse(tmp_path):
+    import json
+    c=LiveFixture(json.dumps(s.EXPECTED).encode(),source='CHAT_JSON')
+    r=s.live_probe(c,tmp_path,allow_new=True)
+    assert r['state']=='LIVE_DELIVERY_AND_GET_ONLY_REUSE_PASS'
+    assert r['response_source']=='CHAT_JSON'
+    assert s.live_probe(c,tmp_path,allow_new=False)==r
+    assert sum(method=='POST' for method,path in c.calls)==1
+
+def test_live_unknown_cannot_resend_even_if_authorized_again(tmp_path):
+    c=LiveFixture(state='UNKNOWN',source='CHAT_JSON')
+    for _ in range(2):
+        with pytest.raises(RouteError,match='NO_RESEND'):
+            s.live_probe(c,tmp_path,allow_new=True)
+    assert sum(method=='POST' for method,path in c.calls)==1

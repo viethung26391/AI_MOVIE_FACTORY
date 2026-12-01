@@ -4,10 +4,12 @@ param(
     [Parameter(Mandatory=$true)][string]$Commit,
     [switch]$ActivateDStorage,
     [switch]$EnableAIReview,
-    [switch]$VerifyOnly
+    [switch]$VerifyOnly,
+    [switch]$SR01
 )
 $ErrorActionPreference = 'Stop'
 if ($VerifyOnly -and $ActivateDStorage) { throw 'VerifyOnly cannot activate or migrate storage.' }
+if ($SR01 -and $ActivateDStorage) { throw 'SR01 cannot migrate storage.' }
 $Root = (Resolve-Path -LiteralPath $SourceRoot).Path
 $Py = Join-Path $Root '.venv\Scripts\python.exe'
 $Parent = Split-Path $Root -Parent
@@ -91,7 +93,7 @@ function Invoke-OfflineChecks {
             Write-Host '===== PINNED SOURCE SHA256 / PYTHON SYNTAX =====' -ForegroundColor Cyan
             & $Py (Join-Path $TestRoot 'workspace_media_audit.py') --root $TestRoot --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
             if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
-            if ($VerifyOnly) {
+            if ($VerifyOnly -or $SR01) {
                 Write-Host '===== ACTUAL D STORAGE ROOTS / READ ONLY =====' -ForegroundColor Cyan
                 & $Py -c "import sys; from pathlib import Path; from app.d_storage import read_policy,active_roots; s=Path(sys.argv[1]); assert read_policy(s) is not None; r=active_roots(s); print('ACTUAL D ROOTS PASS:',len(r)); print('DIAGNOSTICS BINDING VERIFIED')" $Root
                 if ($LASTEXITCODE -ne 0) { $Failures += 'ACTUAL_D_STORAGE_ROOTS' }
@@ -104,24 +106,24 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
-            $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py','tests/test_cp07_unified_router.py','tests/test_cp07_screenplay_collaboration.py')
+            $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py','tests/test_cp07_unified_router.py','tests/test_cp07_screenplay_collaboration.py','tests/test_cp07_sr01_release.py')
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit)) { $Failures += 'REVIEW_TARGETED' }
             if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 183)) { $Failures += 'TARGETED_INCOMPLETE' }
+            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $TargetXml 239)) { $Failures += 'TARGETED_INCOMPLETE' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             $FullXml = Join-Path $Run 'full-junit.xml'
             & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1470)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $FullXml 1490)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
-            if ($VerifyOnly -or ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf))) {
+            if ($VerifyOnly -or $SR01 -or ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf))) {
                 Write-Host '===== GPT2API OFFLINE REGRESSION / ALL FIVE MODULES =====' -ForegroundColor Cyan
                 $GatewayPy = Join-Path $GptRoot '.venv\Scripts\python.exe'
                 $GatewayXml = Join-Path $Run 'gateway-junit.xml'
@@ -143,7 +145,7 @@ function Invoke-OfflineChecks {
                 } finally { [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$SavedGatewayLocal,'Process') }
                 if (!(Publish-ReviewTest 'GATEWAY' $GatewayXml $GatewayExit)) { $Failures += 'REVIEW_GATEWAY' }
                 if ($GatewayExit -ne 0) { $Failures += 'GATEWAY' }
-                elseif ($VerifyOnly -and !(Test-CompleteJUnit $GatewayXml 57)) { $Failures += 'GATEWAY_INCOMPLETE' }
+                elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $GatewayXml 57)) { $Failures += 'GATEWAY_INCOMPLETE' }
             }
             if (@(Git-Run status --porcelain --untracked-files=no).Count) { $Failures += 'TRACKED_TEST_SOURCE_DIRTY' }
             if ($VerifyOnly -and $ReviewEnabled) {

@@ -80,6 +80,10 @@ def apply(manager,client,report,fixture_check):
         need(saved.get('schema')==SCHEMA and saved.get('state')=='APPLIED'
              and saved.get('after')==CANDIDATE and saved.get('new_pid')==old_pid,
              'SR01_CANDIDATE_RUNTIME_UNVERIFIED_REVIEW_REQUIRED')
+        backup_name=saved.get('backup_name')
+        need(isinstance(backup_name,str) and backup_name.startswith('backup_') and Path(backup_name).name==backup_name,'SR01_BACKUP_SCOPE')
+        for name in BASE:
+            need(sha(gate.read_file(report/backup_name/name))==BASE[name],'SR01_BACKUP_HASH')
         fixture_check(raws)
         return saved
     files=patch(raws)
