@@ -1,6 +1,7 @@
 """HF14 local preferences and source-bound review. No credential storage or API calls."""
 import json, os, tempfile, hashlib
 from pathlib import Path
+from .workspace_paths import same_existing_file
 
 DEFAULT_MODEL='gpt-6-astra'
 DEFAULT_EFFORT='high'
@@ -67,10 +68,10 @@ def draft_versions(home,pid,episode):
         r=read(d/'draft.json')
         if r.get('project_id')!=pid or r.get('episode')!=episode or r.get('schema')!='HF12_DRAFT_V1':continue
         picture=(d/'picture.mp4').resolve()
-        if d.resolve() not in picture.parents or not picture.is_file() or r.get('picture')!=str(picture):continue
+        if d.resolve() not in picture.parents or not picture.is_file() or not same_existing_file(r.get('picture'),picture):continue
         out.append({'path':str(picture),'sha256':r.get('sha256'),'label':'Bản dựng '+d.name[:8],'revision':r.get('revision'),'duration_ms':r.get('duration_ms')})
         for f in sorted(d.glob('music_*.json'),key=lambda p:p.stat().st_mtime,reverse=True):
             m=read(f);mp=f.with_suffix('.mp4').resolve()
-            if d.resolve() not in mp.parents or not mp.is_file() or m.get('path')!=str(mp) or m.get('picture_sha256')!=r.get('sha256'):continue
+            if d.resolve() not in mp.parents or not mp.is_file() or not same_existing_file(m.get('path'),mp) or m.get('picture_sha256')!=r.get('sha256'):continue
             out.append({'path':str(mp),'sha256':m.get('sha256'),'label':'Phối nhạc '+mp.stem,'revision':r.get('revision'),'duration_ms':m.get('duration_ms')})
     return out
