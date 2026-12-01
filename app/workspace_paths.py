@@ -70,6 +70,8 @@ def configure_launch(source_root):
         return
     d = read_layout(source_root)
     if d is None:
+        if Path(source_root).name == "01. Muse Video" and Path(source_root).drive.upper() == "D:":
+            raise ValueError("D_STORAGE_LAYOUT_REQUIRED")
         return
     from .d_storage import read_policy, configure_d_storage
     strict = read_policy(source_root)
@@ -84,6 +86,8 @@ def configure_launch(source_root):
             raise ValueError("D_STORAGE_GATEWAY_HOME_MISMATCH")
         configure_d_storage(source_root, strict)
         return
+    if Path(source_root).name == "01. Muse Video" and Path(source_root).drive.upper() == "D:":
+        raise ValueError("D_STORAGE_ACTIVATION_REQUIRED; run ACTIVATE_D_STORAGE.py --apply")
     home = os.environ.get("HUNGPV_MOVIE_HOME")
     if home and not any(same_path(home, item["legacy"]) for item in d["profiles"].values()):
         return
