@@ -139,7 +139,15 @@ if ($env:HUNGPV_COPY_ROOT_ONLY -ne '1') {
                              "-Command", script], env=env, capture_output=True)
     if result.returncode:
         stage = "ROOT_ACL" if root_only else "TREE_ACL"
-        raise CrossVolumeCopyError(stage + "_VERIFY_FAILED_" + str(result.returncode))
+        # Do not print descriptors, file contents, or credentials. Preserve a
+        # narrow diagnostic classification from the PowerShell error stream.
+        err = (result.stderr or b"").decode("utf-8", "replace")
+        known = ("NONCANONICAL_DACL", "MISSING_SECURITY_DESCRIPTOR",
+                 "DACL_NOT_PROTECTED", "NORMALIZED_SECURITY_MISMATCH",
+                 "UnauthorizedAccess", "AccessDenied", "PrivilegeNotHeld",
+                 "ParameterBinding", "MethodInvocation", "REPARSE_POINT")
+        reason = next((x for x in known if x.casefold() in err.casefold()), "UNCLASSIFIED_POWERSHELL_ERROR")
+        raise CrossVolumeCopyError(stage + "_VERIFY_FAILED_" + str(result.returncode) + ":" + reason)
 
 def cross_copy(src, dst, snap, retained=None):
     """Reuse an exact rolled-back copy, otherwise copy with verified security."""
@@ -576,9 +584,7 @@ def migrate(root, *, retain_cross_volume=False):
         for name, target in links.items():
             # The launcher uses the existing physical source/home, not these
             # convenience links. Keep auth-state directories private in place.
-            if name in ("05. GATEWAYS/GPT2API_SOURCE", "05. GATEWAYS/MUSE2API", "06. RUNTIME/STUDIO_PYTHON"):
-                tx.alias(parent / name, target)
-            elif name.startswith("05. GATEWAYS/"):
+            if name.startswith("05. GATEWAYS/") and name not in ("05. GATEWAYS/GPT2API_SOURCE", "05. GATEWAYS/MUSE2API"):
                 tx.data["optional_links"].append({"link": str(parent / name), "target": str(target), "state": "PRIVATE_STATE_RETAINED"})
                 tx.flush()
             else:
