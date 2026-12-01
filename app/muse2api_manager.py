@@ -299,7 +299,8 @@ class GatewayManager:
         logdir=Path(os.environ['HUNGPV_GATEWAY_LOG_ROOT']) if os.environ.get('HUNGPV_GATEWAY_LOG_ROOT') else self.data_home/'gateway'/'logs'
         logdir.mkdir(parents=True,exist_ok=True)
         stdout=open(logdir/'muse2api_stdout.log','ab')
-        env=os.environ.copy()
+        from .workspace_paths import gateway_environment
+        env=gateway_environment()
         env['MUSE2API_HOST']='127.0.0.1'
         env['MUSE2API_PORT']='18610'
         env['MUSE2API_KEY']=self.secret()

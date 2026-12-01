@@ -17,15 +17,17 @@ def start_gpt(directory=None):
         except m.ManagedError:raise m.ManagedError('PORT_8766_OCCUPIED_CLOSE_OLD_GATEWAY_WHEN_IDLE') from None
     directory=Path(directory or service_directory());python=service_python(directory)
     if not python.is_file() or not (directory/'service.py').is_file():raise m.ManagedError('RUN_SETUP_GPT2API_WINDOWS_FIRST')
+    from .workspace_paths import gateway_environment
+    env=gateway_environment()
     try:
-        r=subprocess.run([str(python),'-c','import sys,struct,jwt;assert sys.version_info[:2]==(3,12) and struct.calcsize("P")==8'],cwd=directory,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+        r=subprocess.run([str(python),'-c','import sys,struct,jwt;assert sys.version_info[:2]==(3,12) and struct.calcsize("P")==8'],cwd=directory,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
         if r.returncode:raise ValueError()
     except Exception:raise m.ManagedError('GPT_PYTHON_ENV_INVALID') from None
     # Service independently holds a cross-process lock. No secret in args/env/log.
     logroot=Path(os.environ['HUNGPV_GATEWAY_LOG_ROOT']) if os.environ.get('HUNGPV_GATEWAY_LOG_ROOT') else m.home()
     log=logroot/'managed_service_start.log';log.parent.mkdir(parents=True,exist_ok=True)
     with log.open('ab') as out:
-        proc=subprocess.Popen([str(python),str(directory/'service.py')],cwd=directory,stdin=subprocess.DEVNULL,stdout=out,stderr=out,creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP)
+        proc=subprocess.Popen([str(python),str(directory/'service.py')],cwd=directory,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=out,creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP)
     for _ in range(40):
         try:return m.status()
         except m.ManagedError:pass

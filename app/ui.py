@@ -32,7 +32,7 @@ from .proxy_sync import find_login_slot, resolve_pool_proxy
 from .proxy_status import reconcile_account
 from .progress import project_milestones, remote_percent, units_percent, STATE_LABELS
 
-from .workspace_paths import episode_output_folder, configure_launch, pick_export_file
+from .workspace_paths import episode_output_folder, configure_launch, pick_export_file, media_directory
 from .d_storage import check_output
 if __name__ == '__main__':
     configure_launch(Path(__file__).resolve().parents[1])
@@ -2212,7 +2212,7 @@ class Studio(QMainWindow):
             typ={'image/webp':'webp','image/jpeg':'jpg','image/png':'png'}.get(mime,'png')
         ext='.mp4' if is_video else '.'+typ
         folder='shots' if is_video else 'masters'
-        output=APP_HOME/'media'/pid/folder/(job['shot_id']+'_'+jid+ext)
+        output=media_directory(APP_HOME,pid,folder)/(job['shot_id']+'_'+jid+ext)
         if not auto and not self.confirm('Tải asset về '+str(output)+'?'):return
         token=self.muse_token.text().strip()
         if not token:raise ValueError('Chưa nhập Muse2API client key')
@@ -2278,7 +2278,7 @@ class Studio(QMainWindow):
         self.tabs.addTab(w,'07. VIDEO QC')
     def canvas_extract_frames(self):
         from .postproduction import frames
-        sh=self.qc_selected();pid=self.require_pid();dest=APP_HOME/'media'/pid/'continuity'/sh['id']
+        sh=self.qc_selected();pid=self.require_pid();dest=media_directory(APP_HOME,pid,'continuity',sh['id'])
         self.tracked_worker('CONTINUITY','Trích frame '+sh['id'],sh['id'],lambda report:frames(sh['media_path'],dest),lambda r:self.info(json.dumps(r,ensure_ascii=False,indent=2)))
     def r7_audio_qc(self):
         self.r7_run_audio(self.require_pid(),self.qc_selected())
@@ -2397,7 +2397,7 @@ class Studio(QMainWindow):
         if not shots or any(x['status']!='QC_PASS' or not Path(x['media_path']).is_file() for x in shots):
             raise ValueError('Mọi Shot phải có MP4 tồn tại và QC PASS trước khi dựng Scene')
         paths=[x['media_path'] for x in shots]
-        dest=APP_HOME/'media'/pid/'scenes'/(s['id']+'_'+uuid.uuid4().hex[:10]+'.mp4')
+        dest=media_directory(APP_HOME,pid,'scenes')/(s['id']+'_'+uuid.uuid4().hex[:10]+'.mp4')
         if not self.confirm(f'Dựng {len(paths)} Shot thành Scene {s["id"]}?\nBản MP4 dựng mới được lưu riêng (không xóa Shot gốc).'):return
         aspect=self.store.project(pid)['aspect']
         self.tracked_worker('FFMPEG_SCENE','Dựng Scene '+s['id'],s['id'],

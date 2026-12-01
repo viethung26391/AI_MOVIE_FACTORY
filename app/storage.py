@@ -668,7 +668,8 @@ class Store:
             allowed=(self.path.parent/'packages'/'incoming'/pid).resolve()
             if allowed not in staging.parents:
                 raise ContractError('Staging path không thuộc workspace hiện tại')
-            destroot=self.path.parent/'media'/pid/'production'
+            from .workspace_paths import media_directory
+            destroot=media_directory(self.path.parent,pid,'production')
             for a in data['assets']:
                 _check_member(a['path'])
                 src=(staging/a['path']).resolve()

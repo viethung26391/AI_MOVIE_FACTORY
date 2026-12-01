@@ -98,7 +98,8 @@ def render_edit(clips,tracks,output,aspect,progress=None):
     output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
     if output.exists():raise MediaError('Chọn tên xuất mới, không ghi đè')
     if not clips or len(clips)>400 or len(tracks)>12:raise MediaError('Số clip/track không hợp lệ')
-    with tempfile.TemporaryDirectory(prefix='hungpv_timeline_') as td:
+    from .workspace_paths import runtime_directory
+    with tempfile.TemporaryDirectory(prefix='hungpv_timeline_',dir=runtime_directory('FFMPEG_TEMP')) as td:
         td=Path(td);paths=[]
         for i,c in enumerate(clips):
             path=c['path'];duration=probe_media(path)['duration_seconds'];a=float(c['in']);b=float(c['out'])

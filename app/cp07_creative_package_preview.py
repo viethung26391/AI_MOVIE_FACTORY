@@ -107,7 +107,8 @@ def compile_preview(store,rec,source_request,source_receipt,mapping,answer):
         raise RouteError('CREATIVE_PACKAGE_RESULT_SCOPE')
     # Existing preflight rehearses import on an isolated SQLite clone.
     # Do not run prepare_import: it can write repair events into the original DB.
-    with tempfile.TemporaryDirectory(prefix='cp07_creative_preview_') as tmp:
+    from .workspace_paths import runtime_directory
+    with tempfile.TemporaryDirectory(prefix='cp07_creative_preview_',dir=runtime_directory()) as tmp:
         path=Path(tmp)/'PREVIEW.zip';path.write_bytes(data)
         check=preflight(store,context['project_id'],path)
     report={'schema':VERSION,'context_sha256':context['sha256'],'filemap_sha256':digest(answer['filemap']),

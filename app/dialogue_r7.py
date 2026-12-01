@@ -272,7 +272,8 @@ def export_repair(store,pid,sid,path,guide):
     files={'START_HERE.md':guide,'task.json':task,'context/shot.json':ctx,'context/scene.json':{k:sc[k] for k in ('title','script','dialogues')},'context/audio_qc.json':report_for(store,pid,sh) or {'status':'NOT_RUN'},'context/project.json':p}
     # Include actual sampled frames, never credentials or absolute local paths.
     if shutil.which('ffmpeg'):
-        with tempfile.TemporaryDirectory() as tmp:
+        from .workspace_paths import runtime_directory
+        with tempfile.TemporaryDirectory(dir=runtime_directory()) as tmp:
             dur=probe_media(sh['media_path'])['duration_seconds']
             for ix,t in enumerate([0,max(0,dur/2),max(0,dur-.3)]):
                 f=Path(tmp)/f'{ix}.jpg';p1=subprocess.run(['ffmpeg','-v','error','-ss',str(t),'-i',sh['media_path'],'-frames:v','1','-vf','scale=640:-2','-y',str(f)],capture_output=True,timeout=30)

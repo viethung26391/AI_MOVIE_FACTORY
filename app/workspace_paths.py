@@ -208,3 +208,65 @@ def pick_export_directory(parent, home, caption, kind="exports"):
     dest = export_directory(home, kind)
     target = QFileDialog.getExistingDirectory(parent, caption, str(dest))
     return validate_export_target(home, target, kind)
+
+
+def managed_root():
+    """Resolve the existing verified D workspace, never infer a new data home."""
+    from .d_storage import physical_path
+    value = os.environ.get("HUNGPV_D_STORAGE_ROOT")
+    if not value:
+        return None
+    if os.environ.get("HUNGPV_WORKSPACE_LAYOUT_ACTIVE") != "1" or not Path(value).is_absolute():
+        raise ValueError("D_STORAGE_ROUTE_POLICY_INCOMPLETE")
+    root = physical_path(value)
+    if os.name == "nt" and root.drive.upper() != "D:":
+        raise PermissionError("D_STORAGE_PHYSICAL_DRIVE_REQUIRED")
+    return root
+
+
+def media_directory(home, pid, *parts):
+    """Physical destination for new managed media. Existing receipt paths are untouched."""
+    from .d_storage import physical_path, require_inside
+    root = managed_root()
+    if root is None:
+        return Path(home).joinpath("media", pid, *parts)
+    if physical_path(home) != root / "02. DATA" / "LIVE_FILM":
+        raise PermissionError("D_STORAGE_ACTIVE_HOME_REQUIRED")
+    for item in (pid, *parts):
+        if not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item):
+            raise ValueError("INVALID_MEDIA_PATH_COMPONENT")
+    media = root / "03. MEDIA" / "LIVE_FILM"
+    if require_inside(media, root) != media or not media.is_dir():
+        raise ValueError("D_STORAGE_MEDIA_ROOT_INVALID")
+    if not same_path(Path(home) / "media", media):
+        raise ValueError("D_STORAGE_MEDIA_ALIAS_MISMATCH")
+    dest = media.joinpath(pid, *parts)
+    if require_inside(dest, media) != dest:
+        raise PermissionError("D_STORAGE_MEDIA_REPARSE")
+    return dest
+
+
+def runtime_directory(kind="STUDIO_TEMP"):
+    """Explicit temp directory for managed processes; legacy/test homes unchanged."""
+    from .d_storage import require_inside
+    root = managed_root()
+    if root is None:
+        return None
+    if kind not in ("STUDIO_TEMP", "FFMPEG_TEMP", "GATEWAY_TEMP", "PYCACHE"):
+        raise ValueError("INVALID_RUNTIME_KIND")
+    base = root / "06. RUNTIME"
+    dest = base / kind
+    if require_inside(base, root) != base or not base.is_dir() or require_inside(dest, base) != dest:
+        raise PermissionError("D_STORAGE_RUNTIME_REPARSE")
+    dest.mkdir(exist_ok=True)
+    return dest
+
+
+def gateway_environment():
+    """Environment for newly started children only. Do not relocate existing state."""
+    env = dict(os.environ)
+    temp = runtime_directory("GATEWAY_TEMP")
+    if temp is not None:
+        env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+                   PYTHONPYCACHEPREFIX=str(runtime_directory("PYCACHE")))
+    return env

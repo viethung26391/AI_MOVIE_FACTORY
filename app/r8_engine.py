@@ -393,7 +393,8 @@ class Engine:
             self.pool_count=None;self.capacity=self.configured_capacity;self.state['pool_count']=None;self.state['pool_capacity']=self.capacity
     def download(self,j):
         kind=j['kind'];pid=j['project_id'];target=j['shot_id'];jid=j['id']
-        root=self.home/'media'/pid/('shots' if kind=='video' else 'masters');root.mkdir(parents=True,exist_ok=True)
+        from .workspace_paths import media_directory
+        root=media_directory(self.home,pid,'shots' if kind=='video' else 'masters');root.mkdir(parents=True,exist_ok=True)
         path=root/(target+'_'+jid+('.mp4' if kind=='video' else '.png'))
         # A completed result can be recovered after a crash without sending another paid job.
         # If a previous attempt left a file, never overwrite it or assume its origin.
@@ -713,7 +714,8 @@ class Engine:
     def render_scene(self,sc,shots):
         from .hf16_shot_scope import verify_video_evidence
         for sh in shots:verify_video_evidence(self.store,self.pid,sh)
-        dest=self.home/'media'/self.pid/'scenes'/(sc['id']+'_R8_'+uuid.uuid4().hex[:12]+'.mp4')
+        from .workspace_paths import media_directory
+        dest=media_directory(self.home,self.pid,'scenes')/(sc['id']+'_R8_'+uuid.uuid4().hex[:12]+'.mp4')
         self.activity('RENDER_SCENE',sc['id']);self.local_retry(sc['id'],lambda:postproduction.standard_scene(shots,dest,self.store.project(self.pid)['aspect'],self.progress('RENDER_SCENE',sc['id']),live_progress=True))
         self.store.set_scene_video(self.pid,sc['id'],dest)
         self.store.approve(self.pid,sc['id'],'C','R8 dựng kỹ thuật thành công; chưa duyệt nghệ thuật, người dùng duyệt bản phim cuối')

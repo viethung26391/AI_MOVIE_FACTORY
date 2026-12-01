@@ -67,7 +67,8 @@ def preflight(store,pid,path):
         manifest=link.inspect(Path(path).read_bytes(),'PRODUCTION_PACKAGE')
         if (store.path.parent/'packages'/'incoming'/pid/manifest['request_id']).exists():
             raise ContractError('Request đã nhập hoặc staging tồn tại; kiểm tra thủ công')
-        with tempfile.TemporaryDirectory(prefix='hf10_preflight_') as tmp:
+        from .workspace_paths import runtime_directory
+        with tempfile.TemporaryDirectory(prefix='hf10_preflight_',dir=runtime_directory()) as tmp:
             target=Path(tmp)/'studio.db'
             with closing(sqlite3.connect(target)) as conn:store.db.backup(conn)
             with closing(Store(target,recover_progress=False)) as clone:

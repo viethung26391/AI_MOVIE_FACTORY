@@ -200,3 +200,36 @@ def test_legacy_and_isolated_export_home(tmp_path,monkeypatch):
     monkeypatch.delenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE",raising=False)
     assert w.export_suggestion(tmp_path,"old.zip")==tmp_path/"old.zip"
     assert w.export_directory(tmp_path,"logs")==tmp_path
+
+
+def test_new_media_and_runtime_physical_routes(managed_export):
+    root,source,active=managed_export
+    media=root/"03. MEDIA"/"LIVE_FILM"
+    dest=w.media_directory(active,"MOV_1","shots")
+    assert dest==media/"MOV_1"/"shots"
+    dest.mkdir(parents=True)
+    (dest/"clip.mp4").write_bytes(b"fixture")
+    assert (active/"media"/"MOV_1"/"shots"/"clip.mp4").read_bytes()==b"fixture"
+    with pytest.raises(ValueError):w.media_directory(active,"../bad","shots")
+    with pytest.raises(PermissionError):w.media_directory(root/"02. DATA"/"ORIGINAL","MOV_1")
+    runtime=w.runtime_directory("FFMPEG_TEMP")
+    assert runtime==root/"06. RUNTIME"/"FFMPEG_TEMP" and runtime.is_dir()
+    env=w.gateway_environment()
+    assert Path(env["TEMP"])==root/"06. RUNTIME"/"GATEWAY_TEMP"
+    assert Path(env["PYTHONPYCACHEPREFIX"])==root/"06. RUNTIME"/"PYCACHE"
+
+
+def test_media_route_rejects_nested_alias(managed_export,tmp_path):
+    root,source,active=managed_export
+    media=root/"03. MEDIA"/"LIVE_FILM"
+    outside=tmp_path/"outside_media"
+    outside.mkdir()
+    link_dir(media/"MOV_1",outside)
+    with pytest.raises(PermissionError):w.media_directory(active,"MOV_1","shots")
+
+
+def test_unmanaged_routes_preserve_existing_paths(tmp_path,monkeypatch):
+    monkeypatch.delenv("HUNGPV_D_STORAGE_ROOT",raising=False)
+    monkeypatch.delenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE",raising=False)
+    assert w.media_directory(tmp_path,"MOV_1","shots")==tmp_path/"media"/"MOV_1"/"shots"
+    assert w.runtime_directory() is None

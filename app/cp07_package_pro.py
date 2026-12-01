@@ -196,7 +196,8 @@ def compile_preview(store,pid,plan,fragments):
     data=compiler(enriched,answer)
     m=link.inspect(data,'PRODUCTION_PACKAGE')
     need(all(m[k]==plan['identity'][k] for k in ('project_id','request_id','base_revision')),'PACKAGE_PRO_OUTPUT_SCOPE')
-    with tempfile.TemporaryDirectory(prefix='cp07_package_pro_') as tmp:
+    from .workspace_paths import runtime_directory
+    with tempfile.TemporaryDirectory(prefix='cp07_package_pro_',dir=runtime_directory()) as tmp:
         path=Path(tmp)/'PREVIEW.zip';path.write_bytes(data)
         check=preflight(store,pid,path)
     report={'schema':VERSION,'plan_sha256':plan['sha256'],'filemap_sha256':digest(answer),
