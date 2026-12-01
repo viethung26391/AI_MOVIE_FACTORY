@@ -11,6 +11,9 @@ $MuseHome = Join-Path $env:USERPROFILE 'Documents\HungPV_AI_Movie_Studio_R1'
 $LiveHome = Join-Path $Parent 'CP07_LIVE_FILM_01_DATA'
 $GptRoot = Join-Path $Root 'gateway_gpt2api'
 $Work = Join-Path $Parent '02. AI_MOVIE_FACTORY_DATA'
+if (Test-Path -LiteralPath (Join-Path $Parent '02. DATA\workspace_layout.json') -PathType Leaf) {
+    $Work = Join-Path $Parent '07. BACKUPS\MAIN_UPDATES'
+}
 $Run = Join-Path $Work ('transition_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8))
 function Git-Run {
     & git @args
@@ -99,6 +102,7 @@ with ExitStack() as stack:
             HUNGPV_MUSE_GATEWAY_HOME = (Join-Path $TestHome 'muse')
             HUNGPV_MUSE_KEY_SOURCE_HOME = $null
             HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
+            HUNGPV_WORKSPACE_LAYOUT_ACTIVE = $null
             PYTHONDONTWRITEBYTECODE = '1'
             QT_QPA_PLATFORM = 'offscreen'
         }
@@ -109,7 +113,7 @@ with ExitStack() as stack:
                 [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
             }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
-            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py
+            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py tests/test_main_storage_layout.py
             if ($LASTEXITCODE -ne 0) { throw 'TARGETED TEST FAILED' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             & $Py -m pytest -q tests
