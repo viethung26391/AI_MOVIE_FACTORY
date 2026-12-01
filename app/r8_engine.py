@@ -36,7 +36,9 @@ def read_json(p):
     except (OSError,ValueError):return {}
 
 def checkpoint(home,pid):return Path(home)/'r8'/pid/'run.json'
-def outputs(home,pid):return Path(home)/'r8'/pid/'films'
+def outputs(home,pid):
+    from .workspace_paths import output_folder
+    return output_folder(home,pid)
 def film_record(home,pid,ep):return read_json(outputs(home,pid)/(ep+'.json'))
 
 def technical_image(path):
