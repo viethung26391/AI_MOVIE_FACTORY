@@ -120,6 +120,18 @@ class RuntimeEndpoints:
         pool=service.open()
         return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
+    def native_conversation_available(self):
+        """Only read the local Gateway's contract for a new native owner."""
+        if not self.native_screenplay or self.muse_transport is None:return False
+        from .cp07_native_output import NativeMuseJSON
+        from .cp07_conversation_integration import supports_exact_conversation
+        try:
+            caps=NativeMuseJSON(self.muse_transport.client,self.home,self.pid).capabilities()
+        except Exception:
+            # No verified capability: do not enable follow-up turns.
+            return False
+        return supports_exact_conversation(caps)
+
     def envelope(self,provider):
         def build(task,ctx,instruction):
             # Preserve exact compiler contract. The package prompt already

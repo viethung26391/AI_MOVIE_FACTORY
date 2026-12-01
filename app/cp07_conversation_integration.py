@@ -12,6 +12,14 @@ SHA=re.compile('[a-f0-9]{64}\\Z')
 def pilot_enabled():
     return os.environ.get('HUNGPV_CP07_FACT_CONVERSATION_PILOT')=='1'
 
+def supports_exact_conversation(caps):
+    """Capability observation only: no provider send or quota inference."""
+    return (isinstance(caps,dict) and caps.get('conversation_protocol')==VERSION
+            and type(caps.get('conversation_max_turns')) is int
+            and caps['conversation_max_turns']>=3
+            and caps.get('conversation_exact_questions_v2') is True
+            and caps.get('conversation_review_receipt_v1') is True)
+
 def facts_from(project,task,*,enhanced=False):
     facts={}
     for k in sorted(FIELDS):

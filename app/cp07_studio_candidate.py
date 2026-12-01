@@ -157,9 +157,13 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                 from .cp07_native_output import VERSION as NATIVE_VERSION
                 body['native_output_version']=NATIVE_VERSION
             from .cp07_conversation_integration import VERSION as CONVERSATION_VERSION,EXACT_MODE,pilot_enabled
-            if pilot_enabled():
-                if not getattr(runtime,'native_screenplay',False):
-                    raise RouteError('CONVERSATION_PILOT_REQUIRES_NATIVE_MUSE')
+            pilot=pilot_enabled()
+            native_enabled=bool(getattr(runtime,'native_screenplay',False))
+            if pilot and not native_enabled:
+                raise RouteError('CONVERSATION_PILOT_REQUIRES_NATIVE_MUSE')
+            observe=getattr(runtime,'native_conversation_available',None)
+            # Fresh owner only. Never decorate or rewrite a persisted request.
+            if pilot or (native_enabled and callable(observe) and observe() is True):
                 body['conversation_version']=CONVERSATION_VERSION
                 body['conversation_question_mode']=EXACT_MODE
             if getattr(runtime,'creative_markdown',False):

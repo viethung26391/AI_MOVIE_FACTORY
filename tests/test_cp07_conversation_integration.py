@@ -86,3 +86,14 @@ def test_old_gateway_blocks_opt_in_before_claim(tmp_path,monkeypatch):
     with pytest.raises(RouteError,match='CAPABILITY'):a.run('T','SCREENPLAY',{},'schema')
     assert not (a.root/'T'/'request.json').exists()
     assert not any(m=='POST' for m,p in client.calls)
+
+
+def test_exact_capability_requires_all_fields():
+    caps=dict(CAPS,conversation_exact_questions_v2=True,conversation_review_receipt_v1=True)
+    assert c.supports_exact_conversation(caps)
+    for key in caps:
+        invalid=dict(caps);invalid.pop(key)
+        assert not c.supports_exact_conversation(invalid)
+    assert not c.supports_exact_conversation(dict(caps,conversation_max_turns=2))
+    assert not c.supports_exact_conversation(dict(caps,conversation_exact_questions_v2=1))
+    assert not c.supports_exact_conversation(None)

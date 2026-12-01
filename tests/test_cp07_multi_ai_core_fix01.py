@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 import requests
 
 from app.ai_exchange_ledger import Ledger

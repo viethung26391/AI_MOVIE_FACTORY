@@ -104,6 +104,7 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
+            $Targeted += @('tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py')
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE

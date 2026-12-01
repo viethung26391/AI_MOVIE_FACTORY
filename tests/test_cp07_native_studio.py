@@ -125,3 +125,42 @@ def test_native_history_not_fresh(tmp_path):
         (root/'receipt.json').write_text('{}')
         with pytest.raises(RouteError,match='EXISTING_HISTORY'):ensure_fresh(db,pid)
     finally:db.close()
+
+
+class ConversationNative(Native):
+    def _request(self,method,path,**kw):
+        r=super()._request(method,path,**kw)
+        if path.endswith('/capabilities'):
+            from app.cp07_conversation_integration import VERSION as CV
+            r.update(conversation_protocol=CV,conversation_max_turns=3,
+                     conversation_exact_questions_v2=True,conversation_review_receipt_v1=True,
+                     inline_json_receipt_v1=True)
+        return r
+
+def test_fresh_native_owner_negotiates_conversation_only_once(tmp_path,monkeypatch):
+    from app.cp07_conversation_integration import VERSION as CV,EXACT_MODE
+    monkeypatch.delenv('HUNGPV_CP07_FACT_CONVERSATION_PILOT',raising=False)
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('New native film','An original fictional garden story.',language='en-US')
+        m=ConversationNative(tmp_path,pid);runtime=rt(tmp_path,pid,m,True)
+        out=execute(db,pid,runtime)
+        assert out['state']=='DRAFT_READY',out
+        owner=read_owner(tmp_path,pid)
+        assert owner['conversation_version']==CV and owner['conversation_question_mode']==EXACT_MODE
+        assert any(q.get('conversation_policy',{}).get('question_mode')==EXACT_MODE for q in m.requests)
+        count=len(m.requests)
+        assert execute(db,pid,runtime,resume=True)==out and len(m.requests)==count
+        assert read_owner(tmp_path,pid)==owner
+    finally:db.close()
+
+def test_older_native_gateway_does_not_enable_conversation(tmp_path,monkeypatch):
+    monkeypatch.delenv('HUNGPV_CP07_FACT_CONVERSATION_PILOT',raising=False)
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('Old native gateway','An original fictional garden story.',language='en-US')
+        m=Native(tmp_path,pid);runtime=rt(tmp_path,pid,m,True)
+        assert execute(db,pid,runtime)['state']=='DRAFT_READY'
+        assert 'conversation_version' not in read_owner(tmp_path,pid)
+        assert all('conversation_policy' not in q for q in m.requests)
+    finally:db.close()
