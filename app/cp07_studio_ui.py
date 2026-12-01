@@ -10,6 +10,7 @@ from .hf16_ai_router import MULTI_MODES,production_allowlist,MuseText,UsageLimit
 from .hf15_auto import GPTTransport
 from .ai_provider_adapters import ClaudeTextAdapter,GeminiTextAdapter,ClaudeHttpTransport,GeminiHttpTransport
 from .cp07_runtime import RuntimeEndpoints
+from . import cp07_credit_guard as credit
 from .cp07_unified_router import RouteError,digest
 from .cp07_studio_candidate import ensure_fresh,read_owner,execute,bound_runtime
 
@@ -17,10 +18,16 @@ DIRECT={'CLAUDE','GEMINI'}
 
 def legacy_direct(previous):
     if previous is None:return set()
-    rows={p:v for p,v in previous['connections'].items() if p in DIRECT}
+    rows={p:v for p,v in previous['connections'].items() if p in DIRECT and v!=credit.blocked_identity(p)}
     legacy={p for p,v in rows.items() if not v['connection_id'].startswith('POOL_'+p+'_')}
     if legacy and legacy!=set(rows):raise RouteError('CP07_MIXED_CONNECTION_GENERATION_REVIEW')
     return legacy
+
+def policy_blocked_direct(providers,previous=None):
+    direct=set(providers)&DIRECT
+    if previous is not None:
+        return {p for p in direct if previous['connections'].get(p)==credit.blocked_identity(p)}
+    return {p for p in direct if credit.direct_block_reason(p) is not None}
 
 def gpt_ready(t):
     try:return bool(t.check())
@@ -31,7 +38,8 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
     policy=normalize(**policy)
     providers=set(policy['enabled_providers']);direct=providers&DIRECT
     if previous and previous['policy']!=policy:raise RouteError('CP07_CANDIDATE_POLICY_CHANGED')
-    if set(models)!=direct or any(not isinstance(m,str) or not m.strip() for m in models.values()):
+    blocked=policy_blocked_direct(providers,previous)
+    if set(models)!=direct or any(not isinstance(models[p],str) or not models[p].strip() for p in direct-blocked):
         raise RouteError('CP07_CHOOSE_SAVED_API_MODEL')
     if type(studio_intelligence) is not bool:raise RouteError('STUDIO_INTELLIGENCE_CONFIG')
     if previous is not None and previous.get('studio_intelligence',False)!=studio_intelligence:
@@ -64,7 +72,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
     if not legacy:
-        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,models,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+        return RuntimeEndpoints.from_pool(home,pid,policy,cfg,{p:m for p,m in models.items() if p not in blocked},blocked_direct=blocked,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
     # Only a previously bound FIX02 direct owner may use this compatibility
     # path. Exact owner comparison is still required before use by launch.
     output=legacy_values['output']
@@ -78,7 +86,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=GeminiTextAdapter(home,pid,model=m,policy=policy['mode'],enabled_providers=providers,
               transport=GeminiHttpTransport(legacy_values['GEMINI'],max_output_tokens=output))
         add('GEMINI',t,{'model':m,'output':output},lambda:True)
-    return RuntimeEndpoints(home,pid,policy,cfg,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+    return RuntimeEndpoints(home,pid,policy,cfg,blocked_direct=blocked,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
@@ -89,7 +97,7 @@ def launch(panel,*,resume=False,bind_only=False):
     v=QVBoxLayout(dlg)
     msg=QLabel('Kịch bản qua Router CP07 và Validator thật; có thể dùng hạn mức AI. Không tự nhập hoặc render. '
                +('Dự án FIX02: nhập lại kết nối cũ, Key chỉ giữ trong phiên.' if legacy else
-                 'Claude/Gemini dùng API Pool đã lưu trong Cài đặt; không nhập lại Key ở đây.'))
+                 'Claude/Gemini API Pool được bảo toàn; quyền gửi phụ thuộc chính sách credit.'))
     msg.setWordWrap(True);v.addWidget(msg);form=QFormLayout();v.addLayout(form)
     mode=QComboBox();mode.setObjectName('cp07Mode');mode.addItems(MULTI_MODES);mode.setCurrentText('GPT + MUSE')
     level=QComboBox();level.addItems(STRATEGIES);level.setCurrentText(panel.cinema_mode.currentText())
@@ -127,6 +135,13 @@ def launch(panel,*,resume=False,bind_only=False):
         return production_allowlist(mode.currentText(),[x.strip().upper() for x in selected.text().split(',')] if mode.currentText()=='AUTO SMART PRO' else None)
     def refresh_models(allowed):
         direct=allowed&DIRECT
+        blocked=policy_blocked_direct(allowed,previous)
+        if direct and blocked==direct:
+            for p,w in models.items():
+                w.clear();w.setEnabled(False)
+                if p in blocked:w.addItem(credit.placeholder_reason(p),'NOT_CONFIGURED')
+            status.setText('API đang khóa theo chính sách credit; giữ nguyên chế độ AI và dùng các AI khác được phép.')
+            return
         if legacy:
             status.setText('Giữ kết nối FIX02 đã khóa; không tự chuyển sang Pool.')
             for p,w in models.items():
@@ -155,7 +170,7 @@ def launch(panel,*,resume=False,bind_only=False):
                     index=w.findData(prior)
                     if index>0:w.setCurrentIndex(index)
                     elif len(available)==1:w.setCurrentIndex(1)
-            status.setText('Đọc cấu hình Pool thành công; READY/quota được kiểm tra khi gửi, chưa xác minh live.')
+            status.setText('Đọc cấu hình Pool thành công. '+credit.status_text())
         except Exception:
             for p in direct:
                 w=models[p];w.clear()

@@ -8,6 +8,7 @@ from .hf12_ui import Editor as OldEditor,label,button,card
 from . import hf12_director as d,hf13_contract as c,r8_engine as eng
 from .media import file_sha256
 from .hf16_live import Poller
+from .release_identity import release_label
 from .workspace_paths import pick_export_file,pick_export_directory
 
 
@@ -496,7 +497,7 @@ class Creative(QWidget):
 class Shell(QWidget):
     def __init__(self,st,tabs):
         super().__init__(st);self.st=st;self.tabs=tabs;self.signature=None;self.monitor_signature=None;self.last_pid=None;self.gallery_signature=None;h=QHBoxLayout(self);h.setContentsMargins(4,4,4,4);h.setSpacing(10)
-        nav=QFrame();nav.setObjectName('hf13Nav');nav.setFixedWidth(222);n=QVBoxLayout(nav);n.setContentsMargins(14,18,14,14);n.setSpacing(6);n.addWidget(label('◈  MOVIE FACTORY','hf13Title'));n.addWidget(label('V1 / CP07 MEGA06 FIX02C','hf13Muted'));n.addSpacing(12);h.addWidget(nav)
+        nav=QFrame();nav.setObjectName('hf13Nav');nav.setFixedWidth(222);n=QVBoxLayout(nav);n.setContentsMargins(14,18,14,14);n.setSpacing(6);n.addWidget(label('◈  MOVIE FACTORY','hf13Title'));n.addWidget(label(release_label(),'hf13Muted'));n.addSpacing(12);h.addWidget(nav)
         area=QWidget();a=QVBoxLayout(area);a.setContentsMargins(0,0,0,0);h.addWidget(area,1);bar=QHBoxLayout();a.addLayout(bar);self.current=label('Chưa chọn dự án','hf13Section');bar.addWidget(self.current,1);self.mode_button=button(bar,'AI DỰ ÁN',lambda:st.safe(self.choose_ai),True);self.stop_button=button(bar,'Dừng sản xuất',lambda:st.safe(st.r8.pause));button(bar,'Cài đặt',lambda:self.go(10));self.stack=QStackedWidget();a.addWidget(self.stack,1)
         dash,v=scroll_page();heading(v,'Production Command Center','STUDIO OVERVIEW  /  Dự án · Tiến độ · AI engines');r=QHBoxLayout();v.addLayout(r);self.metrics=[]
         for s in ('DỰ ÁN','SCENE HIỆN TẠI','SHOT ĐẠT QC','VIDEO ĐÃ TẢI'):
@@ -524,10 +525,10 @@ class Shell(QWidget):
         filters.addWidget(self.live_provider)
         self.live_tool_rows=QCheckBox('Hiện tiến trình kỹ thuật Tool');self.live_tool_rows.setChecked(False);filters.addWidget(self.live_tool_rows);filters.addStretch()
         split=QSplitter(Qt.Horizontal);split.setChildrenCollapsible(False);v.addWidget(split,1)
-        self.jobs=QTableWidget(0,5);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive);self.jobs.horizontalHeader().setStretchLastSection(True);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.jobs=QTableWidget(0,5);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.jobs.horizontalHeader().setMinimumSectionSize(80);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
         self.jobs.setColumnWidth(0,155);self.jobs.setColumnWidth(1,215);self.jobs.setColumnWidth(2,175);self.jobs.setColumnWidth(3,260);self.jobs.setColumnHidden(4,True);self.jobs.setWordWrap(True);split.addWidget(self.jobs)
         self.jobs.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);split.setStretchFactor(0,6);split.setStretchFactor(1,4);split.setSizes([820,520])
+        self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);self.live_details.setMinimumWidth(250);split.setStretchFactor(0,7);split.setStretchFactor(1,3);split.setSizes([900,400])
         self.jobs.itemSelectionChanged.connect(self.select_live_job)
         self.jobs.cellDoubleClicked.connect(lambda *_:self.open_selected_gpt_if_any())
         controls=QHBoxLayout();v.addLayout(controls);button(controls,'Chi tiết Job',lambda:st.safe(self.open_selected_job));button(controls,'Mở cửa sổ lớn',lambda:st.safe(self.open_selected_gpt_window));button(controls,'GPT / Workflow',lambda:self.go(5));button(controls,'Muse Live',lambda:st.safe(st.r8.muse_live));button(controls,'ZIP HF16',st.r8.export_direction);self.monitor_scroll=QScrollArea();self.monitor_scroll.setWidgetResizable(True);self.monitor_scroll.setWidget(monitor);self.stack.addWidget(self.monitor_scroll)

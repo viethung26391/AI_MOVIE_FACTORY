@@ -30,7 +30,8 @@ class ApiManager(QDialog):
         self.actions={}
         for name,fn in [('Thêm Key',self.add),('Bật / tắt',self.toggle),('Xóa Key',self.retire),('Giới hạn quota',self.edit_limits),('Kiểm tra API',self.check),('Đồng bộ',self.sync),('Tải lại',self.refresh)]:
             b=QPushButton(name);b.clicked.connect(lambda _,fn=fn:self.safe(fn));r.addWidget(b);self.actions[name]=b
-        v.addWidget(plain('Giới hạn cục bộ; ô quota để trống nghĩa là chưa cấu hình giới hạn, không phải quota vô hạn. Key mới chưa xác minh. Kiểm tra API gửi đúng một yêu cầu nhỏ, có thể tính phí. Không tự thử lại.'))
+        from .cp07_credit_guard import status_text
+        v.addWidget(plain('Giới hạn cục bộ không phải số dư chính thức. '+status_text()))
         self.close_button=QPushButton('Đóng');self.close_button.clicked.connect(self.accept);v.addWidget(self.close_button)
         self.safe(self.refresh)
 
@@ -43,6 +44,8 @@ class ApiManager(QDialog):
 
     def check(self):
         cid,m=self.current()
+        from .cp07_credit_guard import require_direct_send
+        require_direct_send(m['provider'],'TEXT')
         if not m['enabled']:raise ValueError('POOL_PROBE_ENABLE_FIRST')
         if QMessageBox.question(self,'Kiểm tra API','Gửi đúng một yêu cầu JSON nhỏ tới Key đã chọn; có thể tính phí. Tiếp tục?')!=QMessageBox.Yes:return
         revision=self.data['vault']['revision'];binding=self.data['binding'];service=self.service.service
@@ -86,6 +89,9 @@ class ApiManager(QDialog):
                             'Chưa có Pool hoặc cần đồng bộ kho Key / quota.')
         editable=d['synced'] or d['binding'] is None
         for name,b in self.actions.items():b.setEnabled(editable or name in ('Đồng bộ','Tải lại'))
+        from .cp07_credit_guard import direct_block_reason
+        if all(direct_block_reason(p) is not None for p in ('CLAUDE','GEMINI')):
+            self.actions['Kiểm tra API'].setEnabled(False)
 
     def apply(self,action,**kw):
         if self.data is None:raise ValueError('POOL_SETTINGS_RELOAD')

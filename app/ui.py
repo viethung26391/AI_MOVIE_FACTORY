@@ -190,7 +190,8 @@ class LoginWorker(QThread):
 class Studio(QMainWindow):
     def __init__(self,legacy_workspace=False):
         super().__init__()
-        self.setWindowTitle('AI MOVIE FACTORY V1 — R8 HF16 / CINEMA INTELLIGENCE PRO (FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01D)')
+        from .release_identity import release_label
+        self.setWindowTitle('AI MOVIE FACTORY V1 — '+release_label())
         self.legacy_workspace=legacy_workspace;self.r8=None
         self.resize(1340,850)
         APP_HOME.mkdir(parents=True,exist_ok=True)
@@ -251,7 +252,7 @@ class Studio(QMainWindow):
         if self.r8:self.r8.refresh(True)
         self.global_tasks=QLabel('LIVE TASKS · Chưa có tác vụ');self.global_tasks.setTextFormat(Qt.TextFormat.PlainText);self.global_tasks.setWordWrap(True);self.global_tasks.setMaximumWidth(430);self.global_tasks.setMaximumHeight(22);self.statusBar().addPermanentWidget(self.global_tasks,1)
         self.global_tasks_toggle=QPushButton('LIVE ▾');self.global_tasks_toggle.setCheckable(True);self.global_tasks_toggle.setChecked(False);self.global_tasks.hide();self.global_tasks_toggle.toggled.connect(self.global_tasks.setVisible);self.statusBar().addPermanentWidget(self.global_tasks_toggle)
-        self.statusBar().showMessage('R8 HF16 FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01D • Python 3.12 • ZIP 7.0 / Workflow V8.6')
+        self.statusBar().showMessage(release_label()+' • Python 3.12 • ZIP 7.0 / Workflow V8.6')
         self.auto_timer=QTimer(self)
         self.auto_timer.timeout.connect(self.auto_collect_tick)
         self.auto_timer.timeout.connect(lambda:self.safe(self.r7_auto_tick))

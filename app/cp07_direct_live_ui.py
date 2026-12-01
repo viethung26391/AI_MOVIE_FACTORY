@@ -3,6 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QLabel,QTableWidget,QTableWidgetItem,QAbstractItemView
 from .hf16_live import Poller
+from .cp07_credit_guard import status_text
 
 def read_pool(home):
     if not (Path(home)/'hf16'/'direct_api_pool_v1.sqlite').is_file():
@@ -19,6 +20,7 @@ class DirectPoolPane(QWidget):
         self.summary.setTextFormat(Qt.PlainText);self.summary.setObjectName('hf13Muted')
         v=QVBoxLayout(self);self.status=QLabel('Chỉ đọc quota/lease cục bộ, không phải heartbeat.')
         self.status.setWordWrap(True);v.addWidget(self.status)
+        policy=QLabel(status_text());policy.setTextFormat(Qt.PlainText);policy.setWordWrap(True);v.addWidget(policy)
         self.keys=self.table(v,['Key ID','AI','Nhóm','Health','Slot giữ / giới hạn','RPM','TPM'])
         self.jobs=self.table(v,['Key ID','Dự án','Task','ID nhiệm vụ','Lease'])
     @staticmethod
@@ -39,7 +41,7 @@ class DirectPoolPane(QWidget):
         self.poller.tick(lambda:read_pool(home));d=self.poller.snapshot
         prefix='[CŨ] ' if self.poller.stale else ''
         if not d or d.get('state')!='LOCAL_ONLY':
-            self.summary.setText(prefix+'Claude / Gemini · '+d.get('state','Chưa đọc'))
+            self.summary.setText(prefix+'Claude / Gemini · '+(d or {}).get('state','Chưa đọc'))
             self.status.setText('Chưa có dữ liệu Pool đồng bộ.')
             if visible:self.fill(self.keys,[]);self.fill(self.jobs,[])
             return
