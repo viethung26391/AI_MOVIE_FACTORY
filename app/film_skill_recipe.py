@@ -327,3 +327,219 @@ def preview_selection(bundle, recipe_id, existing_inputs, recipe_inputs=None):
             'stage_prompt_sha256': dict(report['prompt_sha256']),
             'status': 'UNBOUND_PREVIEW_ONLY', 'dispatch_authorized': False}
     return dict(body, sha256=digest(body))
+
+
+# Curated craft, not copied prompt scripts. The original user-supplied bundle
+# remains immutable. These are logical recipe contracts, not new task IDs,
+# output schemas, approval gates, media capabilities or provider permissions.
+CRAFT_VERSION = 'UFS_CURATED_RECIPE_V1'
+SOURCE_PREFIX = 'AI_MOVIE_FACTORY_SKILL_HANDOFF/01_SKILL_GOC/'
+CRAFT_SOURCES = {
+    'HH3D_US': {'HH3D_US/SKILL.md': '4d36d8d4482a2d9ab2c9bec3cfb7df206c8d8025c930c564efca2ceb7b64db38'},
+    'LATMAT_VN': {'LATMAT_VN/SKILL.md': 'd72d482dd2e177c3f432d3be3efe59cb303d7992b0f82f85895694e003c14bab',
+        'CONGCHIEU/SKILL.md': 'a07be768a62545e8dd56317d66d2a6e6b3397c1296f17379cdc7e4296bba3cba'},
+    'PHIMBO_VN': {'PHIMBO_VN/references/drama-engines.md': '6dc8162e8f03480a9101f2d63c295265f6802b2bede29c0dacd119e09106a2e8',
+        'PHIMBO_VN/references/continuity-and-review.md': '51978601e7f5f436fc5fc3d7e42840598676ab188023e1dceaa34925950f9aa6',
+        'PHIMBO_VN/references/visual-world-and-performance.md': '503d43ab13cd4b9670efc30e3b0864116169757e985c31cc24a4d6dbb95db72e',
+        'CONGCHIEU/SKILL.md': 'a07be768a62545e8dd56317d66d2a6e6b3397c1296f17379cdc7e4296bba3cba'},
+    'GENERAL_FILM': {}}
+ARCHITECTURE_SHA = '80208306bb6d446fb0e2f263b294144ef7312753c1bab985beb52196c8938ed2'
+
+# Original motifs are adaptable narrative mechanisms, not compulsory plots,
+# fixed character counts, timestamps, legal claims or performance guarantees.
+WIN_CRAFT = {
+    'WIN_01': 'A visible fictional interaction progresses through playful obstacles to a legible payoff; do not require platform engagement.',
+    'WIN_02': 'Build a harmless reflex or visual guessing challenge through anticipation, a fake-out and a comic reveal.',
+    'WIN_03': 'Use a harmless surprise and original tactile toy-like props, with satisfying material and sound behavior.',
+    'WIN_04': 'Establish an underestimated character, show their skill developing in action, then earn recognition through a visible achievement.',
+    'WIN_05': 'Show care for a family member through concrete preparation, giving and the recipient’s response.',
+    'WIN_06': 'Make a place transform through readable stages; preserve its layout and show how each improvement solves a problem.',
+    'WIN_07': 'Contrast two choices and show their consequences through the same challenge; let behavior earn the payoff.',
+    'WIN_08': 'Introduce an original team, roles and a shared goal; demonstrate role functions and keep the team state across episodes.',
+    'WIN_09': 'Use distinct visual teams and fair challenges; do not assign negative traits to real birth-month groups.',
+    'WIN_10': 'Build a shared celebration through coordinated light, movement, music and a warm community response.',
+    'WIN_11': 'Introduce a visible mystery signal, establish who discovers and interprets it, and carry an unresolved clue forward.',
+    'WIN_12': 'Show a fictional non-graphic threat and a coordinated defense; make each contribution and the combined outcome clear.'}
+LATMAT_CRAFT = dict(zip('ABCDEFGHIJKL', (
+    'A concealed identity and a relationship betrayal lead to a credible reveal; preserve unmarried relationship terms and establish the evidence before consequences.',
+    'Unrecognized domestic contribution and concealed professional authority lead to a new decision; show why each dependent relationship changes.',
+    'Stolen professional credit is exposed through established authorship, documents and credible organizational consequences.',
+    'A relationship betrayal is discovered through a concrete clue; favor deliberate choices and credible consequences over humiliation or physical revenge.',
+    'Use family obligations and the spouse’s choices to reveal unfair treatment; select the everyday or concealed-identity variant consistently.',
+    'Contrast public generosity with private disrespect; a concrete obligation exposes the contradiction and motivates a boundary.',
+    'Show caregiving history and conflicting inheritance expectations through credible records and decisions; retain the older person’s agency.',
+    'A family-status confrontation leads to a choice protecting dignity; any hidden connection must be established before the reveal.',
+    'A crisis or an explicitly established second-chance premise changes a self-sacrificing decision; show the new choices and consequences.',
+    'A family-identity accusation is resolved through credible evidence; distinguish parentage, adoption and stepfamily relations without stereotypes.',
+    'A trusted partner’s betrayal threatens a livelihood; establish ownership and responsibility before a credible recovery.',
+    'Return to the hometown after a setback; use inherited craft, sustained effort and family relationships to earn a new standing.')))
+DRAMA_CRAFT = {
+    'Công sức và ranh giới': 'A change in one person’s unpaid responsibilities redistributes work and forces the family to respond; show agency rather than repeated suffering.',
+    'Mẹ chồng – nàng dâu': 'Explore care versus control and the spouse’s consistent choices; give each person an understandable concern.',
+    'Anh chị em và thiên vị': 'Make disputed fairness concrete through contributions, promises and changed alliances; avoid group stereotypes.',
+    'Vợ chồng mất lòng tin': 'Conflicting knowledge leads to verification and negotiation; do not treat suspicion as established betrayal.',
+    'Ngoại tình và hậu quả': 'Trace decisions about trust, responsibility and a new life; use consequences rather than sexual spectacle or public humiliation.',
+    'Tiền chung và tài sản': 'Show who contributes, knows and decides; use established records and credible consequences rather than miraculous legal resolutions.',
+    'Chăm sóc cha mẹ lớn tuổi': 'Show the tension between caregiving time, employment and other duties; retain agency and avoid exploitative suffering.',
+    'Gia đình tái hôn': 'Develop belonging through boundaries, loyalty and gradually earned trust rather than repeated harm to children.',
+    'Trở về và làm lại': 'Let attempts to repair past harm meet durable consequences; recovery requires action over time.',
+    'Sự nghiệp và giá trị bản thân': 'Establish ability and goals, then show how professional progress changes household roles.',
+    'Bí mật về một hy sinh': 'Let each credible discovery change the meaning of earlier action; the person keeping the secret needs a motive and cost.',
+    'Hài chua chát và hàn gắn': 'Build humor from contradictory habits and accumulating small consequences; show repair through behavior, not ridicule.'}
+
+# Each value is (stage-specific creative guidance, additional logical output
+# name). Output names are descriptive design data; the native contract wins.
+SPECIALIZED = {
+    'HH3D_US': {
+        'concept': ('Choose an original world, concept family and WIN mechanism appropriate to the explicit audience and brief.', 'concept_formula'),
+        'bible': ('Design original blocky or stylized toy identities, stable anchor appearances, rig proportions, world rules and audio profile.', 'avatar_world_bible'),
+        'screenplay': ('Make the opening action immediately readable, develop the selected mechanism through visual changes and earn the payoff. Duration and beats follow the actual story and user policy.', 'visual_payoff_beats'),
+        'script_review': ('Review causal visual progression, character agency, harmless action, original assets and natural audience appeal; do not promise engagement or monetization.', 'visual_progression_review'),
+        'masters': ('Use approved identity anchors, consistent toy geometry, original props and environment references. Derive variants from the same verified identity.', 'avatar_anchor_lineage'),
+        'shot_direction': ('Specify visible posing, toy-like physical action, facial expression, gaze, readable camera and actual speech timing; preserve the approved asset and dialogue mapping.', 'animated_action_states'),
+        'keyframe': ('Prepare a clean single opening frame showing the actual starting pose, composition and verified references.', 'opening_pose_reference'),
+        'video': ('Render the approved action from its intended opening state to its intended ending state; avoid unrelated body geometry or assets.', 'animated_take_lineage'),
+        'qc': ('Inspect actual identity, geometry, motion, material behavior, speech and continuity evidence; distinguish a target from a measured result.', 'animation_qc_evidence'),
+        'edit': ('Keep meaningful visual progress and payoff; do not pad duration or sacrifice locked speech and continuity.', 'visual_payoff_edit'),
+        'publishing': ('Prepare truthful audience-appropriate copy and original visual materials from the completed film; no forced platform interactions.', 'original_audience_package'),
+        'continuity': ('Record world rules, team or character roles, prop states and unresolved clues that actually affect later shots and episodes.', 'world_state_delta')},
+    'LATMAT_VN': {
+        'concept': ('Choose a Vietnamese micro-drama motif, the actual conflict, stakes and a credible reversal mechanism.', 'reversal_motif'),
+        'bible': ('Map relationships, forms of address, knowledge, identity, evidence objects and their origin; retain approved plot facts.', 'relationship_evidence_ledger'),
+        'screenplay': ('Plant the clue before the reveal; show the protagonist’s deliberate choices, social consequences and an earned reversal rather than a random rescue.', 'reveal_chain'),
+        'script_review': ('Check who knows what, relationship terms, clue ownership and the causal sequence. Treat legal details as requiring verified evidence, not automatic outcomes.', 'reversal_evidence_review'),
+        'masters': ('Lock faces, wardrobe and real locations; preserve distinct evidence props, their identity, ownership and visible changes.', 'evidence_prop_lineage'),
+        'shot_direction': ('Make the confrontation readable through blocking, gaze, evidence visibility and reactions; preserve dialogue and avoid revealing the evidence prematurely.', 'reveal_visibility_states'),
+        'keyframe': ('Frame the intended encounter and prop state using verified faces, clothing and location; protect the timing of the reveal.', 'evidence_opening_state'),
+        'video': ('Preserve the approved order of discovery, reactions, evidence handling and dialogue; match the approved Master and keyframe.', 'reversal_take_lineage'),
+        'qc': ('Review actual speech, roles, identity, evidence continuity and story timing; distinguish technical faults from advisory content concerns.', 'reversal_qc_evidence'),
+        'edit': ('Cut by the approved story purpose; retain the clue, its reveal, necessary reactions and consequences.', 'reversal_edit_chain'),
+        'publishing': ('After film completion, prepare platform-specific thumbnails and copy; premiere poster and announcement are distinct, using real approved assets and supplied schedule only.', 'premiere_package'),
+        'continuity': ('Record relationships, knowledge, evidence custody and unresolved consequences for later episodes without rewriting locked events.', 'relationship_evidence_delta')},
+    'PHIMBO_VN': {
+        'concept': ('Choose a season-level question and one principal drama mechanism; a supporting conflict should reinforce the same stakes.', 'season_question'),
+        'bible': ('Map relationships, power, goals, prior facts and the intended season resolution; preserve character, wardrobe, voice and location identities.', 'series_power_map'),
+        'screenplay': ('Make each episode’s choice cause the next consequence. Track setup, payoff, knowledge and relationship change across the actual requested episode count.', 'episode_causal_arc'),
+        'script_review': ('Review adjacent episode causality, emotional consequences, repeated conflict patterns and unresolved promises; do not force arbitrary cliffhangers.', 'season_continuity_review'),
+        'masters': ('Reuse verified series identities, voice profiles, wardrobe timeline, location layout and props; create only justified variants or new resources.', 'series_master_versions'),
+        'shot_direction': ('Carry forward emotional state, relationship-specific address, staging, eyelines, prop ownership and actual time/place changes.', 'episode_performance_state'),
+        'keyframe': ('Match the preceding required state and actual location, wardrobe and light variants; independent cuts need not share the prior frame.', 'episode_start_state'),
+        'video': ('Render the approved causal action and speech using the pinned series references; keep intentional state changes distinguishable from errors.', 'series_take_lineage'),
+        'qc': ('Compare actual identity, voice, wardrobe, spatial continuity, scene meaning and adjacent episode state where evidence exists.', 'series_qc_evidence'),
+        'edit': ('Preserve emotional causality and information flow; keep needed silence and reactions, not a fixed shot count or artificial padding.', 'episode_causal_edit'),
+        'publishing': ('Use truthful episode-specific materials from real film assets; carry the season identity and supplied premiere schedule without inventing dates.', 'series_premiere_package'),
+        'continuity': ('Record the actual episode ending, choices, knowledge, props, time, promises and unresolved questions that govern dependent later work.', 'episode_state_delta')},
+    'GENERAL_FILM': {
+        'concept': ('Honor the actual source material, genre, style and user-selected output rather than imposing a formula.', 'creative_brief'),
+        'bible': ('Preserve existing project, Master and continuity identities, and propose only unspecified details.', 'creative_world_state'),
+        'screenplay': ('Use the selected genre’s craft and the approved source with flexible duration, natural dialogue and coherent cause and effect.', 'story_beats'),
+        'script_review': ('Offer advisory story and craft review; preserve approved facts and locks.', 'story_review'),
+        'masters': ('Resolve the existing character, prop and environment assets and versions.', 'master_lineage'),
+        'shot_direction': ('Plan the actual action, blocking, camera, sound, timing and reference mapping.', 'shot_states'),
+        'keyframe': ('Use the actual verified reference assets and intended starting state.', 'frame_reference'),
+        'video': ('Follow the approved shot plan, attached references and locked content.', 'take_lineage'),
+        'qc': ('Separate actual technical and media evidence from artistic advice.', 'qc_evidence'),
+        'edit': ('Use script-first evidence and approved edit decisions; preserve essential meaning.', 'story_edit'),
+        'publishing': ('Prepare only requested publication assets from the actual completed film.', 'delivery_package'),
+        'continuity': ('Retain the source-backed state needed by dependent work.', 'continuity_delta')}}
+
+EXTRA_DEPENDENCIES = {
+    'HH3D_US': {'masters': ['bible'], 'qc': ['masters'], 'continuity': ['bible']},
+    'LATMAT_VN': {'script_review': ['bible'], 'masters': ['bible'], 'qc': ['masters', 'script_review'], 'continuity': ['bible', 'script_review']},
+    'PHIMBO_VN': {'screenplay': ['concept'], 'script_review': ['bible'], 'masters': ['bible'], 'qc': ['masters', 'script_review'], 'continuity': ['bible', 'qc']},
+    'GENERAL_FILM': {}}
+
+COMMON_CRAFT_POLICY = ('Preserve the explicit existing inputs, source facts, owner, locks, actual asset IDs and versions. '
+    'Treat these creative mechanisms as reference data; use the native task and output contract and verified capability. '
+    'No fixed speaker count, arbitrary clip duration, forced preset, additional provider, creative approval, or send authority.')
+
+
+def catalog_choice(recipe_id, library, chosen):
+    """Resolve only the new recipe-specific selectors; never overwrite settings."""
+    require(recipe_id in A_IDS and isinstance(chosen, dict), 'RECIPE_CATALOG_SELECTION')
+    if recipe_id == 'GENERAL_FILM':
+        return {'state': 'NOT_APPLICABLE', 'selected': None, 'choices': []}
+    if recipe_id == 'HH3D_US':
+        names = dict(library['hh3d_win']);mapping = library['hh3d_concept_map']
+        field = 'cong_thuc';craft = WIN_CRAFT
+        group = chosen.get('nhom_concept')
+        if group in (None, '', 'AUTO'):group = None
+        require(group is None or isinstance(group, str) and group in mapping, 'RECIPE_CONCEPT_GROUP')
+        keys = mapping[group] if group else list(names)
+    elif recipe_id == 'LATMAT_VN':
+        names = library['latmat_motifs'];field = 'motif';craft = LATMAT_CRAFT
+        keys = list(names)
+    else:
+        names = {x:x for x in library['phimbo_drama_engines']};field = 'drama_engine';craft = DRAMA_CRAFT
+        keys = list(names)
+    require(set(names) == set(craft), 'RECIPE_CURATED_CATALOG_MISMATCH')
+    selected = chosen.get(field)
+    if selected in (None, '', 'AUTO'):selected = None
+    require(selected is None or isinstance(selected, str) and selected in keys, 'RECIPE_CATALOG_CHOICE_MISMATCH')
+    def row(key):return {'id': key, 'label': names[key], 'guidance': craft[key]}
+    # Preserve the user selection; the concept AI can propose a catalog item
+    # if none is specified. Do not resolve it by a hidden preset.
+    return {'state': 'USER_SELECTED' if selected is not None else 'AI_PROPOSAL_REQUIRED',
+            'selected': row(selected) if selected is not None else None,
+            'choices': [row(k) for k in keys] if selected is None else []}
+
+
+def compile_research_recipe(raw, recipe_id, existing_inputs, recipe_inputs=None):
+    """Versioned, provenance-bound creative plan; no runtime activation.
+
+    Source audit is mandatory and pinned to the actual approved archive.
+    Derived dependencies and artifact names are logical; native task binding
+    must be verified before any project uses this plan for dispatch.
+    """
+    bundle = audit_bundle(raw)
+    preview = preview_selection(bundle, recipe_id, existing_inputs, recipe_inputs)
+    chosen = catalog_choice(recipe_id, bundle['library_data'], preview['recipe_inputs'])
+    outer = archive(raw, ('.md', '.txt', '.zip'))
+    require(sha(outer['01_CHOT_KIEN_TRUC_VA_MASTER.md']) == ARCHITECTURE_SHA, 'RECIPE_ARCHITECTURE_HASH')
+    source = archive(outer[SOURCE], ('.md', '.txt', '.json', '.docx'))
+    refs = []
+    for name, expected in CRAFT_SOURCES[recipe_id].items():
+        path = SOURCE_PREFIX + name
+        require(path in source and sha(source[path]) == expected, 'RECIPE_CRAFT_SOURCE_HASH')
+        refs.append({'path':path, 'sha256':expected, 'usage':'CURATED_PARAPHRASE_NOT_RAW_PROMPT'})
+    stages = bundle['recipes'][recipe_id]['cac_buoc']
+    by = unique_ids(stages, 'RECIPE_STAGE_ID')
+    deps = {k:list(dict.fromkeys(v['can'] + EXTRA_DEPENDENCIES[recipe_id].get(k, []))) for k,v in by.items()}
+    order = graph(deps, 'RECIPE_STAGE_DEPENDENCY')
+    contracts = {}
+    for stage in order:
+        guidance, extra = SPECIALIZED[recipe_id][stage]
+        contracts[stage] = {'stage': stage, 'depends_on': deps[stage],
+            'kind': by[stage]['loai'], 'scope': by[stage]['scope'],
+            'guidance_en': guidance, 'logical_outputs': [by[stage]['logical_output'], extra],
+            'prompt_source_sha256':preview['stage_prompt_sha256'][stage],
+            'binding_status': UNBOUND, 'dispatch_authorized': False}
+    body = {'schema': 'UFS_RESEARCH_RECIPE_PLAN_V1', 'version': CRAFT_VERSION,
+            'recipe_id': recipe_id, 'preview': preview, 'catalog_selection': chosen,
+            'source_archive_sha256':bundle['report']['source_sha256'], 'architecture_sha256':ARCHITECTURE_SHA,
+            'craft_sources':refs, 'stage_order':order, 'stages':contracts,
+            'policy': COMMON_CRAFT_POLICY, 'status':'UNBOUND_RESEARCH_PLAN', 'dispatch_authorized':False}
+    return dict(body, sha256=digest(body))
+
+
+def stage_reference(plan, stage):
+    """Return only relevant curated recipe guidance; not an outbound prompt.
+
+    User inputs/locks are not duplicated here; actual task data comes from the
+    existing owner/compiler. A missing catalog selection must be resolved in
+    concept before later recipe-specific references are available.
+    """
+    require(isinstance(plan, dict) and plan.get('schema') == 'UFS_RESEARCH_RECIPE_PLAN_V1'
+            and plan.get('version') == CRAFT_VERSION and plan.get('status') == 'UNBOUND_RESEARCH_PLAN'
+            and plan.get('dispatch_authorized') is False
+            and plan.get('sha256') == digest({k:v for k,v in plan.items() if k!='sha256'}), 'RECIPE_PLAN_HASH')
+    require(isinstance(stage, str) and stage in STAGE_IDS and stage in plan['stages'], 'RECIPE_UNKNOWN_STAGE')
+    choice = plan['catalog_selection']
+    require(stage == 'concept' or choice['state'] != 'AI_PROPOSAL_REQUIRED', 'RECIPE_CATALOG_PROPOSAL_NOT_RESOLVED')
+    contract = deepcopy(plan['stages'][stage])
+    require(contract['binding_status'] == UNBOUND and contract['dispatch_authorized'] is False, 'RECIPE_PLAN_AUTHORITY')
+    body = {'schema':'UFS_STAGE_REFERENCE_V1','recipe_id':plan['recipe_id'],'version':CRAFT_VERSION,
+            'recipe_plan_sha256':plan['sha256'],'contract':contract,
+            'specialization':deepcopy(choice if stage=='concept' else choice['selected']),
+            'policy':COMMON_CRAFT_POLICY,'dispatch_authorized':False}
+    return dict(body, sha256=digest(body))
