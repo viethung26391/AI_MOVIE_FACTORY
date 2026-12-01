@@ -28,3 +28,7 @@
 ## 01/12/2026 — FIX01C accepted; FIX01D pending
 - Windows FIX01C source `1cd1b315d54f0b0f7e5c553667f514e14bd6f4c3`: 3/3 SHA-256, 16/16 targeted, rollback verified, 2/2 DB hashes/counts and key-source checks, 4 physical moves, 15 aliases; TEST_02 archived. Main push confirmed. ORIGINAL media stayed on C; no live production acceptance claim.
 - User directs future production storage to the D workspace, safe-copy old content when possible and otherwise skip legacy content. FIX01D retains LIVE_FILM as active D profile and archives ORIGINAL; see `CP07_MEGA08_FIX01D_D_STORAGE.md`. Candidate pending Windows activation and regression. Existing independent gateway/Windows credential paths remain explicit exceptions, not certified D-only. Development ChatGPT-only.
+
+## 01/12/2026 — FIX01D accepted; independent advisory review
+- User supplied FIX01D Windows evidence: 12/12 SHA-256, 44/44 targeted, 1387/1387 full, seven legacy archive items VERIFIED, D_STORAGE_READY, existing Muse key source PASS, main push `9323de2dbb88347f8d75605b9e74e79b8ae7b11e`. Independent gateway writes not certified D-only. User requires correct storage routing at source in FIX01D1, not guard-as-router.
+- User authorizes Gemini as independent read-only reviewer, not developer; ChatGPT owns 100% of source development and integration. AI REVIEW SYNC PRO V1 candidate provides local share folder, commit-specific filtered source and minimized diagnostic/test reports. See `MEGA08_AI_REVIEW_SYNC_PRO_V1.md`. Windows review publication pending; no cloud sync or Gemini access assumed.
