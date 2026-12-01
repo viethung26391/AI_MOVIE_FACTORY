@@ -60,6 +60,7 @@ def test_failed_start_rolls_back(release,monkeypatch):
     def wait(manager,client,pid):
         if s.current(d)[0]=='CANDIDATE':raise RouteError('START_FAIL')
         assert manager.managed_pid()==pid
+        return pid
     monkeypatch.setattr(s,'wait_running',wait)
     with pytest.raises(RouteError,match='ROLLED_BACK'):s.apply(m,Client(),report,lambda files:None)
     assert s.current(d)==('BASE',old)
@@ -69,7 +70,7 @@ def test_failed_start_rolls_back(release,monkeypatch):
 def test_unknown_source_and_unbound_candidate_rejected(release):
     d,report,old,new=release;m=Manager(d)
     name=next(iter(old));(d/name).write_bytes(b'unknown')
-    with pytest.raises(RouteError,match='MIXED_OR_UNKNOWN'):s.apply(m,Client(),report,lambda files:None)
+    with pytest.raises(RouteError,match='SOURCE_UNKNOWN'):s.apply(m,Client(),report,lambda files:None)
     for name,raw in new.items():(d/name).write_bytes(raw)
     with pytest.raises(RouteError,match='RUNTIME_UNVERIFIED'):s.apply(m,Client(),report,lambda files:None)
     assert not m.calls
@@ -124,3 +125,94 @@ def test_live_unknown_cannot_resend_even_if_authorized_again(tmp_path):
         with pytest.raises(RouteError,match='NO_RESEND'):
             s.live_probe(c,tmp_path,allow_new=True)
     assert sum(method=='POST' for method,path in c.calls)==1
+
+
+def test_authenticated_service_pid_may_differ_from_launcher(release):
+    d,report,old,new=release
+    class WindowsLauncher(Manager):
+        def start(self):
+            started=super().start()
+            return {'pid':started['pid']+9000}
+    m=WindowsLauncher(d)
+    r=s.apply(m,Client(),report,lambda files:None)
+    assert r['new_pid']==m.managed_pid() and r['launcher_pid']!=r['new_pid']
+    assert m.calls==['stop','start']
+
+
+def original_failed_journal(report,old,*,state='MANUAL_RECOVERY_REQUIRED'):
+    backup=report/('backup_'+'a'*32)
+    backup.mkdir()
+    for n,v in old.items():(backup/n).write_bytes(v)
+    manifest={'schema':s.SCHEMA,'state':'BACKUP_VERIFIED','before':s.BASE,'after':s.CANDIDATE,
+              'old_pid':100,'backup_name':backup.name}
+    link.save(backup/'manifest.json',manifest)
+    link.save(report/'deployment.json',dict(manifest,state=state))
+    return backup
+
+
+@pytest.mark.parametrize('mode',['BASE','MIXED','CANDIDATE'])
+@pytest.mark.parametrize('running',[True,False])
+def test_resume_original_failed_release_from_known_bytes(release,mode,running):
+    d,report,old,new=release
+    backup=original_failed_journal(report,old)
+    for i,n in enumerate(old):
+        if mode=='CANDIDATE' or (mode=='MIXED' and i==0):(d/n).write_bytes(new[n])
+    m=Manager(d)
+    if not running:m.pid=None
+    result=s.apply(m,Client(),report,lambda files:None)
+    assert result['state']=='APPLIED'
+    assert s.current(d)==('CANDIDATE',new)
+    assert result['backup_name']==backup.name
+    assert m.calls==(['stop','start'] if running else ['start'])
+    for n,v in old.items():assert (backup/n).read_bytes()==v
+
+
+def test_resume_bad_backup_never_stops_or_writes(release):
+    d,report,old,new=release;m=Manager(d)
+    backup=original_failed_journal(report,old)
+    (backup/next(iter(old))).write_bytes(b'corrupt')
+    with pytest.raises(RouteError,match='BACKUP_HASH'):
+        s.apply(m,Client(),report,lambda files:None)
+    assert s.current(d)==('BASE',old) and not m.calls
+
+
+def test_resume_unknown_bytes_never_stops_or_writes(release):
+    d,report,old,new=release;m=Manager(d)
+    original_failed_journal(report,old)
+    name=next(iter(old));(d/name).write_bytes(b'unknown')
+    with pytest.raises(RouteError,match='SOURCE_UNKNOWN'):
+        s.apply(m,Client(),report,lambda files:None)
+    assert (d/name).read_bytes()==b'unknown' and not m.calls
+
+
+def test_unowned_running_gateway_is_not_stopped_or_mutated(release,monkeypatch):
+    d,report,old,new=release
+    original_failed_journal(report,old)
+    m=Manager(d);m.pid=None
+    monkeypatch.setattr(m,'port_busy',lambda:True)
+    ticks=iter([0,31])
+    with pytest.raises(RouteError,match='STILL_RUNNING_OR_UNOWNED'):
+        s.ensure_stopped(m,clock=lambda:next(ticks),sleep=lambda _:None)
+    assert not m.calls and s.current(d)==('BASE',old)
+
+
+def test_backup_verified_applied_after_gateway_pid_changed(release):
+    d,report,old,new=release;m=Manager(d);c=Client()
+    first=s.apply(m,c,report,lambda files:None)
+    m.pid=999
+    second=s.apply(m,c,report,lambda files:None)
+    assert first['backup_name']==second['backup_name']
+    assert m.calls==['stop','start','stop','start']
+
+
+def test_rollback_records_phases_and_keeps_known_backup(release,monkeypatch):
+    d,report,old,new=release;m=Manager(d)
+    def fail(manager,client,pid):raise RouteError('SR01_GATEWAY_START_NOT_VERIFIED')
+    monkeypatch.setattr(s,'wait_running',fail)
+    with pytest.raises(RouteError,match='MANUAL_RECOVERY_REQUIRED'):
+        s.apply(m,Client(),report,lambda files:None)
+    saved=link.load(report/'deployment.json')
+    assert saved['apply_error']['phase']=='VERIFY_RUNTIME'
+    assert saved['rollback_error']['phase']=='ROLLBACK_START'
+    assert saved['state']=='MANUAL_RECOVERY_REQUIRED'
+    assert s.current(d)==('BASE',old)

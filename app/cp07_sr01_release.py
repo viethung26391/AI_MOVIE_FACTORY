@@ -38,13 +38,22 @@ EXPECTED={'schema':'HF16_CINEMA_ADVICE_V1','proposals':[
 def need(ok,code):
     if not ok:raise RouteError(code)
 
-def current(directory):
+def read_known(directory):
     directory=Path(directory).absolute()
     need(directory.is_dir() and directory.resolve()==directory,'SR01_GATEWAY_DIRECTORY_SCOPE')
     raws={name:gate.read_file(directory/name) for name in BASE}
     hashes={name:sha(raw) for name,raw in raws.items()}
-    need(hashes in (BASE,CANDIDATE),'SR01_GATEWAY_SOURCE_MIXED_OR_UNKNOWN')
-    return ('BASE' if hashes==BASE else 'CANDIDATE'),raws
+    need(all(hashes[name] in (BASE[name],CANDIDATE[name]) for name in BASE),
+         'SR01_GATEWAY_SOURCE_UNKNOWN')
+    mode='BASE' if hashes==BASE else 'CANDIDATE' if hashes==CANDIDATE else 'MIXED'
+    return mode,raws
+
+
+def current(directory):
+    mode,raws=read_known(directory)
+    need(mode!='MIXED','SR01_GATEWAY_SOURCE_MIXED_OR_UNKNOWN')
+    return mode,raws
+
 
 def cap_ok(client):
     c=gate.caps(client)
@@ -54,91 +63,201 @@ def cap_ok(client):
          and c.get('inline_json_receipt_v1') is True,'SR01_GATEWAY_CAPABILITY_MISMATCH')
     return True
 
-def wait_running(manager,client,pid,*,clock=time.monotonic,sleep=time.sleep):
-    deadline=clock()+40
+
+def wait_running(manager,client,launcher_pid,*,clock=time.monotonic,sleep=time.sleep):
+    # GatewayManager.start rotates the private instance token before spawning.
+    # managed_pid authenticates that token, the local API key and the lifecycle
+    # protocol. The service PID need not be the Windows venv/Store launcher PID.
+    need(type(launcher_pid) is int and launcher_pid>0,'SR01_START_PID_INVALID')
+    deadline=clock()+60
     while clock()<deadline:
         try:
-            if manager.managed_pid()==pid and cap_ok(client):return pid
+            actual=manager.managed_pid()
+            if type(actual) is int and actual>0 and manager.port_busy() and cap_ok(client):
+                return actual
         except Exception:pass
         sleep(.5)
     raise RouteError('SR01_GATEWAY_START_NOT_VERIFIED')
 
+
+def gateway_process_present(manager):
+    """Only count Python processes running the known managed runner on Windows.
+    Never print command lines, identify accounts or terminate processes.
+    A failed process census is not evidence that the service is stopped.
+    """
+    if os.name!='nt' or not isinstance(manager,GatewayManager):return False
+    command=(
+        "$ErrorActionPreference='Stop'; "
+        "$p=@(Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | "
+        "Where-Object { $_.CommandLine -match '(?i)(^|\\s)-m\\s+\"?hf16_gateway_run(\"|\\s|$)' }); "
+        "[Console]::WriteLine($p.Count)"
+    )
+    p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',command],
+                     capture_output=True,text=True,timeout=20)
+    need(p.returncode==0 and p.stdout.strip().isdigit(),'SR01_PROCESS_CENSUS_UNAVAILABLE')
+    return int(p.stdout.strip())>0
+
+
 def stopped(manager):
-    return not manager.port_busy() and not manager.running_owned()
+    return not manager.port_busy() and not manager.running_owned() and not gateway_process_present(manager)
+
+
+def ensure_stopped(manager,*,clock=time.monotonic,sleep=time.sleep):
+    """Authenticate and drain any existing service; never stop an unrelated PID.
+    Also allow a previously stopped service to be recovered from a valid journal.
+    """
+    deadline=clock()+30
+    while clock()<deadline:
+        pid=manager.managed_pid()
+        if pid is not None:
+            manager.stop()  # busy/drain refusal propagates without mutation
+            need(stopped(manager) or not manager.port_busy(),'SR01_GATEWAY_NOT_STOPPED')
+        if stopped(manager):
+            return
+        sleep(.5)
+    raise RouteError('SR01_GATEWAY_STILL_RUNNING_OR_UNOWNED')
+
+
+def safe_error(ex):
+    value=str(ex)
+    if isinstance(ex,RouteError) and value.startswith('SR01_') and len(value)<120 and value.replace('_','').isalnum():
+        return value
+    return type(ex).__name__
+
+
+def diagnostic(manager,phase,ex):
+    result={'phase':phase,'error':safe_error(ex)}
+    try:result['managed_pid']=manager.managed_pid()
+    except Exception:result['managed_pid']=None
+    try:result['port_busy']=manager.port_busy()
+    except Exception:result['port_busy']=None
+    try:
+        proc=getattr(manager,'_proc',None)
+        result['launcher_exit_code']=proc.poll() if proc is not None else None
+    except Exception:result['launcher_exit_code']=None
+    # Allowlisted startup categories only, not raw logs/paths/cookies/keys.
+    try:
+        root=os.environ.get('HUNGPV_GATEWAY_LOG_ROOT')
+        if root:
+            p=Path(root)/'muse2api_stdout.log'
+            with p.open('rb') as f:
+                f.seek(max(0,p.stat().st_size-32000))
+                tail=f.read().decode('utf-8','replace')
+            result['recent_log_indicators']=[label for label,needle in (
+                ('IMPORT_ERROR','ImportError'),('MODULE_NOT_FOUND','ModuleNotFoundError'),
+                ('SYNTAX_ERROR','SyntaxError'),('PERMISSION_ERROR','PermissionError'),
+                ('ADDRESS_IN_USE','10048'),('STARTUP_FAILURE','Application startup failed'),
+                ('STARTUP_COMPLETE','Application startup complete')) if needle in tail]
+    except (OSError,ValueError):pass
+    return result
+
+
+def journal_backup(report,saved):
+    need(isinstance(saved,dict) and saved.get('schema')==SCHEMA
+         and saved.get('before')==BASE and saved.get('after')==CANDIDATE
+         and saved.get('state') in ('BACKUP_VERIFIED','INSTALLING','STARTING','APPLIED','ROLLED_BACK','MANUAL_RECOVERY_REQUIRED'),
+         'SR01_JOURNAL_INVALID')
+    name=saved.get('backup_name')
+    need(isinstance(name,str) and name.startswith('backup_') and len(name)==39
+         and all(c in '0123456789abcdef' for c in name[7:]),'SR01_BACKUP_SCOPE')
+    backup=report/name
+    need(backup.resolve()==backup.absolute() and backup.is_dir(),'SR01_BACKUP_SCOPE')
+    manifest=link.load(backup/'manifest.json')
+    need(manifest.get('schema')==SCHEMA and manifest.get('state')=='BACKUP_VERIFIED'
+         and manifest.get('before')==BASE and manifest.get('after')==CANDIDATE
+         and manifest.get('backup_name')==name and manifest.get('old_pid')==saved.get('old_pid'),
+         'SR01_BACKUP_MANIFEST_INVALID')
+    old={n:gate.read_file(backup/n) for n in BASE}
+    need({n:sha(v) for n,v in old.items()}==BASE,'SR01_BACKUP_HASH')
+    return manifest,old
+
+
+def write_exact(directory,target):
+    # Every current module must be recognized, even during rollback.
+    _,existing=read_known(directory)
+    for name,raw in target.items():
+        if existing[name]!=raw:gate.atomic(directory/name,raw)
+    need(read_known(directory)[1]==target,'SR01_INSTALLED_HASH_MISMATCH')
+
 
 def apply(manager,client,report,fixture_check):
-    """Caller holds the existing Studio production and managed release locks."""
+    """Resume exact known-source deployment, including failed v1 rollback.
+    Caller holds Studio production and managed release locks.
+    """
     directory=manager.directory
-    mode,raws=current(directory)
-    old_pid=manager.managed_pid()
-    need(type(old_pid) is int and old_pid>0,'SR01_MANAGED_GATEWAY_REQUIRED')
-    cap_ok(client)
+    mode,raws=read_known(directory)
     journal=report/'deployment.json'
-    if mode=='CANDIDATE':
-        # Never assume a previous interrupted installation completed.
-        saved=link.load(journal) if journal.is_file() else {}
-        need(saved.get('schema')==SCHEMA and saved.get('state')=='APPLIED'
-             and saved.get('after')==CANDIDATE and saved.get('new_pid')==old_pid,
-             'SR01_CANDIDATE_RUNTIME_UNVERIFIED_REVIEW_REQUIRED')
-        backup_name=saved.get('backup_name')
-        need(isinstance(backup_name,str) and backup_name.startswith('backup_') and Path(backup_name).name==backup_name,'SR01_BACKUP_SCOPE')
-        for name in BASE:
-            need(sha(gate.read_file(report/backup_name/name))==BASE[name],'SR01_BACKUP_HASH')
-        fixture_check(raws)
-        return saved
-    files=patch(raws)
-    fixture_check(files)
-    backup=report/('backup_'+uuid.uuid4().hex)
-    backup.mkdir(parents=True,exist_ok=False)
-    for name,raw in raws.items():
-        gate.atomic(backup/name,raw)
-        need(sha(gate.read_file(backup/name))==BASE[name],'SR01_BACKUP_HASH')
-    manifest={'schema':SCHEMA,'state':'BACKUP_VERIFIED','before':BASE,'after':CANDIDATE,
-              'old_pid':old_pid,'backup_name':backup.name}
-    link.save(backup/'manifest.json',manifest)
-    link.save(journal,manifest)
-    # Authenticated lifecycle stop refuses active work. No force-kill fallback.
-    need(manager.managed_pid()==old_pid,'SR01_GATEWAY_PID_CHANGED')
-    manager.stop()
-    need(stopped(manager),'SR01_GATEWAY_NOT_STOPPED')
-    mutated=[]
+    pid=manager.managed_pid()
+    if journal.exists():
+        need(journal.resolve()==journal.absolute() and journal.is_file(),'SR01_JOURNAL_SCOPE')
+        saved=link.load(journal)
+        manifest,old=journal_backup(report,saved)
+        files=patch(old)
+        fixture_check(files)
+        if (mode=='CANDIDATE' and saved['state']=='APPLIED'
+            and type(pid) is int and saved.get('new_pid')==pid):
+            cap_ok(client)
+            return saved
+        print('SR01 RESUME',saved['state'],mode,flush=True)
+    else:
+        need(mode=='BASE','SR01_CANDIDATE_RUNTIME_UNVERIFIED_REVIEW_REQUIRED')
+        need(type(pid) is int and pid>0,'SR01_MANAGED_GATEWAY_REQUIRED')
+        cap_ok(client)
+        old=raws;files=patch(old)
+        fixture_check(files)
+        backup=report/('backup_'+uuid.uuid4().hex)
+        backup.mkdir(parents=True,exist_ok=False)
+        for name,raw in old.items():
+            gate.atomic(backup/name,raw)
+            need(sha(gate.read_file(backup/name))==BASE[name],'SR01_BACKUP_HASH')
+        manifest={'schema':SCHEMA,'state':'BACKUP_VERIFIED','before':BASE,'after':CANDIDATE,
+                  'old_pid':pid,'backup_name':backup.name}
+        link.save(backup/'manifest.json',manifest)
+        link.save(journal,manifest)
+        journal_backup(report,manifest)
+    # Drain outside mutation/rollback block: a busy service must be left alone.
+    ensure_stopped(manager)
+    phase='INSTALL'
     try:
-        need(current(directory)==('BASE',raws),'SR01_SOURCE_CHANGED_DURING_DRAIN')
-        for name,raw in files.items():
-            mutated.append(name)
-            gate.atomic(directory/name,raw)
+        need(stopped(manager),'SR01_GATEWAY_NOT_STOPPED')
+        link.save(journal,dict(manifest,state='INSTALLING'))
+        write_exact(directory,files)
+        phase='START'
+        link.save(journal,dict(manifest,state='STARTING'))
+        launched=manager.start()
+        launcher_pid=launched.get('pid')
+        phase='VERIFY_RUNTIME'
+        actual=wait_running(manager,client,launcher_pid)
+        need(type(actual) is int and actual>0,'SR01_MANAGED_PID_INVALID')
         need(current(directory)==('CANDIDATE',files),'SR01_INSTALLED_HASH_MISMATCH')
-        started=manager.start()
-        pid=started.get('pid')
-        need(type(pid) is int and pid>0,'SR01_START_PID_INVALID')
-        wait_running(manager,client,pid)
-        need(current(directory)==('CANDIDATE',files),'SR01_INSTALLED_HASH_MISMATCH')
-        result=dict(manifest,state='APPLIED',new_pid=pid,managed_restart_verified=True)
+        result=dict(manifest,state='APPLIED',new_pid=actual,launcher_pid=launcher_pid,
+                    managed_restart_verified=True)
         link.save(journal,result)
+        print('SR01 MANAGED START VERIFIED',json.dumps({'launcher_pid':launcher_pid,'service_pid':actual}),flush=True)
         return result
-    except (Exception,KeyboardInterrupt):
+    except (Exception,KeyboardInterrupt) as ex:
+        first=diagnostic(manager,phase,ex)
+        print('SR01 APPLY DIAGNOSTIC',json.dumps(first,ensure_ascii=True),flush=True)
+        rollback_phase='ROLLBACK_DRAIN'
         try:
-            # Do not modify a live/unverified process. Never kill a PID.
-            if not stopped(manager):
-                need(manager.managed_pid() is not None,'SR01_ROLLBACK_OWNERSHIP_REQUIRED')
-                manager.stop()
+            ensure_stopped(manager)
             need(stopped(manager),'SR01_ROLLBACK_GATEWAY_BUSY')
-            for name in mutated:
-                old=gate.read_file(backup/name)
-                need(sha(old)==BASE[name],'SR01_ROLLBACK_BACKUP_HASH')
-                # Only our known old/new bytes may be replaced.
-                need(sha(gate.read_file(directory/name)) in (BASE[name],CANDIDATE[name]),
-                     'SR01_ROLLBACK_EXTERNAL_CHANGE')
-                gate.atomic(directory/name,old)
-            need(current(directory)==('BASE',raws),'SR01_ROLLBACK_HASH_MISMATCH')
-            pid=manager.start().get('pid')
-            need(type(pid) is int and pid>0,'SR01_ROLLBACK_PID_INVALID')
-            wait_running(manager,client,pid)
-            link.save(journal,dict(manifest,state='ROLLED_BACK',new_pid=pid))
-        except (Exception,KeyboardInterrupt):
-            link.save(journal,dict(manifest,state='MANUAL_RECOVERY_REQUIRED'))
+            rollback_phase='ROLLBACK_SOURCE'
+            _,verified_old=journal_backup(report,manifest)
+            write_exact(directory,verified_old)
+            need(current(directory)==('BASE',old),'SR01_ROLLBACK_HASH_MISMATCH')
+            rollback_phase='ROLLBACK_START'
+            launched=manager.start()
+            actual=wait_running(manager,client,launched.get('pid'))
+            need(type(actual) is int and actual>0,'SR01_ROLLBACK_PID_INVALID')
+            link.save(journal,dict(manifest,state='ROLLED_BACK',new_pid=actual,apply_error=first))
+        except (Exception,KeyboardInterrupt) as rollback_error:
+            second=diagnostic(manager,rollback_phase,rollback_error)
+            print('SR01 ROLLBACK DIAGNOSTIC',json.dumps(second,ensure_ascii=True),flush=True)
+            link.save(journal,dict(manifest,state='MANUAL_RECOVERY_REQUIRED',apply_error=first,rollback_error=second))
             raise RouteError('SR01_APPLY_FAILED_MANUAL_RECOVERY_REQUIRED') from None
         raise RouteError('SR01_APPLY_FAILED_ROLLED_BACK') from None
+
 
 def run_fixtures(report,files):
     need({k:sha(v) for k,v in files.items()}==CANDIDATE,'SR01_FIXTURE_SOURCE_HASH')
