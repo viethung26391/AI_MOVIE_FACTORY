@@ -19,3 +19,14 @@
 - [ ] Multi-API pool/failover/Scene dispatcher/token/happy-hour.
 - [ ] Windows/Muse Live/product acceptance.
 - [ ] CP07 full gate, CP08, CP09, CP10.
+
+## 5-AI extension (01/12/2026) — new acceptance gates, no completed flags
+- [ ] ZA01 — Central resource/entitlement/budget guard; enforce every send boundary; ZA08 negative + concurrency tests.
+- [ ] ZA02 — GPT/Gemini chat-only, text-only Gemini, real catalog/limits; Approved transport + no paid fallback + live permitted.
+- [ ] ZA03 — Flow image-only zero-credit, reference/upscale capability; Pre-send entitlement/credit/capability, video denial, Muse fallback, actual image QC.
+- [ ] ZA04 — Optional Claude, zero default, budget and Lean Envelope; 0 budget zero request; concurrent cap and quota failover; preservation of locks.
+- [ ] ZA05 — Task-aware preference + nine modes + no duplicates; 9-mode matrix, every send path, receipt UNKNOWN/REFUSED and failover.
+- [ ] ZA06 — Four input, one-click A–Z; Real MP4 from four inputs, no manual intermediate actions within granted authority; resume.
+- [ ] ZA07 — Monitor and credit dashboard; No fake data, correct provider/account/task/Scene/Shot and receipt-linked projections.
+- [ ] ZA08 — Complete regression, cost-negative tests, Windows and live acceptance; All explicit spec acceptance gates; exact commit evidence.
+See [MASTER_PROGRESS_TRACKER.md](MASTER_PROGRESS_TRACKER.md). Prior 16-group assignment remains in force.
