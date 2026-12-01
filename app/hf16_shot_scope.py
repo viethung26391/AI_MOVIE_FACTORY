@@ -21,10 +21,11 @@ def scope(plan, episode='', shot_ids=None):
     return [sc for sc in scenes if sc['id'] in scene_ids], selected, [s for s in plan.slots if s['slot_id'] in slot_ids]
 
 
-def shot_slots(plan, sh):
+def shot_slots(plan, sh, *, targeted=False):
     sc=plan.scene_by[sh['scene_id']]
-    from .cp07_master_reference_plan import filter_slots
-    return filter_slots(plan.store,plan.pid,plan,sc,plan.scope(sc['episode_id'],sc['id'],sh['id'])[2])
+    from .cp07_master_reference_plan import filter_slots,targeted_slots
+    slots=filter_slots(plan.store,plan.pid,plan,sc,plan.scope(sc['episode_id'],sc['id'],sh['id'])[2])
+    return targeted_slots(plan.store,plan.pid,plan,sc,slots,sh) if targeted else slots
 
 
 def continuity_ready(store,pid,sh,ctx,errors,pending):
@@ -47,19 +48,20 @@ def continuity_ready(store,pid,sh,ctx,errors,pending):
     except (OSError,ValueError,RuntimeError):return False
 
 
-def verify_shot_gate(store,pid,plan,sh,professional):
+def verify_shot_gate(store,pid,plan,sh,professional,*,targeted=False):
     sc=store.scene(pid,sh['scene_id'])
     if not store.gates(sc)['A']:raise ValueError('Chưa có Gate A')
-    slots=shot_slots(plan,sh)
+    slots=shot_slots(plan,sh,targeted=targeted)
     if not slots:raise ValueError('Thiếu native slots')
     for s in slots:native.resolve(store,pid,s['slot_id'])
     if professional:
         owners={(s['owner_type'],s['owner_id']) for s in slots if asset_reuse.is_master(s)}
-        from .cp07_master_reference_plan import required_sheets
+        from .cp07_master_reference_plan import required_sheets,targeted_sheets
         all_sheets=pro_master.scoped_sheets(store,pid,slots)
         have={(s['owner_type'],s['owner_id'],s['role']) for s in all_sheets}
         if any((t,o,r) not in have for t,o in owners for r in pro_master.ROLES[t]):raise ValueError('Thiếu bảng Master')
-        for s in required_sheets(store,pid,plan,sc,slots):native.resolve(store,pid,s['slot_id'])
+        required=targeted_sheets(store,pid,plan,sc,slots,sh) if targeted else required_sheets(store,pid,plan,sc,slots)
+        for s in required:native.resolve(store,pid,s['slot_id'])
     refs=native.shot_assets(store,pid,sh)
     if not refs:raise ValueError('Thiếu native references')
     ids=[a['asset_id'] for a in refs]
@@ -85,11 +87,12 @@ def history_states(home,pid):
     except sqlite3.Error:return {}
 
 
-def gate_assets(store,pid,plan,sh,professional):
-    slots=shot_slots(plan,sh)
+def gate_assets(store,pid,plan,sh,professional,*,targeted=False):
+    slots=shot_slots(plan,sh,targeted=targeted)
     if professional:
-        from .cp07_master_reference_plan import required_sheets
-        slots+=required_sheets(store,pid,plan,store.scene(pid,sh['scene_id']),slots)
+        from .cp07_master_reference_plan import required_sheets,targeted_sheets
+        scene=store.scene(pid,sh['scene_id'])
+        slots+=targeted_sheets(store,pid,plan,scene,slots,sh) if targeted else required_sheets(store,pid,plan,scene,slots)
     result=[]
     for s in sorted({s['slot_id']:s for s in slots}.values(),key=lambda x:x['slot_id']):
         a=native.resolve(store,pid,s['slot_id'])
@@ -114,11 +117,14 @@ def verify_video_evidence(store,pid,sh):
         if marker.get('shot_gate_required'):raise ValueError('Thiếu receipt kiểm định Shot; giữ video, không tự tạo lại')
         return
     ctx=context_for(store,pid,sh);obj,_=approved(store,pid,sh)
-    refs=verify_shot_gate(store,pid,Plan(store,pid),sh,gate.get('professional',False))
+    # Old video receipts preserve their original whole-scene asset set.
+    targeted=gate.get('reference_scope')=='AI_IMAGE_TARGETS_V1'
+    if targeted and 'master_reference_plan_sha256' not in gate:raise ValueError('Targeted gate missing AI plan hash')
+    refs=verify_shot_gate(store,pid,Plan(store,pid),sh,gate.get('professional',False),targeted=targeted)
     if 'master_reference_plan_sha256' in gate:
         from .cp07_master_reference_plan import decision
         d=decision(store,pid,Plan(store,pid),store.scene(pid,sh['scene_id']))
         if d is None or digest(d)!=gate['master_reference_plan_sha256']:raise ValueError('Master reference plan changed; keep video, no resend')
     actual=[{'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs]
-    if gate['shot_id']!=sh['id'] or gate['input_sha256']!=ctx['input_sha256'] or gate['direction_sha256']!=digest(obj) or gate['refs']!=actual or gate.get('assets')!=gate_assets(store,pid,Plan(store,pid),sh,gate.get('professional',False)):
+    if gate['shot_id']!=sh['id'] or gate['input_sha256']!=ctx['input_sha256'] or gate['direction_sha256']!=digest(obj) or gate['refs']!=actual or gate.get('assets')!=gate_assets(store,pid,Plan(store,pid),sh,gate.get('professional',False),targeted=targeted):
         raise ValueError('Video Shot có Direction/reference đã thay đổi; giữ file, cần đối soát, không tự gửi lại')
