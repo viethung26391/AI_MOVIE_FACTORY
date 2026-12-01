@@ -238,3 +238,54 @@ def test_test_only_review_survives_production_root_failure(tmp_path,monkeypatch)
     cli.publish_test_result(review,"GATEWAY",0,{"state":"PARSED","tests":57,"failures":0,"errors":0,"skipped":0})
     assert (ctx.root/"04. TEST_RESULTS"/COMMIT/"GATEWAY.json").is_file()
     assert not (ctx.root/"08. CURRENT_STATUS"/"CURRENT.json").exists()
+
+
+def test_junit_count_integrity_rejects_inflated_summary(tmp_path):
+    p=tmp_path/"result.xml"
+    p.write_text('<testsuite tests="1430" failures="0" errors="0" skipped="0"><testcase name="test_one"/></testsuite>',encoding="utf-8")
+    assert not read_test_summary(p)["counts_consistent"]
+    p.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="test_one"/></testsuite>',encoding="utf-8")
+    assert read_test_summary(p)["counts_consistent"]
+    p.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="test_one"><failure/></testcase></testsuite>',encoding="utf-8")
+    assert not read_test_summary(p)["counts_consistent"]
+
+
+def test_candidate_snapshot_pinned_and_never_advances_current(tmp_path):
+    from AI_REVIEW_SYNC import publish_candidate_snapshot,publish_test_result
+    from workspace_media_audit import release_integrity
+    ctx=context(tmp_path)
+    def git(*args):
+        subprocess.run(["git","-C",str(ctx.source),*args],check=True,capture_output=True)
+    git("init","-q")
+    git("config","user.email","test@example.invalid")
+    git("config","user.name","Unit Test")
+    git("config","core.autocrlf","false")
+    (ctx.source/"PROJECT_MEMORY").mkdir()
+    (ctx.source/"PROJECT_MEMORY"/"MEGA08_FIX01D1_REVIEW_RESOLUTION.md").write_bytes(b"review candidate\n")
+    (ctx.source/"one.py").write_bytes(b"x=1\n")
+    git("add",".");git("commit","-qm","fixture")
+    ctx.commit=r.commit_at(ctx.source)
+    checkout=ctx.workspace/"07. BACKUPS"/"MAIN_UPDATES"/"run1"/"candidate"
+    checkout.parent.mkdir(parents=True)
+    git("worktree","add","--detach",str(checkout),ctx.commit)
+    current=ctx.root/"08. CURRENT_STATUS"/"CURRENT.json"
+    ctx.write(current,{"commit":"b"*40})
+    before=current.read_bytes()
+    data,_=release_integrity(checkout,ctx.commit)
+    sha=checkout.parent/"SHA256SUMS_COMMITTED_SOURCE.txt"
+    sha.write_bytes(data)
+    for suite in ("TARGETED","FULL","GATEWAY"):
+        xml=checkout.parent/(suite.lower()+"-junit.xml")
+        xml.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="test_one"/></testsuite>',encoding="utf-8")
+        publish_test_result(ctx,suite,0,read_test_summary(xml))
+    result=publish_candidate_snapshot(ctx,checkout,checkout.parent)
+    assert result["state"]=="CANDIDATE_EVIDENCE_ONLY"
+    assert result["integrity"]["tracked_files"]==2
+    assert result["suites"]["FULL"]["counts_consistent"]
+    assert current.read_bytes()==before
+    assert (ctx.root/"07. RESOLUTION"/ctx.commit/"RESOLUTION_LEDGER.md").is_file()
+    assert not (ctx.root/"05. GPT_HANDOFF"/"LATEST_HANDOFF.md").exists()
+    sha.write_bytes(b"tampered")
+    with pytest.raises(ValueError,match="MANIFEST_MISMATCH"):
+        publish_candidate_snapshot(ctx,checkout,checkout.parent)
+    assert current.read_bytes()==before

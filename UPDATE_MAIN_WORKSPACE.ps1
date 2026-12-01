@@ -45,7 +45,7 @@ function Assert-Ancestor([string]$Old,[string]$New) {
 }
 function Test-CompleteJUnit([string]$JUnit,[int]$Minimum) {
     # Exit code zero alone is insufficient for an all-PASS claim.
-    & $Py -c "import sys,json; from AI_REVIEW_SYNC import test_summary; r=test_summary(sys.argv[1]); print('JUNIT COUNTS:',json.dumps({k:r.get(k) for k in ('state','tests','failures','errors','skipped')})); sys.exit(0 if r.get('state')=='PARSED' and r.get('tests',0)>=int(sys.argv[2]) and all(r.get(k)==0 for k in ('failures','errors','skipped')) else 1)" $JUnit $Minimum | Out-Host
+    & $Py -c "import sys,json; from AI_REVIEW_SYNC import test_summary; r=test_summary(sys.argv[1]); print('JUNIT COUNTS:',json.dumps({k:r.get(k) for k in ('state','tests','failures','errors','skipped','counts_consistent')})); sys.exit(0 if r.get('state')=='PARSED' and r.get('counts_consistent') is True and r.get('tests',0)>=int(sys.argv[2]) and all(r.get(k)==0 for k in ('failures','errors','skipped')) else 1)" $JUnit $Minimum | Out-Host
     return ($LASTEXITCODE -eq 0)
 }
 function Invoke-OfflineChecks {
@@ -109,14 +109,14 @@ function Invoke-OfflineChecks {
             $TargetExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit)) { $Failures += 'REVIEW_TARGETED' }
             if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 82)) { $Failures += 'TARGETED_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 116)) { $Failures += 'TARGETED_INCOMPLETE' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             $FullXml = Join-Path $Run 'full-junit.xml'
             & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1426)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1439)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
@@ -145,6 +145,11 @@ function Invoke-OfflineChecks {
                 elseif ($VerifyOnly -and !(Test-CompleteJUnit $GatewayXml 57)) { $Failures += 'GATEWAY_INCOMPLETE' }
             }
             if (@(Git-Run status --porcelain --untracked-files=no).Count) { $Failures += 'TRACKED_TEST_SOURCE_DIRTY' }
+            if ($VerifyOnly -and $ReviewEnabled) {
+                Write-Host '===== PINNED CANDIDATE REVIEW SNAPSHOT =====' -ForegroundColor Cyan
+                & $Py (Join-Path $TestRoot 'AI_REVIEW_SYNC.py') --candidate-snapshot --workspace-source $Root --expected-commit $Commit
+                if ($LASTEXITCODE -ne 0) { $Failures += 'REVIEW_CANDIDATE_SNAPSHOT' }
+            }
             if ($Failures.Count) { throw ('OFFLINE REGRESSION FAILED OR INCOMPLETE: ' + ($Failures -join ', ')) }
         } finally {
             foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }

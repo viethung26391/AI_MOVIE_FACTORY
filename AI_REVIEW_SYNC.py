@@ -42,7 +42,17 @@ def test_summary(path):
         if typ in {"AssertionError","ValueError","TypeError","RuntimeError","TimeoutError","PermissionError","OSError"}:
             entry["error_type"]=typ
         failed.append(entry)
-    return {"state":"PARSED",**sums,"failed_tests":failed[:100]}
+    # Independently count real testcase nodes; reject incomplete or inflated
+    # summary attributes at the release gate. Legacy readers retain sums.
+    cases=list(root.iter("testcase"))
+    observed={"tests":len(cases),"failures":sum(c.find("failure") is not None for c in cases),
+              "errors":sum(c.find("error") is not None for c in cases),
+              "skipped":sum(c.find("skipped") is not None for c in cases)}
+    consistent=(all(re.fullmatch(r"[0-9]+",s.get(k,"")) for s in suites
+                    for k in ("tests","failures","errors","skipped"))
+                and observed==sums
+                and all(sum(c.find(k) is not None for k in ("failure","error","skipped"))<=1 for c in cases))
+    return {"state":"PARSED",**sums,"counts_consistent":consistent,"failed_tests":failed[:100]}
 
 def publish_test_result(review, suite, exit_code, result):
     """Keep each suite pinned to its own observed source commit.
@@ -164,6 +174,57 @@ def publish_resolution(review):
     review.write_bytes(review.root/"07. RESOLUTION"/"RESOLUTION_LEDGER.md",(prefix+body).encode("utf-8"))
     review.write_bytes(review.root/"05. GPT_HANDOFF"/"LATEST_HANDOFF.md",(prefix+body+"\nRead matching TEST_RESULTS before accepting; Windows and live state are separate.\n").encode("utf-8"))
 
+def publish_candidate_snapshot(review, checkout, run_dir):
+    """Exact candidate evidence for independent review, never advance CURRENT.
+
+    The verifier itself owns the acceptance decision. This projection publishes
+    neither a production release approval nor live results.
+    """
+    validate_test_source(review, review.commit, checkout)
+    run_dir=Path(run_dir).resolve()
+    if run_dir!=Path(checkout).resolve().parent:
+        raise ValueError("REVIEW_VERIFICATION_LOCATION_INVALID")
+    from app.ai_review_sync import digest, source_text
+    result={}
+    for suite in ("TARGETED","FULL","GATEWAY"):
+        p=review.safe_path(review.root/"04. TEST_RESULTS"/review.commit/(suite+".json"))
+        if not p.is_file():raise ValueError("REVIEW_CANDIDATE_SUITE_MISSING: "+suite)
+        value=json.loads(p.read_text(encoding="utf-8"))
+        local=run_dir/(suite.lower()+"-junit.xml")
+        if local.resolve()!=local:raise ValueError("REVIEW_TEST_RESULT_REPARSE")
+        parsed=test_summary(local)
+        if (value.get("commit")!=review.commit or value.get("suite")!=suite or
+            any(value.get(k)!=v for k,v in parsed.items())):
+            raise ValueError("REVIEW_CANDIDATE_SUITE_MISMATCH: "+suite)
+        result[suite]={"state":parsed.get("state"),"exit_code":value.get("exit_code"),
+                       **{k:parsed.get(k) for k in ("tests","failures","errors","skipped","counts_consistent")}}
+    sha=run_dir/"SHA256SUMS_COMMITTED_SOURCE.txt"
+    if sha.resolve()!=sha or not sha.is_file() or sha.stat().st_size>10_000_000:
+        raise ValueError("REVIEW_INTEGRITY_MANIFEST_MISSING")
+    data=sha.read_bytes()
+    # Recompute from pinned, clean candidate checkout before publishing.
+    from workspace_media_audit import release_integrity
+    expected, integrity=release_integrity(checkout,review.commit)
+    if expected!=data:raise ValueError("REVIEW_INTEGRITY_MANIFEST_MISMATCH")
+    manifest=publish_source(review)
+    ledger_name="PROJECT_MEMORY/MEGA08_FIX01D1_REVIEW_RESOLUTION.md"
+    raw=git(review.source,"show",review.commit+":"+ledger_name)
+    body,reason=source_text(raw)
+    if reason:raise ValueError("REVIEW_RESOLUTION_NOT_SAFE")
+    dest=review.root/"07. RESOLUTION"/review.commit
+    review.write_bytes(dest/"RESOLUTION_LEDGER.md",("Observed candidate: "+review.commit+"\n\n"+body).encode("utf-8"))
+    # New candidate-only handoff. Never overwrite production CURRENT or latest
+    # production handoff. Source manifest remains privacy-filtered.
+    payload={"schema":SCHEMA,"commit":review.commit,"state":"CANDIDATE_EVIDENCE_ONLY",
+             "integrity":integrity,"integrity_manifest_sha256":digest(data),
+             "source_published":manifest["published"],"source_excluded":manifest["excluded"],
+             "source_manifest":"SOURCE_MANIFEST_"+review.commit+".json",
+             "suites":result,"deployment":"NOT_VERIFIED_BY_THIS_REPORT",
+             "live_acceptance":"NOT_VERIFIED_BY_THIS_REPORT"}
+    review.write(review.root/"08. CURRENT_STATUS"/("CANDIDATE_"+review.commit+".json"),payload)
+    return payload
+
+
 def enable(review):
     marker=review.workspace/"02. DATA"/"ai_review_enabled.json"
     if marker.resolve()!=marker:
@@ -182,6 +243,7 @@ def main():
     action=p.add_mutually_exclusive_group(required=True)
     action.add_argument("--publish",action="store_true")
     action.add_argument("--collect",action="store_true")
+    action.add_argument("--candidate-snapshot",action="store_true")
     action.add_argument("--test-result",choices=("TARGETED","FULL","GATEWAY"))
     p.add_argument("--junit")
     p.add_argument("--exit-code",type=int)
@@ -190,11 +252,16 @@ def main():
     a=p.parse_args()
     checkout=None
     if a.workspace_source:
-        if not a.test_result:raise ValueError("REVIEW_VERIFICATION_TEST_ONLY")
+        if not (a.test_result or a.candidate_snapshot):raise ValueError("REVIEW_VERIFICATION_TEST_ONLY")
         checkout=verification_checkout(a.workspace_source,Path(__file__).resolve().parent,a.expected_commit)
         review,roots=root_review(a.workspace_source,a.expected_commit,test_only=True)
     else:
+        if a.candidate_snapshot:raise ValueError("REVIEW_VERIFICATION_CHECKOUT_REQUIRED")
         review,roots=root_review(test_only=bool(a.test_result))
+    if a.candidate_snapshot:
+        payload=publish_candidate_snapshot(review,checkout,checkout.parent)
+        print("AI_REVIEW_CANDIDATE_SNAPSHOT_WRITTEN",payload["commit"],payload["source_published"])
+        return
     if a.test_result:
         if a.exit_code is None or not a.junit:raise ValueError("TEST_RESULT_ARGUMENTS_REQUIRED")
         validate_test_source(review, a.expected_commit, checkout)

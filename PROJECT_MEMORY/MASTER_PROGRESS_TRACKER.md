@@ -45,3 +45,6 @@ PARTIAL foundation; new hard Claude DIALOGUE ONLY scope and proactive complement
 
 ## MEGA10 P1 progress (01/12/2026)
 - Implementation branch still isolated from main. G02 / REV-04: source-level model install/cache and build output routing, verified original Muse installation selection. G13/G19: default ASR model discovery recognizes managed install, prefers complete known default to partial old default, preserves explicit custom model. Added 7 fixture/mocked test cases across existing suites, pending Windows. No real install/build/gateway migration or production test. Other G02/REV-04 gaps (schema upgrades, independent gateway internals, complete write-site audit), remaining 16-group queue and ZA01–ZA08 remain open. See MEGA10_UNIFIED_INTELLIGENCE_ACCEPTANCE.md. Do not upgrade acceptance status until tests actually run.
+
+## MEGA10 Batch A — P1 + partial P2
+G02/G19 setup and ASR, G28 commit-pinned review snapshot and JUnit consistency: CODE / Windows verification pending. No completed count increase. Verify together using one existing UPDATE_MAIN_WORKSPACE.ps1 -VerifyOnly -EnableAIReview run. Remaining REV and 16-group acceptance, provider entitlement/budget guards, live A–Z are open.
