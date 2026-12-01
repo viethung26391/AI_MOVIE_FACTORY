@@ -52,6 +52,19 @@ def one(folder,router):
         row.update(state='UNKNOWN',semantic_state='RECEIPT_CONFLICT');return row
     row.update(state=s['state'],account_id=safe_id(s.get('account_id')),stage=safe_id(s.get('stage')),
                updated_at=p.stat().st_mtime)
+    # Expose the recovery boundary, not raw exceptions or credentials.
+    # Missing boolean observations are unknown, never False by default.
+    for key in ('send_boundary','safe_retry','cleanup_pending'):
+        row[key]=s.get(key) if type(s.get(key)) is bool else None
+    row['error_recorded']=bool(s.get('error'))
+    row['native_error_recorded']=bool(s.get('native_error'))
+    src=s.get('response_source')
+    row['response_source']=src if src in ('BROWSER_DOWNLOAD','DIRECT_LINK','CHAT_JSON','CHAT_REFUSAL','CHAT_REVIEW') else None
+    row['output_hash_recorded']=isinstance(s.get('output_sha256'),str) and bool(HEX.fullmatch(s['output_sha256']))
+    if row['state']=='UNKNOWN':
+        row['recovery_status']='GET_ONLY_NO_RESEND'
+        if row['send_boundary'] is True and row['safe_retry'] is False:
+            row['recovery_status']='POST_SEND_UNRESOLVED_NO_RESEND'
     # Only bounded operational metadata; no prompt, raw error or credential.
     attempt=s.get('attempt')
     if type(attempt) is int and 1<=attempt<=3:row['attempt']=attempt

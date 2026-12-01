@@ -77,3 +77,26 @@ def test_conversation_claims_visible_without_content(tmp_path):
     s=link.load(folder/'status.json');s.update(conversation_policy_version=VERSION,conversation_turns=[turn]);link.save(folder/'status.json',s)
     r,_=text_monitor_rows(tmp_path,'P',[])
     assert '1/2 (claim)' in r[0]['status'] and 'Vietnamese' not in str(r)
+
+
+def test_unknown_receive_shows_recovery_boundary_not_raw_errors(tmp_path):
+    folder,q=fixture(tmp_path,state='UNKNOWN')
+    p=folder/'status.json';status=link.load(p)
+    status.update(stage='NATIVE_ARTIFACT_RECEIVE',send_boundary=True,safe_retry=False,
+                  cleanup_pending=False,response_source=None,error='PRIVATE_ERROR',
+                  native_error='PRIVATE_NATIVE_ERROR',attempt=1)
+    link.save(p,status);before=p.read_bytes()
+    row=rows(tmp_path,'P')[0]
+    assert row['recovery_status']=='POST_SEND_UNRESOLVED_NO_RESEND'
+    assert row['send_boundary'] is True and row['safe_retry'] is False
+    assert row['cleanup_pending'] is False and row['response_source'] is None
+    assert row['error_recorded'] and row['native_error_recorded']
+    assert not row['output_hash_recorded'] and 'PRIVATE_' not in str(row)
+    assert p.read_bytes()==before
+
+
+def test_missing_boundary_not_assumed_pre_send(tmp_path):
+    folder,q=fixture(tmp_path,state='UNKNOWN')
+    row=rows(tmp_path,'P')[0]
+    assert row['recovery_status']=='GET_ONLY_NO_RESEND'
+    assert row['send_boundary'] is None and row['safe_retry'] is None
