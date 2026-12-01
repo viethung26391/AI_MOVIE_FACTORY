@@ -126,3 +126,23 @@ def test_successor_live_and_get_only_reuse(tmp_path):
     assert r['state']=='SAME_THREAD_FACTS_AND_RESULT_PASS'
     assert s.live_probe(c,tmp_path,generation='BOUNDARY_FIX')==r
     assert sum(m=='POST' for m,p in c.calls)==1
+
+
+def test_terminal_diagnostic_no_raw_response_or_secret(tmp_path):
+    c=Client(kind='unknown')
+    s.live_probe(c,tmp_path,allow_new=True)
+    r=link.load(tmp_path/'terminal_diagnostic.json')
+    assert r['state']=='UNKNOWN' and r['send_boundary'] is True
+    assert r['safe_retry'] is False and r['followup_claims']==0
+    assert 'text' not in r and 'prompt' not in r and 'native_artifact' not in r
+
+
+def test_terminal_diagnostic_malformed_details_are_bounded():
+    c=Client(kind='unknown')
+    q=s.probe_request()
+    c._request('POST','/v1/hf16/text/jobs',json=q)
+    r=c._request('GET','/v1/hf16/text/jobs/'+q['id'])
+    r.update(error='raw secret with spaces',error_detail={'frames':[None,{'module':'engine.py','function':'ensure_page','line':874,'raw':'secret'}],'file':'C:\\private\\secret'})
+    d=s.terminal_diagnostic(q,r)
+    assert d['error'] is None and d['error_detail']['file'] is None
+    assert d['frames']==[{'module':'engine.py','function':'ensure_page','line':874}]

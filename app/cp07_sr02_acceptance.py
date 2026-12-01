@@ -76,6 +76,33 @@ def fresh_caps(client):
          and c.get('inline_json_receipt_v1') is True,'SR02_GATEWAY_CAPABILITY_REQUIRED')
     return c
 
+def terminal_diagnostic(req,r):
+    """Bounded authenticated receipt summary. Never exports prompt, text or secrets."""
+    import re
+    verify_identity(req,r)
+    def safe(v):
+        return v if isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,120}',v) else None
+    out={k:safe(r.get(k)) for k in ('id','state','stage','error','native_error','account_id','response_source','review_reason')}
+    for k in ('send_boundary','safe_retry','cleanup_pending'):
+        out[k]=r.get(k) if type(r.get(k)) is bool else None
+    out['attempt']=r.get('attempt') if type(r.get('attempt')) is int and 1<=r['attempt']<=3 else None
+    out['result_present']=bool(r.get('native_artifact'))
+    out['review_present']=bool(r.get('native_review'))
+    turns=r.get('conversation_turns',[])
+    out['followup_claims']=len(turns) if isinstance(turns,list) and len(turns)<=2 else None
+    d=r.get('error_detail')
+    if not isinstance(d,dict):d={}
+    out['error_detail']={k:safe(d.get(k)) for k in ('type','stage','file')}
+    for k in ('winerror','errno'):
+        out['error_detail'][k]=d.get(k) if type(d.get(k)) is int else None
+    frames=d.get('frames')
+    if not isinstance(frames,list):frames=[]
+    out['frames']=[{'module':safe(x.get('module')),'function':safe(x.get('function')),
+                    'line':x.get('line') if type(x.get('line')) is int else None}
+                   for x in frames[-8:] if isinstance(x,dict)]
+    return out
+
+
 def live_probe(client,folder,*,allow_new=False,allow_pre_send_recovery=False,generation='ORIGINAL',
                clock=time.monotonic,sleep=time.sleep):
     folder=Path(folder).absolute()
@@ -103,6 +130,10 @@ def live_probe(client,folder,*,allow_new=False,allow_pre_send_recovery=False,gen
         while clock()<deadline:
             r=client._request('GET',path,timeout=15)
             verify_identity(req,r)
+            if r.get('state') in ('COMPLETED','FAILED','UNKNOWN'):
+                # Keep the cause even if later semantic verification raises.
+                link.save(folder/'terminal_diagnostic.json',terminal_diagnostic(req,r))
+                print('SR02 TERMINAL DIAGNOSTIC',json.dumps(terminal_diagnostic(req,r),ensure_ascii=True),flush=True)
             turns=turn_summary(req,r)
             if history.exists():
                 prior=link.load(history)
