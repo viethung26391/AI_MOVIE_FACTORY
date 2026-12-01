@@ -26,7 +26,10 @@
 - [ ] ZA03 — Flow image-only zero-credit, reference/upscale capability; Pre-send entitlement/credit/capability, video denial, Muse fallback, actual image QC.
 - [ ] ZA04 — Optional Claude, zero default, budget and Lean Envelope; 0 budget zero request; concurrent cap and quota failover; preservation of locks.
 - [ ] ZA05 — Task-aware preference + nine modes + no duplicates; 9-mode matrix, every send path, receipt UNKNOWN/REFUSED and failover.
-- [ ] ZA06 — Four input, one-click A–Z; Real MP4 from four inputs, no manual intermediate actions within granted authority; resume.
+- [ ] ZA06 — Existing-input one-click A–Z; four-input preset advisory only; Real MP4 from existing supported input modes, input parity, no manual intermediate actions within granted authority; resume.
 - [ ] ZA07 — Monitor and credit dashboard; No fake data, correct provider/account/task/Scene/Shot and receipt-linked projections.
 - [ ] ZA08 — Complete regression, cost-negative tests, Windows and live acceptance; All explicit spec acceptance gates; exact commit evidence.
 See [MASTER_PROGRESS_TRACKER.md](MASTER_PROGRESS_TRACKER.md). Prior 16-group assignment remains in force.
+
+## 01/12/2026 — User clarification: preserve existing input contract
+The Gemini four-input suggestion is advisory only, not an approved default, replacement, or restriction. Retain all existing input fields, modes, options and CP08 multi-source requirements (idea, story/novel, documents, existing script, video/film, images/comic, audio, mixed sources), advanced/manual controls and flexible duration policies. AI may propose only unspecified parameters within existing user-authorized scope. One-click automation remains a goal using the full existing input contract. A separate simplified four-input preset is an optional design proposal, not approved implementation; do not implement or make it default unless explicitly approved later. ZA06 acceptance is full existing-input parity and authorized A–Z execution, not four compulsory fields. All other approved zero-extra-credit requirements and existing acceptance priorities remain unchanged.
