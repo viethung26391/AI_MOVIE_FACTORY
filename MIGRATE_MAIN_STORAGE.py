@@ -1,0 +1,436 @@
+"""MEGA08 FIX01. Transactional local Windows directory layout.
+
+No secret export, no gateway restart, no forced Git cleanup. Original account
+home and installed runtimes are stable anchors, exposed by directory junctions.
+Only classified data directories are relocated. Cross-volume originals are
+retained until live acceptance, not deleted to make disk-usage numbers look good.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from contextlib import closing
+from filelock import FileLock
+from app.workspace_paths import make_junction, same_path, read_layout, layout_file, SCHEMA
+
+FOLDERS = ("02. DATA", "03. MEDIA", "04. OUTPUTS", "05. GATEWAYS",
+           "06. RUNTIME", "07. BACKUPS", "08. LOGS", "99. old")
+REPARSE = 0x400
+ENCRYPTED = 0x4000
+
+def exists(p):
+    return os.path.lexists(p)
+
+def reparse(p):
+    s = Path(p).lstat()
+    return stat.S_ISLNK(s.st_mode) or bool(getattr(s, "st_file_attributes", 0) & REPARSE)
+
+def digest(p):
+    h = hashlib.sha256()
+    with Path(p).open("rb") as f:
+        for block in iter(lambda: f.read(1024*1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+def snapshot(root):
+    """Reject unexpected reparse points, EFS and nonregular files; hash all files."""
+    root = Path(root)
+    if not root.is_dir() or reparse(root):
+        raise ValueError("UNSAFE_TREE_ROOT: " + str(root))
+    dirs, files = set(), {}
+    def onerror(e):
+        raise e
+    for base, children, names in os.walk(root, followlinks=False, onerror=onerror):
+        base = Path(base)
+        for name in children + names:
+            p = base / name
+            s = p.lstat()
+            if reparse(p) or getattr(s, "st_file_attributes", 0) & ENCRYPTED:
+                raise ValueError("REPARSE_OR_EFS_REVIEW_REQUIRED: " + str(p))
+            rel = p.relative_to(root).as_posix()
+            if name in children:
+                if not stat.S_ISDIR(s.st_mode):
+                    raise ValueError("UNEXPECTED_DIRECTORY_TYPE")
+                dirs.add(rel)
+            else:
+                if not stat.S_ISREG(s.st_mode):
+                    raise ValueError("UNEXPECTED_FILE_TYPE")
+                files[rel] = (s.st_size, digest(p))
+    return {"dirs": sorted(dirs), "files": files}
+
+def verify_paths(root, snap):
+    """Verify old paths through compatibility junctions, without walking links."""
+    root = Path(root)
+    for rel in snap["dirs"]:
+        if not (root / rel).is_dir():
+            raise ValueError("DIRECTORY_MISSING_AFTER_MOVE")
+    for rel, (size, sha) in snap["files"].items():
+        p = root / rel
+        if not p.is_file() or p.stat().st_size != size or digest(p) != sha:
+            raise ValueError("FILE_HASH_MISMATCH_AFTER_MOVE")
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    with temp.open("x", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.STDOUT).decode("utf-8", "replace").strip()
+
+def cross_copy(src, dst, snap):
+    """NTFS security-aware copy; never delete the source after a cross-volume copy."""
+    needed = sum(size for size, _ in snap["files"].values())
+    if shutil.disk_usage(dst.parent).free < needed + 64 * 1024 * 1024:
+        raise OSError("INSUFFICIENT_FREE_SPACE")
+    dst.mkdir()
+    # Restrict target root before copying any data; verify root DACL after copy.
+    env = dict(os.environ, HUNGPV_COPY_SRC=str(src), HUNGPV_COPY_DST=str(dst))
+    ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+    subprocess.run(ps + ["$ErrorActionPreference='Stop'; Set-Acl -LiteralPath $env:HUNGPV_COPY_DST -AclObject (Get-Acl -LiteralPath $env:HUNGPV_COPY_SRC)"],
+                   env=env, check=True, capture_output=True)
+    r = subprocess.run(["robocopy.exe", str(src), str(dst), "/E", "/COPY:DATS",
+                        "/DCOPY:DAT", "/SECFIX", "/XJ", "/R:1", "/W:1",
+                        "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], capture_output=True)
+    if not 0 <= r.returncode < 8:
+        raise OSError("ROBOCOPY_FAILED_" + str(r.returncode))
+    subprocess.run(ps + ["$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:HUNGPV_COPY_SRC; $b=Get-Acl -LiteralPath $env:HUNGPV_COPY_DST; if($a.Sddl -ne $b.Sddl){throw 'ROOT_ACL_MISMATCH'}"],
+                   env=env, check=True, capture_output=True)
+    if snapshot(dst) != snap or snapshot(src) != snap:
+        raise ValueError("CROSS_VOLUME_COPY_HASH_MISMATCH")
+
+def remove_verified_link(link, target):
+    if not Path(link).is_junction() or not same_path(link, target):
+        raise ValueError("ROLLBACK_LINK_MISMATCH")
+    # On Windows rmdir on an actual directory junction removes the link only.
+    os.rmdir(link)
+
+class Transaction:
+    def __init__(self, journal):
+        self.journal = Path(journal)
+        self.stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+        self.data = {"schema": 1, "state": "IN_PROGRESS", "stamp": self.stamp,
+                     "operations": [], "retained": [], "worktrees": []}
+        self.flush()
+    def flush(self):
+        atomic_json(self.journal, self.data)
+    def record(self, op):
+        self.data["operations"].append(op)
+        self.flush()
+        return op
+    def retain(self, what, reason):
+        self.data["retained"].append({"path": str(what), "reason": reason})
+        self.flush()
+    def alias(self, link, target):
+        link, target = Path(link), Path(target)
+        if exists(link):
+            if link.is_junction() and same_path(link, target):
+                return
+            raise FileExistsError("LAYOUT_DESTINATION_EXISTS: " + str(link))
+        op = self.record({"kind": "alias", "link": str(link), "target": str(target), "state": "INTENT"})
+        try:
+            make_junction(link, target)
+            op["state"] = "DONE"
+            self.flush()
+        except Exception:
+            if exists(link) and link.is_junction() and same_path(link, target):
+                remove_verified_link(link, target)
+            op["state"] = "FAILED"
+            self.flush()
+            raise
+    def relocate(self, src, dst, *, allow_retained=False):
+        src, dst = Path(src), Path(dst)
+        if exists(dst):
+            raise FileExistsError("LAYOUT_DESTINATION_EXISTS: " + str(dst))
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not exists(src):
+            dst.mkdir()
+            self.alias(src, dst)
+            return
+        if not src.is_dir():
+            raise ValueError("NOT_A_DIRECTORY: " + str(src))
+        # Do not traverse or relocate an unknown existing junction.
+        try:
+            snap = snapshot(src)
+        except ValueError:
+            if not allow_retained:
+                raise
+            self.alias(dst, src)
+            self.retain(src, "REPARSE_OR_EFS: retained physical location")
+            return
+        same_volume = src.stat().st_dev == dst.parent.stat().st_dev
+        backup = src.with_name(src.name + "_PRE_LAYOUT_" + self.stamp) if not same_volume else None
+        if backup and exists(backup):
+            raise FileExistsError("BACKUP_EXISTS")
+        op = self.record({"kind": "move", "src": str(src), "dst": str(dst),
+                          "backup": str(backup) if backup else None,
+                          "files": len(snap["files"]), "state": "INTENT"})
+        try:
+            if same_volume:
+                os.rename(src, dst)
+            else:
+                cross_copy(src, dst, snap)
+                os.rename(src, backup)
+            op["state"] = "MOVED"
+            self.flush()
+            make_junction(src, dst)
+            verify_paths(src, snap)
+            op["state"] = "DONE"
+            self.flush()
+        except Exception:
+            # The original or its verified backup remains intact. Do not delete copies.
+            try:
+                self.undo(op)
+                op["state"] = "ROLLED_BACK"
+            except Exception:
+                op["state"] = "MANUAL_REVIEW"
+            self.flush()
+            raise
+    def undo(self, op):
+        if op["kind"] == "alias":
+            link, target = Path(op["link"]), Path(op["target"])
+            if exists(link):
+                remove_verified_link(link, target)
+            return
+        src, dst = Path(op["src"]), Path(op["dst"])
+        backup = Path(op["backup"]) if op["backup"] else None
+        if exists(src) and src.is_junction():
+            remove_verified_link(src, dst)
+        if backup:
+            if exists(backup):
+                if exists(src):
+                    raise ValueError("ROLLBACK_SOURCE_ALREADY_EXISTS")
+                os.rename(backup, src)
+            elif not exists(src):
+                raise ValueError("ROLLBACK_ORIGINAL_NOT_FOUND")
+            if exists(dst):
+                # Preserve verified or partial copies for explicit review.
+                os.rename(dst, dst.with_name(dst.name + "_RETAINED_" + self.stamp))
+        else:
+            if not exists(src) and exists(dst):
+                os.rename(dst, src)
+            elif not exists(src):
+                raise ValueError("ROLLBACK_SOURCE_NOT_FOUND")
+    def rollback(self):
+        for op in reversed(self.data["operations"]):
+            if op["state"] != "DONE":
+                continue
+            try:
+                self.undo(op)
+                op["state"] = "ROLLED_BACK"
+            except Exception:
+                op["state"] = "MANUAL_REVIEW"
+            self.flush()
+        self.data["state"] = ("MANUAL_REVIEW" if any(x["state"] in ("INTENT","MOVED","MANUAL_REVIEW") for x in self.data["operations"])
+                              else "ROLLED_BACK")
+        self.flush()
+
+def db_check(home):
+    p = Path(home) / "studio.db"
+    if not p.is_file():
+        raise FileNotFoundError("STUDIO_DB_MISSING: " + str(home))
+    with closing(sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("SQLITE_QUICK_CHECK_FAILED")
+        # Count only known tables, never read/export account credentials.
+        tables = {x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        counts = {t: db.execute("SELECT count(*) FROM " + t).fetchone()[0]
+                  for t in ("projects", "muse_accounts", "muse_login_profiles", "asset_library", "muse_jobs") if t in tables}
+    return {"sha256": digest(p), "counts": counts}
+
+def check_studios_closed(homes):
+    for home in homes:
+        with FileLock(str(Path(home) / "studio_instance.lock"), timeout=0):
+            pass
+
+def check_launch_processes(root):
+    # No killing, no stopping GPT (OAuth sessions can be RAM-only).
+    # This catches known Python launchers in addition to both Studio file locks.
+    ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+          "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process | "
+          "Where-Object {$_.Name -match '^python(w)?(3[.0-9]*)?[.]exe$' -and "
+          "$_.CommandLine -match '(?i)(launch[.]py|app[.]ui)'} | "
+          "Select-Object -ExpandProperty ProcessId"]
+    r = subprocess.run(ps, check=True, capture_output=True, text=True)
+    if r.stdout.strip():
+        raise ValueError("CLOSE_STUDIO_WINDOWS_BEFORE_MIGRATION")
+
+def archive_test(root, parent, tx):
+    worktree = parent / "CP07_GPT_FIX01_TEST_02"
+    if not exists(worktree):
+        return
+    try:
+        head = git(worktree, "rev-parse", "HEAD")
+        common = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        if not same_path(common, root / ".git"):
+            raise ValueError("NOT_A_REGISTERED_SHARED_WORKTREE")
+        entries = git(worktree, "status", "--porcelain", "--untracked-files=all", "--ignored")
+        ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"],
+                                  capture_output=True).returncode == 0
+        # A pristine, fully integrated checkout can be recreated from main.
+        if not entries and ancestor:
+            git(root, "worktree", "remove", str(worktree))
+            action, target = "REMOVED_PRISTINE_INTEGRATED_WORKTREE", None
+        else:
+            target = parent / "99. old" / (worktree.name + "_" + tx.stamp)
+            git(root, "worktree", "move", str(worktree), str(target))
+            action = "ARCHIVED_WITH_ALL_LOCAL_FILES"
+        tx.data["worktrees"].append({"source": str(worktree), "head": head,
+                                    "action": action, "target": str(target) if target else None})
+    except Exception as e:
+        # No force, no rm -rf, no deletion of ignored files or unverified worktrees.
+        tx.data["worktrees"].append({"source": str(worktree), "action": "REVIEW_REQUIRED",
+                                    "reason": type(e).__name__})
+    tx.flush()
+
+def migrate(root):
+    root = Path(root).resolve()
+    parent = root.parent
+    if os.name != "nt":
+        raise OSError("WINDOWS_REQUIRED")
+    if root.name != "01. Muse Video" or not (root / ".git").is_dir():
+        raise ValueError("MAIN_SOURCE_REQUIRED")
+    if git(root, "branch", "--show-current") != "main" or git(root, "status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("CLEAN_MAIN_REQUIRED")
+    original = Path.home() / "Documents" / "HungPV_AI_Movie_Studio_R1"
+    live = parent / "CP07_LIVE_FILM_01_DATA"
+    homes = {"ORIGINAL": original}
+    if (live / "studio.db").is_file():
+        homes["LIVE_FILM"] = live
+    if not (original / "gateway" / "muse2api" / ".env").is_file():
+        raise ValueError("EXISTING_MUSE_CONFIG_REQUIRED")
+    manifest = layout_file(root)
+    journal = parent / "07. BACKUPS" / "workspace_migration_journal.json"
+    if manifest.is_file():
+        read_layout(root)
+        print("LAYOUT_ALREADY_READY; no duplicate copies created")
+        return
+    if journal.is_file():
+        previous = json.loads(journal.read_text(encoding="utf-8"))
+        if previous.get("state") != "ROLLED_BACK":
+            raise ValueError("EXISTING_MIGRATION_JOURNAL_REVIEW_REQUIRED")
+        # Preserve previous journal evidence.
+        os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
+    check_launch_processes(root)
+    check_studios_closed(homes.values())
+    before = {name: db_check(home) for name, home in homes.items()}
+    for name in FOLDERS:
+        p = parent / name
+        p.mkdir(exist_ok=True)
+        if not p.is_dir() or reparse(p):
+            raise ValueError("CANONICAL_ROOT_MUST_BE_REAL_DIRECTORY")
+    tx = Transaction(journal)
+    tx.data["source_head"] = git(root, "rev-parse", "HEAD")
+    tx.data["db_before"] = before
+    tx.flush()
+    profiles = {}
+    try:
+        # Original C: home includes the live account anchor. Leave DB and
+        # auth there, map its namespace without moving any gateway process.
+        tx.alias(parent / "02. DATA" / "ORIGINAL", original)
+        tx.retain(original, "ACCOUNT_AND_DATABASE_ANCHOR; no auth/runtime migration")
+        if "LIVE_FILM" in homes:
+            tx.relocate(live, parent / "02. DATA" / "LIVE_FILM", allow_retained=True)
+        for name, home in homes.items():
+            media = parent / "03. MEDIA" / name
+            tx.relocate(home / "media", media, allow_retained=True)
+            out = parent / "04. OUTPUTS" / name
+            out.mkdir(exist_ok=True)
+            r8 = home / "r8"
+            if r8.is_dir() and not reparse(r8):
+                for p in sorted(r8.iterdir()):
+                    if p.is_dir() and not reparse(p) and (p / "films").is_dir():
+                        tx.relocate(p / "films", out / p.name, allow_retained=True)
+            elif exists(r8):
+                tx.retain(r8, "R8_REPARSE_REVIEW_REQUIRED")
+            # Existing diagnostics have resolved containment checks. Map
+            # them rather than breaking evidence verification.
+            diag = home / "diagnostics"
+            diag.mkdir(exist_ok=True)
+            tx.alias(parent / "08. LOGS" / name, diag)
+            backups = home / "backups"
+            backups.mkdir(exist_ok=True)
+            if name == "ORIGINAL":
+                tx.alias(parent / "07. BACKUPS" / name, backups)
+            else:
+                tx.relocate(backups, parent / "07. BACKUPS" / name, allow_retained=True)
+            profiles[name] = {"legacy": str(home), "data": str(parent / "02. DATA" / name),
+                              "media": str(media), "outputs": str(out),
+                              "backups": str(parent / "07. BACKUPS" / name),
+                              "diagnostics": str(parent / "08. LOGS" / name)}
+        old_backup = parent / "02. AI_MOVIE_FACTORY_DATA"
+        if old_backup.is_dir():
+            tx.relocate(old_backup, parent / "07. BACKUPS" / "MEGA08_PHASE1", allow_retained=True)
+        # Keep installed programs, venvs, secrets and live process state at
+        # their existing physical paths. The canonical tree is a namespace.
+        links = {
+            "05. GATEWAYS/GPT2API_SOURCE": root / "gateway_gpt2api",
+            "05. GATEWAYS/MUSE2API": original / "gateway",
+            "05. GATEWAYS/GPT2API_STATE": Path(os.environ["LOCALAPPDATA"]) / "HungPV" / "GPT2API_Gateway",
+            "05. GATEWAYS/GPT2API_ACCOUNT_STATE": Path(os.environ["LOCALAPPDATA"]) / "HungPV" / "GPT2API_AccountTest",
+            "05. GATEWAYS/MUSE2API_KEY_VAULT": Path(os.environ["LOCALAPPDATA"]) / "HungPV" / "Muse2API",
+            "06. RUNTIME/STUDIO_PYTHON": root / ".venv",
+            "06. RUNTIME/GPT2API_PYTHON": root / "gateway_gpt2api" / ".venv",
+            "06. RUNTIME/MUSE2API_PYTHON": original / "gateway" / ".venv_muse2api",
+            "06. RUNTIME/MODELS": root / "models",
+        }
+        for name, target in links.items():
+            if target.is_dir():
+                tx.alias(parent / name, target)
+        after = {name: db_check(home) for name, home in homes.items()}
+        if before != after:
+            raise ValueError("DATABASE_CONTENT_OR_COUNT_CHANGED")
+        tx.data["db_after"] = after
+        d = {"schema": SCHEMA, "state": "READY", "source_root": str(root),
+             "profiles": profiles, "gpt_source": str(root / "gateway_gpt2api"),
+             "muse_home": str(original), "ffmpeg": shutil.which("ffmpeg"),
+             "retained": tx.data["retained"], "journal": str(journal)}
+        atomic_json(manifest, d)
+        try:
+            read_layout(root)
+        except Exception:
+            manifest.unlink()
+            raise
+    except Exception:
+        tx.rollback()
+        raise
+    # Commit the verified directory layout before optional worktree cleanup.
+    tx.data["state"] = "READY"
+    tx.flush()
+    archive_test(root, parent, tx)
+    report = parent / "08. LOGS" / ("workspace_migration_" + tx.stamp + ".json")
+    atomic_json(report, tx.data)
+    print("WORKSPACE_LAYOUT_READY")
+    print("DB_HASH_AND_COUNTS_PASS:", len(homes))
+    print("MOVES:", sum(x["kind"] == "move" and x["state"] == "DONE" for x in tx.data["operations"]))
+    print("ALIASES:", sum(x["kind"] == "alias" and x["state"] == "DONE" for x in tx.data["operations"]))
+    print("RETAINED_ANCHORS:", len(tx.data["retained"]))
+    print("CROSS_VOLUME_BACKUPS:", sum(bool(x.get("backup")) and x["state"] == "DONE" for x in tx.data["operations"]))
+    for w in tx.data["worktrees"]:
+        print("TEST_WORKTREE:", w["action"])
+    print("REPORT:", report)
+    print("No gateway restarted, no account data exported, no media or backup deleted.")
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args()
+    if not a.apply:
+        raise SystemExit("Explicit --apply required; close all Studio windows first.")
+    migrate(Path(__file__).resolve().parent)
+
+if __name__ == "__main__":
+    main()
