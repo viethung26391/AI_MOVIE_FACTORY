@@ -1,0 +1,161 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$SourceRoot,
+    [Parameter(Mandatory=$true)][string]$Commit
+)
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path -LiteralPath $SourceRoot).Path
+$Py = Join-Path $Root '.venv\Scripts\python.exe'
+$Parent = Split-Path $Root -Parent
+$MuseHome = Join-Path $env:USERPROFILE 'Documents\HungPV_AI_Movie_Studio_R1'
+$LiveHome = Join-Path $Parent 'CP07_LIVE_FILM_01_DATA'
+$GptRoot = Join-Path $Root 'gateway_gpt2api'
+$Work = Join-Path $Parent '02. AI_MOVIE_FACTORY_DATA'
+$Run = Join-Path $Work ('transition_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8))
+function Git-Run {
+    & git @args
+    if ($LASTEXITCODE -ne 0) { throw ('GIT FAILED: ' + ($args -join ' ')) }
+}
+function Assert-Clean {
+    $d = @(Git-Run status --porcelain --untracked-files=normal)
+    if ($d.Count) { $d | Write-Host; throw 'DIRTY SOURCE - no overwrite; review local changes.' }
+}
+function Assert-Ancestor([string]$Old,[string]$New) {
+    & git merge-base --is-ancestor $Old $New
+    if ($LASTEXITCODE -ne 0) { throw 'DIVERGED HISTORY - no overwrite or force push.' }
+}
+if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned commit required.' }
+foreach ($p in @($Py,(Join-Path $MuseHome 'studio.db'),(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
+    if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Existing required file not found: $p" }
+}
+$Heads = @($MuseHome)
+if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
+Push-Location $Root
+try {
+    Write-Host '===== MAIN WORKSPACE PREFLIGHT =====' -ForegroundColor Cyan
+    & $Py -c "import sys,struct,filelock; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8; print('PYTHON 3.12 X64 PASS')"
+    if ($LASTEXITCODE -ne 0) { throw 'Python preflight failed.' }
+    $Top = (Git-Run rev-parse --show-toplevel).Trim()
+    if ((Resolve-Path -LiteralPath $Top).Path -ne $Root) { throw 'Wrong repository root.' }
+    $Before = (Git-Run rev-parse HEAD).Trim()
+    $PreviousBranch = (Git-Run branch --show-current)
+    if ($PreviousBranch -and $PreviousBranch -ne 'main') { throw 'Main source is on another task branch; integrate it explicitly first.' }
+    Assert-Clean
+    $Remote = (Git-Run remote get-url origin).Trim()
+    if ($Remote -notmatch '^(https://github\.com/|git@github\.com:)viethung26391/AI_MOVIE_FACTORY(\.git)?/?$') { throw 'Unexpected Git origin.' }
+    Git-Run fetch --no-tags origin 'refs/heads/main:refs/remotes/origin/main'
+    $RemoteMain = (Git-Run rev-parse refs/remotes/origin/main).Trim()
+    $LocalMain = (Git-Run rev-parse refs/heads/main).Trim()
+    Assert-Ancestor $Before $Commit
+    Assert-Ancestor $LocalMain $Commit
+    Assert-Ancestor $RemoteMain $Commit
+    New-Item -ItemType Directory -Path $Run -Force | Out-Null
+    $Ref = 'refs/hungpv/rollback/main-workspace-' + (Split-Path $Run -Leaf)
+    Git-Run update-ref $Ref $Before
+    Git-Run bundle create (Join-Path $Run 'source-before.bundle') --all
+    Git-Run bundle verify (Join-Path $Run 'source-before.bundle')
+    $Before | Set-Content -LiteralPath (Join-Path $Run 'before-head.txt') -Encoding ASCII
+    $LocalMain | Set-Content -LiteralPath (Join-Path $Run 'before-main.txt') -Encoding ASCII
+
+    Write-Host '===== SQLITE BACKUP / NO ACCOUNT RELOAD =====' -ForegroundColor Cyan
+@'
+import sys, sqlite3
+from pathlib import Path
+from contextlib import ExitStack
+from filelock import FileLock
+out=Path(sys.argv[1])
+homes=list(dict.fromkeys(Path(x).resolve() for x in sys.argv[2:]))
+with ExitStack() as stack:
+    for h in homes:
+        stack.enter_context(FileLock(str(h/"studio_instance.lock"),timeout=0))
+    for i,h in enumerate(homes,1):
+        path=h/"studio.db"
+        src=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)
+        dest=sqlite3.connect(out/("studio-%d.sqlite3"%i))
+        try:
+            src.backup(dest)
+            assert dest.execute("PRAGMA quick_check").fetchall()==[("ok",)]
+        finally:
+            src.close()
+            dest.close()
+        print("DATABASE BACKUP PASS:",i)
+'@ | & $Py - $Run @Heads
+    if ($LASTEXITCODE -ne 0) { throw 'Close both Studio windows; database backup did not pass.' }
+    Assert-Clean
+    Write-Host '===== UPDATE EXISTING MAIN DIRECTORY =====' -ForegroundColor Cyan
+    $GatewayDiff = @(Git-Run diff --name-only $Before $Commit -- gateway_gpt2api)
+    if ($GatewayDiff.Count) {
+        Write-Host 'Gateway source changes (running service is NOT restarted):'
+        $GatewayDiff | Write-Host
+    }
+    $Switched = $false
+    try {
+        Git-Run checkout --detach --no-overwrite-ignore --no-recurse-submodules $Commit
+        $Switched = $true
+        $TestHome = Join-Path $Run 'isolated-test-data'
+        $Vars = @{
+            HUNGPV_MOVIE_HOME = $TestHome
+            HUNGPV_GPT_GATEWAY_ROOT = (Join-Path $TestHome 'gpt')
+            HUNGPV_MUSE_GATEWAY_HOME = (Join-Path $TestHome 'muse')
+            HUNGPV_MUSE_KEY_SOURCE_HOME = $null
+            HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
+            PYTHONDONTWRITEBYTECODE = '1'
+            QT_QPA_PLATFORM = 'offscreen'
+        }
+        $Old = @{}
+        try {
+            foreach ($k in $Vars.Keys) {
+                $Old[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
+                [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
+            }
+            Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
+            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py
+            if ($LASTEXITCODE -ne 0) { throw 'TARGETED TEST FAILED' }
+            Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
+            & $Py -m pytest -q tests
+            if ($LASTEXITCODE -ne 0) { throw 'FULL REGRESSION FAILED' }
+        } finally {
+            foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
+        }
+        Write-Host '===== EXISTING KEY SOURCE / PATH CHECK =====' -ForegroundColor Cyan
+        & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $MuseHome -MuseHome $MuseHome -GptRoot $GptRoot
+        if ($Heads.Count -gt 1) {
+            & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $LiveHome -MuseHome $MuseHome -GptRoot $GptRoot
+        }
+        Write-Host '===== LOCAL STORAGE / GIT MEDIA AUDIT =====' -ForegroundColor Cyan
+        & $Py (Join-Path $Root 'workspace_media_audit.py') --root $Root --ref $Commit --report (Join-Path $Run 'MEDIA_AUDIT_LOCAL.json')
+        if ($LASTEXITCODE -ne 0) { throw 'MEDIA AUDIT FAILED' }
+        Assert-Clean
+    } catch {
+        if ($Switched) {
+            try {
+                Assert-Clean
+                if ($PreviousBranch -eq 'main') {
+                    Git-Run checkout --no-overwrite-ignore --no-recurse-submodules main
+                } else {
+                    Git-Run checkout --detach --no-overwrite-ignore --no-recurse-submodules $Before
+                }
+                Write-Host 'SOURCE ROLLBACK OK' -ForegroundColor Yellow
+            } catch { Write-Warning "Rollback needs review; backup ref: $Ref" }
+        }
+        throw
+    }
+
+    # Only a verified fast-forward is allowed. No force push; a remote change
+    # after the initial fetch will be rejected by ordinary git push.
+    Write-Host '===== PROMOTE MAIN =====' -ForegroundColor Cyan
+    Assert-Clean
+    if ((Git-Run rev-parse refs/heads/main).Trim() -ne $LocalMain) { throw 'LOCAL MAIN CHANGED - stop before integration.' }
+    Assert-Ancestor $LocalMain $Commit
+    Git-Run branch -f main $Commit
+    Git-Run checkout --no-overwrite-ignore --no-recurse-submodules main
+    Git-Run push origin refs/heads/main:refs/heads/main
+    Write-Host '===== MAIN WORKSPACE TRANSITION PASS =====' -ForegroundColor Green
+    Write-Host "MAIN: $Commit"
+    Write-Host "BACKUP AND LOCAL AUDIT: $Run"
+    Write-Host 'Original project homes and gateways preserved; no media deleted or moved.'
+    Write-Host 'Open original projects: OPEN_MAIN_WORKSPACE.ps1'
+    Write-Host 'Open existing live film: OPEN_MAIN_WORKSPACE.ps1 -LiveFilm'
+} finally {
+    Pop-Location
+}
