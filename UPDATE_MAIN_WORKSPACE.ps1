@@ -35,6 +35,10 @@ if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
     if ($P.state -ne 'READY') { throw 'D STORAGE POLICY NOT READY' }
     $Heads = @((Join-Path $Parent '02. DATA\LIVE_FILM'))
     if ($P.active_home -ne $Heads[0]) { throw 'D STORAGE HOME MISMATCH' }
+} elseif ($ActivateDStorage) {
+    # Old C project data is optional for this cutover. Back up the existing
+    # active D database; the separate archive step may skip unavailable old data.
+    $Heads = @((Join-Path $Parent '02. DATA\LIVE_FILM'))
 } else {
     $Heads = @($MuseHome)
     if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
