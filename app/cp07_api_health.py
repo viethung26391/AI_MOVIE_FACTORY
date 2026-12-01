@@ -20,6 +20,8 @@ def check_connection(service,cid,*,expected_revision,expected_binding):
         row=obj['connections'].get(cid)
         need(row is not None and row['metadata']['enabled'],'POOL_PROBE_ENABLE_FIRST')
         m=row['metadata'];provider=m['provider'];model=m['model_id'];mode=provider+' + MUSE'
+        from .cp07_credit_guard import require_direct_send
+        require_direct_send(provider,'TEXT')
         limit=min(1024,m['max_output_tokens']);tid='HEALTH_'+uuid.uuid4().hex.upper()
         ph=digest({'task':'TEXT','context':CONTEXT})
         estimate=len(json.dumps({'task':'TEXT','context':CONTEXT},ensure_ascii=False).encode())+limit

@@ -8,6 +8,7 @@ import requests
 from urllib.parse import urlparse
 from .ai_exchange_ledger import Ledger
 from .providers import ProviderError, GeminiClient
+from . import cp07_credit_guard as credit
 
 class AdapterError(RuntimeError):pass
 class UncertainAdapterError(AdapterError):pass
@@ -32,6 +33,7 @@ class ClaudeHttpTransport:
         self._key=api_key;self.base=base_url.rstrip('/');self.version=version;self.timeout=timeout;self.session=session or requests.Session()
         self.session.trust_env=False
     def __call__(self,task,context,model):
+        credit.require_direct_send('CLAUDE',task)
         body={'model':model,'max_tokens':self.max_tokens,'messages':[{'role':'user','content':json.dumps({'task':task,'context':context},ensure_ascii=False)}]}
         try:
             r=self.session.post(self.base+'/v1/messages',headers={'x-api-key':self._key,'anthropic-version':self.version,'content-type':'application/json'},json=body,timeout=self.timeout,allow_redirects=False)
@@ -63,6 +65,7 @@ class ClaudeTextAdapter:
         from .hf16_ai_router import authorize_task
         authorize_task(self.policy,task,'CLAUDE',enabled_providers=self.enabled_providers)
         if self.transport is None:raise AdapterError('Claude transport is disabled until capability gate')
+        credit.require_direct_send('CLAUDE',task)
         request={'task':task,'context':context,'input_kind':'TEXT','policy_snapshot':{'mode':self.policy,'provider':'CLAUDE','model':self.model}}
         if request_id:
             from .cp07_unified_router import digest,require_id
@@ -121,6 +124,7 @@ class GeminiTextAdapter:
         authorize_task(self.policy,task,'GEMINI',enabled_providers=self.enabled_providers)
         self._text_only(context)
         if self.transport is None:raise AdapterError('Gemini transport is disabled until capability gate')
+        credit.require_direct_send('GEMINI',task)
         request={'task':task,'context':context,'input_kind':'TEXT','policy_snapshot':{'mode':self.policy,'provider':'GEMINI','model':self.model}}
         if request_id:
             from .cp07_unified_router import digest,require_id
@@ -162,6 +166,7 @@ class GeminiHttpTransport:
         from urllib.parse import quote
         from .providers import GEMINI_BASE
         GeminiTextAdapter._text_only(context)
+        credit.require_direct_send('GEMINI',task)
         if not isinstance(model,str) or not re.fullmatch('[A-Za-z0-9_.-]{1,120}',model):
             raise AdapterError('INVALID_GEMINI_MODEL')
         body={'contents':[{'role':'user','parts':[{'text':json.dumps({'task':task,'context':context},ensure_ascii=False,allow_nan=False)}]}],

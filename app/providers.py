@@ -47,6 +47,8 @@ class GeminiClient:
         self.ledger=ledger;self.project_id=project_id;self.policy=policy
 
     def generate_result(self, task, context):
+        from .cp07_credit_guard import require_direct_send
+        require_direct_send('GEMINI','TEXT')
         prompt = (OUTPUT_GUIDE + '\nChỉ trả nội dung JSON của result.json, không bọc Markdown.\n'
                   + '\nNHIỆM VỤ:\n' + json.dumps(task, ensure_ascii=False)
                   + '\nNGỮ CẢNH:\n' + json.dumps(context, ensure_ascii=False))
