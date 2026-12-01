@@ -156,7 +156,7 @@ class Review:
         self.safe_path(path.parent).mkdir(parents=True,exist_ok=True)
         raw=json_bytes(value)
         with _lock:
-            if path.is_file() and path.read_bytes()==raw:
+            if path.is_file() and path.stat().st_size==len(raw) and path.read_bytes()==raw:
                 return False
             fd,tmp=tempfile.mkstemp(prefix=".review-",dir=path.parent)
             try:
@@ -172,9 +172,14 @@ class Review:
         # logs or arbitrary user/remote dictionaries.
         obj={"schema":SCHEMA,"kind":kind,"observed_commit":self.commit,
              "event_origin_commit":"NOT_RECORDED_BY_LEGACY_LEDGER",**payload}
-        key=digest(json_bytes(obj))[:32]
-        path=self.root/"03. ERROR_REPORTS"/(key+".json")
-        return self.write(path,{"report_id":key,**obj})
+        identity=dict(obj)
+        if kind in ("MUSE_JOB","WORKFLOW_FAILURE","AI_EXCHANGE_FAILURE","R8_FAILURE_EVENT"):
+            identity.pop("observed_commit",None)  # Keep first observation across upgrades.
+        key=digest(json_bytes(identity))[:32]
+        path=self.safe_path(self.root/"03. ERROR_REPORTS"/(key+".json"))
+        with _lock:
+            if path.exists():return False
+            return self.write(path,{"report_id":key,**obj})
 
     def exception(self,exc,tb=None,stage="UI_EXCEPTION"):
         frames=[]
