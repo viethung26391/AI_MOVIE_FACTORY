@@ -341,11 +341,12 @@ class Workspace(QObject):
             runtime=authorize_production(st.store,pid,st.gpt_panel.cp07_sessions.get(pid),mode)
         if runtime is None and mode=='film' and shot_ids is None and not regen and not (p1cfg['enabled'] and p1cfg['auto_muse_qc'] and p1cfg['unattended']) and local_ready(st.store,pid,ep):
             self.local_assemble(ep);return
-        if not st.muse_token.text().strip():
-            try:st.do_load_gateway_key()
-            except Exception:pass
-        if not st.muse_token.text().strip() or not st.muse_browser_confirm.isChecked():raise ValueError('Thiết lập Muse và xác nhận phiên thật một lần trong Cài đặt')
-        if mode=='film' and not st.muse_video_ref_experiment.isChecked():raise ValueError('Cần bật cho phép video reference Muse trong Cài đặt một lần')
+        if runtime is None:
+            if not st.muse_token.text().strip():
+                try:st.do_load_gateway_key()
+                except Exception:pass
+            if not st.muse_token.text().strip() or not st.muse_browser_confirm.isChecked():raise ValueError('Thiết lập Muse và xác nhận phiên thật một lần trong Cài đặt')
+            if mode=='film' and not st.muse_video_ref_experiment.isChecked():raise ValueError('Cần bật cho phép video reference Muse trong Cài đặt một lần')
         from .hf16_shot_scope import scope
         p=Plan(st.store,pid);sc,sh,slots=scope(p,ep,shot_ids)
         if not sc or not sh or not slots:raise ValueError('Chưa nhập và áp dụng kịch bản V7')
@@ -359,7 +360,7 @@ class Workspace(QObject):
         attempts=self.quality_attempts.value()
         if auto and mode=='film' and not pro_master.all_ready(st.store,pid):raise ValueError('Cần duyệt toàn bộ Master đúng phiên bản trước khi làm phim')
         budget=max(budget,attempts*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
-        if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả."):return
+        if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Lệnh này cho phép gửi ảnh tham chiếu và (với sản xuất phim) video của đúng dự án tới Muse để tạo media/QC. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả."):return
         import os
         if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS')!='1' and st.muse_url.text().strip().rstrip('/') in ('http://127.0.0.1:18610','http://localhost:18610') and st.gateway_manager.installed() and not st.gateway_manager.port_busy():
             try:st.gateway_manager.start()
@@ -368,15 +369,23 @@ class Workspace(QObject):
         if shot_ids is not None and self.auto_enabled(pid):self.set_auto(pid,'hold')
         self.active_pid=pid;self.auto_phase=mode if auto else ''
         if auto:self.set_auto(pid,'running_'+mode)
-        client=MuseClient(st.muse_token.text().strip(),st.muse_url.text().strip(),admin_key=st.muse_admin_token.text().strip());model=st.r7_model.text().strip();allow=st.muse_video_ref_experiment.isChecked();cap=min(10,st.gateway_concurrency.value(),muse_pool.gateway_limit(st.gateway_manager.directory) or st.gateway_concurrency.value());db=st.store.path;self.stop=threading.Event();stop=self.stop;home=self.home
-        if runtime is not None:client=runtime.muse_transport.client.fork()
+        client=runtime.muse_transport.client.fork() if runtime is not None else MuseClient(st.muse_token.text().strip(),st.muse_url.text().strip(),admin_key=st.muse_admin_token.text().strip())
+        model=st.r7_model.text().strip();allow=(mode=='film') if runtime is not None else st.muse_video_ref_experiment.isChecked();cap=min(10,st.gateway_concurrency.value(),muse_pool.gateway_limit(st.gateway_manager.directory) or st.gateway_concurrency.value());db=st.store.path;self.stop=threading.Event();stop=self.stop;home=self.home
         self.snapshot={'status':'RUNNING','message':'Đã nhận lệnh · chuẩn bị kiểm tra Muse','mode':mode,'episode':ep,'project_id':pid,'shot_ids':shot_ids};self.master_msg.setText(self.snapshot['message'])
         def work(notify):
             from filelock import FileLock
             with FileLock(str(home/'r8_production.lock'),timeout=0):
                 local=Store(db,recover_progress=False)
-                try:return eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc,production_runtime=runtime).run()
-                finally:local.close()
+                try:
+                    if runtime is not None:
+                        from .cp07_mega05_fix02 import preflight
+                        report=preflight(client,cap)
+                        notify({'message':'Muse: đã kiểm tra Gateway/pool; Gateway xác thực phiên thật khi cấp lease','muse_preflight':report})
+                    engine=eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc,production_runtime=runtime)
+                    if runtime is not None:engine.state['muse_preflight']=report
+                    return engine.run()
+                finally:
+                    local.close();client.session.close()
         self.launch_worker(work)
     def direction_client(self,pid):
         from .cp07_studio_candidate import owner_path,authorize_production
@@ -643,7 +652,9 @@ class Workspace(QObject):
         def act():
             if self.busy() or self.st.workers:return
             pid=self.st.require_pid();db=self.st.store.path
-            if not self.st.confirm('Bạn đã xem toàn bộ ảnh gốc mới nhất và tất cả bảng nháp cùng phiên bản? Duyệt toàn bộ ảnh hiện có; nếu đủ, chế độ AUTO đã bật sẽ tự làm phim.'):return
+            from .cp07_studio_candidate import owner_path
+            partial=owner_path(self.home,pid).exists()
+            if not self.st.confirm('Bạn đã xem các ảnh gốc và bảng nháp hiện có cùng phiên bản? Duyệt ảnh hợp lệ đã xem; '+('ảnh thiếu vẫn chờ xử lý, không tự bỏ qua Gate hoặc gửi lại Job REFUSED.' if partial else 'nếu đủ, chế độ AUTO đã bật sẽ tự làm phim.')):return
             def work(notify):
                 local=Store(db,recover_progress=False)
                 try:
@@ -652,7 +663,7 @@ class Workspace(QObject):
                     for s in slots:
                         if asset_reuse.is_master(s):roots.setdefault((s['owner_type'],s['owner_id']),s)
                     # Preflight all images before making any new approval.
-                    choices=[];sheet_choices=[];sheets=pro_master.scoped_sheets(local,pid,slots)
+                    choices=[];sheet_choices=[];missing=[];sheets=pro_master.scoped_sheets(local,pid,slots)
                     for (typ,oid),s in roots.items():
                         children=[x for x in sheets if (x['owner_type'],x['owner_id'])==(typ,oid)]
                         if len(children)!=2:raise ValueError('Chưa đủ bảng Master: '+oid)
@@ -663,11 +674,16 @@ class Workspace(QObject):
                             peer,b=pro_master.draft_anchor(local,pid,child)
                             if b['asset_id']!=a['asset_id']:raise ValueError('Hai bảng dùng khác phiên bản ảnh gốc')
                             cand=pro_master.candidates(local,pid,child)
-                            if not cand:raise ValueError('Thiếu bảng đúng phiên bản: '+asset_reuse.owner(local,pid,typ,oid)['name']+' / '+pro_master.LABELS[child['role']]+' — dùng Tạo Master còn thiếu, không duyệt cưỡng bức.')
+                            if not cand:
+                                reason='Thiếu bảng đúng phiên bản: '+asset_reuse.owner(local,pid,typ,oid)['name']+' / '+pro_master.LABELS[child['role']]
+                                if not partial:raise ValueError(reason+' — dùng Tạo Master còn thiếu, không duyệt cưỡng bức.')
+                                missing.append(reason);continue
                             eng.technical_image(cand[0]['local_path']);sheet_choices.append((child['slot_id'],cand[0]['asset_id']))
                     if not roots:raise ValueError('Chưa có Master')
                     for sid,aid in choices+sheet_choices:native.select_candidate(local,pid,sid,aid)
-                    if not pro_master.all_ready(local,pid):raise ValueError('Một số Master chưa đủ; xem lại từng ảnh')
+                    if not pro_master.all_ready(local,pid):
+                        if partial and missing:return {'message':'Đã duyệt các ảnh hợp lệ hiện có; còn thiếu bảng bắt buộc, không tự tạo lại Job từ chối.','status':'REVIEW_REQUIRED','errors':missing,'partial_master_approval':True}
+                        raise ValueError('Một số Master chưa đủ; xem lại từng ảnh')
                     return {'message':'Đã duyệt đủ bộ Master','status':'COMPLETE','advance_pid':pid}
                 finally:local.close()
             self.launch_worker(work,review=True)

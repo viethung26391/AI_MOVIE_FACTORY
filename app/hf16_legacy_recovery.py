@@ -34,6 +34,13 @@ def response_for(job):
     try:return json.loads(job['response_json'] or '{}')
     except (ValueError,TypeError):return {}
 
+def refusal_recorded(job):
+    # A refusal indication is a conservative no-send latch, not proof of
+    # why the provider refused. Do not turn it into timeout permission.
+    raw=response_for(job).get('gateway_raw') or {}
+    return (str(job.get('error') or '').strip().upper()=='REFUSED'
+            or isinstance(raw,dict) and str(raw.get('error') or '').strip().upper()=='REFUSED')
+
 def evidence(home,pid,job):
     ev=read(Path(home)/'hf14'/pid/'job_evidence'/(job['id']+'.json'))
     if ev.get('job_id')!=job['id'] or ev.get('target')!=job['shot_id'] or ev.get('kind')!=job['kind'] or not ev.get('prompt_sha256') or not isinstance(ev.get('references'),list):return {}
@@ -52,6 +59,7 @@ def approve(home,pid,job,response,completed_rejected=False,reason=""):
     write(approval_path(home,pid,job['id']),{'job_id':job['id'],'provider_jobid':job['provider_jobid'],'evidence_sha256':fingerprint(ev),'decision':'USER_REVIEWED_COMPLETED_REJECTED_NEW_TAKE' if completed_rejected else 'USER_REVIEWED_NO_RESULT_NEW_TAKE','qc_reason':reason if completed_rejected else '', 'evidence_origin':'USER_ATTESTATION_NOT_PROVIDER_RECEIPT','at':time.time()})
 
 def permit(home,pid,job):
+    if refusal_recorded(job):return False
     ev=evidence(home,pid,job);response=response_for(job)
     if not ev:return False
     if pre_send(job,response):return True

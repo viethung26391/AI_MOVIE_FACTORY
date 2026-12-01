@@ -213,6 +213,9 @@ class Engine:
     def pending(self,t):return [j for j in self.jobs(t) if j['status'].lower() in ACTIVE]
     def can_submit(self,t):
         if self.check_stop():return False,'Đã tạm dừng'
+        from .hf16_legacy_recovery import refusal_recorded
+        refused=[j for j in self.jobs(t) if refusal_recorded(j)]
+        if refused:return False,'PROVIDER_REFUSAL_RECORDED · Job '+refused[-1]['id']+' · Không tự gửi lại/đổi Muse; giữ nguyên kết quả cũ'
         if self.parallel and not muse_pool.free_memory_ok():return False,'Đang chờ suất Muse (RAM thấp)'
         if self.autonomous:
             kind='image' if native.get_slot(self.store,self.pid,t) else 'video'
@@ -446,8 +449,8 @@ class Engine:
             if status in FAILED:
                 from .hf16_legacy_recovery import permit,response_for
                 if permit(self.home,self.pid,j):continue
-                raw=(response_for(j).get('gateway_raw') or {})
-                if raw.get('error')=='REFUSED':continue
+                from .hf16_legacy_recovery import refusal_recorded
+                if refusal_recorded(j):continue
                 if any(k['id']!=jid and k['status'].lower() not in FAILED for k in self.jobs(j['shot_id'])):continue
             if self.review_attempts.get(jid,0)>=3:continue
             waiting=True
@@ -569,7 +572,7 @@ class Engine:
         keys=list(spec['reference_asset_keys']);extra={}
         if self.professional:keys,extra=pro_master.references(self.store,self.pid,s,spec,refs);refs.update(extra)
         from .hf14_policy import sheet_prompt
-        prompt=sheet_prompt(s['role'],spec['prompt'])+('\nAvoid: '+spec['negative_prompt'] if spec.get('negative_prompt') else '')
+        prompt=sheet_prompt(s['role'],spec['prompt'],spec.get('prompt_source'))+('\nAvoid: '+spec['negative_prompt'] if spec.get('negative_prompt') else '')
         if self.direction_gpt is not None and s['owner_type']=='keyframe':
             sh=self.store.shot(self.pid,s['owner_id']);direction=self.direction(sh)
             obj=direction[0];tail=s['role']=='last_keyframe';states={k:{part:seg[-1 if tail else 0]['v'] for part,seg in tracks.items()} for k,tracks in obj['actors'].items()}
@@ -844,6 +847,11 @@ class Engine:
         if self.mode=='film':targets|={s['id'] for s in shots}|{s['slot_id'] for s in original_slots}
         moved,waiting,errors=self.collect(targets)
         if moved:return 'WORK',[]
+        if self.production_runtime is not None:
+            from .hf16_legacy_recovery import refusal_recorded
+            self.state['provider_refusals']=[{'target':j['shot_id'],'job_id':j['id'],'provider_jobid':j['provider_jobid'],
+                'status':'REFUSAL_RECORDED','action':'NO_RESEND','kind':j['kind']} for j in self.store.jobs(self.pid)
+                if j['shot_id'] in targets and refusal_recorded(j)]
         errors+=direction_errors
         # A: import validation and structural check, never claim human approval.
         affected={sc['id']:sc for sc in scenes}
