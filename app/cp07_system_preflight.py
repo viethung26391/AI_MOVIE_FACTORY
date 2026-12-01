@@ -7,10 +7,14 @@ import shutil
 import subprocess
 
 REQUIRED_QC=('enabled','auto_muse_qc','unattended')
-from .workspace_paths import DEFAULT_ASR_MODEL as DEFAULT_MODEL, asr_model_candidates
+from .workspace_paths import DEFAULT_ASR_MODEL as DEFAULT_MODEL, MODEL_FILES, asr_model_candidates
 
 def default_model(source_root):
     candidates=asr_model_candidates(source_root)
+    # A completed managed install must not be hidden by a partial old model.
+    for p in candidates:
+        if all((p/f).is_file() for f in MODEL_FILES):return str(p.resolve())
+    # Preserve legacy path-only preflight semantics; actual decode is separate.
     for p in candidates:
         if (p/'model.bin').is_file():return str(p.resolve())
     return str(candidates[0])
@@ -20,7 +24,12 @@ def resolve_model(source_root,selected):
     selected=str(selected or '').strip()
     if selected:
         p=Path(selected)
-        if p.is_absolute() and (p/'model.bin').is_file():return str(p.resolve())
+        if p.is_absolute() and (p/'model.bin').is_file():
+            known=asr_model_candidates(source)
+            if p.resolve() in {x.resolve() for x in known} and not all((p/f).is_file() for f in MODEL_FILES):
+                for candidate in known:
+                    if all((candidate/f).is_file() for f in MODEL_FILES):return str(candidate.resolve())
+            return str(p.resolve())
         # Only recover the same known default name. A custom missing
         # model must not silently switch to another model.
         if p.name!=DEFAULT_MODEL or not p.is_absolute():raise ValueError('ASR_CONFIGURED_MODEL_MISSING')

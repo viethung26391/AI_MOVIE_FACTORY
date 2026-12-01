@@ -181,3 +181,18 @@ def test_install_model_and_build_explicit_commands(tmp_path,monkeypatch):
     assert build[-1]==str(source/'HungPV_Movie_Studio.spec')
     assert '--specpath' not in build
     assert all(Path(kw['env']['TEMP']).is_relative_to(tmp_path/'06. RUNTIME') for _,kw in calls)
+
+
+def test_managed_gateway_uses_verified_installation_not_live_data(tmp_path,monkeypatch):
+    from app import workspace_paths as w, d_storage as d
+    source=_managed_fixture(tmp_path,monkeypatch)
+    old=tmp_path/'original';old.mkdir()
+    live=tmp_path/'live';live.mkdir()
+    monkeypatch.setattr(d,'read_policy',lambda _: {'muse_home':str(old)})
+    monkeypatch.setattr(w,'read_layout',lambda *a,**k: {'muse_home':str(old)})
+    monkeypatch.setenv('HUNGPV_MOVIE_HOME',str(live))
+    monkeypatch.delenv('HUNGPV_MUSE_GATEWAY_HOME',raising=False)
+    monkeypatch.delenv('HUNGPV_MUSE_KEY_SOURCE_HOME',raising=False)
+    assert m.gateway_paths()==(old/'gateway'/'.venv_muse2api',old/'gateway'/'muse2api')
+    monkeypatch.setenv('HUNGPV_MUSE_GATEWAY_HOME',str(live))
+    with pytest.raises(RuntimeError,match='GATEWAY_HOME_MISMATCH'):m.gateway_paths()

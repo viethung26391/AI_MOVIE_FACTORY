@@ -45,3 +45,16 @@ def test_qc_change_only_required_and_stale_fails(tmp_path):
     assert qc.settings(tmp_path,'P')==expected
     assert p.enable_authorized_qc(tmp_path,'P',expected)==[]
     with pytest.raises(ValueError,match='QC_SETTINGS_CHANGED'):p.enable_authorized_qc(tmp_path,'P',cfg)
+
+
+def test_complete_managed_default_preferred_over_partial_old(tmp_path):
+    from app.workspace_paths import MODEL_FILES
+    source=tmp_path/'source'
+    old=install(source/'models'/p.DEFAULT_MODEL)
+    model=install(tmp_path/'06. RUNTIME'/'MODELS_MANAGED'/p.DEFAULT_MODEL)
+    for f in MODEL_FILES:(model/f).write_bytes(b'fixture')
+    assert p.default_model(source)==str(model.resolve())
+    assert p.resolve_model(source,old)==str(model.resolve())
+    custom=install(tmp_path/'custom'/p.DEFAULT_MODEL)
+    assert p.resolve_model(source,custom)==str(custom.resolve())
+    assert (old/'model.bin').read_bytes()==b'fixture'
