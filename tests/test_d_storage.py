@@ -154,3 +154,49 @@ def test_d_policy_skips_original_when_ready(tmp_path,monkeypatch):
     activate.atomic_json(w.layout_file(source),layout)
     monkeypatch.setattr(d,"read_policy",lambda *_:{"state":"READY"})
     assert w.read_layout(source)==layout
+
+
+@pytest.fixture
+def managed_export(tmp_path,monkeypatch):
+    workspace,source,active=fixture_workspace(tmp_path)
+    monkeypatch.setenv("HUNGPV_D_STORAGE_ROOT",str(workspace))
+    monkeypatch.setenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE","1")
+    # Windows CI can be on another drive. Exercise the same path policy
+    # independently from the production-only physical drive letter check.
+    if os.name=="nt" and workspace.drive.upper()!="D:":
+        pytest.skip("Managed physical-D path test requires D drive")
+    return workspace,source,active
+
+def test_managed_export_categories_and_source_defaults(managed_export):
+    root,source,active=managed_export
+    assert w.export_suggestion(active,"EDIT_PLAN.json")==root/"04. OUTPUTS"/"EXPORTS"/"EDIT_PLAN.json"
+    assert w.export_suggestion(active,"diagnostic.zip","logs")==root/"08. LOGS"/"LIVE_FILM"/"diagnostic.zip"
+    assert w.export_suggestion(active,"studio.sqlite","backups")==root/"07. BACKUPS"/"LIVE_FILM"/"studio.sqlite"
+    target=str(root/"04. OUTPUTS"/"EXPORTS"/"selected.zip")
+    assert w.validate_export_target(active,target)==target
+    assert w.validate_export_target(active,"")== ""
+    assert not Path(target).exists()
+
+def test_managed_export_reject_wrong_roots_and_escaping_alias(managed_export,tmp_path):
+    root,source,active=managed_export
+    for target in (source/"out.zip",root/"02. DATA"/"ORIGINAL"/"out.zip",tmp_path/"outside.zip"):
+        with pytest.raises(PermissionError):w.validate_export_target(active,str(target))
+    with pytest.raises(PermissionError):w.export_directory(root/"02. DATA"/"ORIGINAL")
+    outside=tmp_path/"outside";outside.mkdir()
+    link_dir(root/"04. OUTPUTS"/"EXPORTS"/"escape",outside)
+    with pytest.raises(PermissionError):
+        w.validate_export_target(active,str(root/"04. OUTPUTS"/"EXPORTS"/"escape"/"out.zip"))
+    assert not list(outside.iterdir())
+
+def test_export_policy_incomplete_and_filename_traversal(managed_export,monkeypatch):
+    root,source,active=managed_export
+    for name in ("../bad.zip",r"..\bad.zip","C:bad.zip",".."):
+        with pytest.raises(ValueError):w.export_suggestion(active,name)
+    monkeypatch.delenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE")
+    with pytest.raises(ValueError,match="INCOMPLETE"):w.export_directory(active)
+
+def test_legacy_and_isolated_export_home(tmp_path,monkeypatch):
+    monkeypatch.delenv("HUNGPV_D_STORAGE_ROOT",raising=False)
+    monkeypatch.delenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE",raising=False)
+    assert w.export_suggestion(tmp_path,"old.zip")==tmp_path/"old.zip"
+    assert w.export_directory(tmp_path,"logs")==tmp_path

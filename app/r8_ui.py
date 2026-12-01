@@ -11,6 +11,7 @@ from .canvas_actions import approve_master_image
 from .canvas_direct import Plan
 from .progress import clean_progress_detail
 from .hf16_autonomous import RESUMABLE,WAIT_STATES
+from .workspace_paths import pick_export_file
 
 def shots_ready_for_status(store,pid):
     from .hf12_local import ready
@@ -718,7 +719,7 @@ class Workspace(QObject):
                 st.safe(apply)
             accept_btn=button(v,'DUYỆT CHẤT LƯỢNG — TIẾP TỤC',approve_video,True);accept_btn.setEnabled(sh['status']!='QC_PASS')
             def export_fix():
-                path,_=QFileDialog.getSaveFileName(dlg,'Xuất gói sửa Shot',sh['id']+'_REPAIR_REQUEST.zip','ZIP (*.zip)')
+                path=pick_export_file(dlg,st.store.path.parent,'Xuất gói sửa Shot',sh['id']+'_REPAIR_REQUEST.zip','ZIP (*.zip)')
                 if not path:return
                 if not st.confirm('Đánh dấu video cần quay lại và xuất yêu cầu sửa riêng Shot này? Giữ video nguồn.'):return
                 def apply():
@@ -733,7 +734,7 @@ class Workspace(QObject):
                     st.tracked_worker('REPAIR_EXPORT','Xuất gói sửa Shot',sh['id'],work,lambda _:st.info('Đã xuất ZIP sửa Shot. Dùng ChatGPT để phân tích và trả REPAIR_RESULT; không tự gọi Gateway text-only.'))
                     st.refresh_all();self.refresh(force=True)
                 st.safe(apply)
-            button(v,'XUẤT ZIP SỬA PROMPT RIÊNG SHOT (thủ công)',export_fix)
+            button(v,'XUẤT ZIP SỬA PROMPT RIÊNG SHOT (thủ công)',lambda:st.safe(export_fix))
             button(v,'NHẬP ZIP SỬA SHOT',lambda:st.safe(st.r7_repair_import))
             do_recheck=[False]
             def retry():do_recheck[0]=True;dlg.accept()

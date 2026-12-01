@@ -32,3 +32,10 @@
 ## 01/12/2026 — FIX01D accepted; independent advisory review
 - User supplied FIX01D Windows evidence: 12/12 SHA-256, 44/44 targeted, 1387/1387 full, seven legacy archive items VERIFIED, D_STORAGE_READY, existing Muse key source PASS, main push `9323de2dbb88347f8d75605b9e74e79b8ae7b11e`. Independent gateway writes not certified D-only. User requires correct storage routing at source in FIX01D1, not guard-as-router.
 - User authorizes Gemini as independent read-only reviewer, not developer; ChatGPT owns 100% of source development and integration. AI REVIEW SYNC PRO V1 candidate provides local share folder, commit-specific filtered source and minimized diagnostic/test reports. See `MEGA08_AI_REVIEW_SYNC_PRO_V1.md`. Windows review publication pending; no cloud sync or Gemini access assumed.
+
+
+## 01/12/2026 — AI REVIEW SYNC PRO V1 accepted; development chat handover
+- User log verifies main e002abc6b8650da473df1a5cb5bdbad11c0d7bfc, 9/9 SHA-256, 51/51 targeted, 1394/1394 full; 1 SQLite backup and existing key source PASS. Review publication 764 source files, 31 excluded, 14 new reports. Main push successful; exact remote main independently compared and identical. Google Drive/Gemini receipt not verified by this chat.
+- Active production source: D:/10. AI_Film_Studio/01. Muse Video. Active data: 02. DATA/LIVE_FILM. ORIGINAL archive only; existing independent gateways retained. No separate test install; use the existing verified main updater, isolated test data, no force push.
+- User requests continuation in this chat after previous chat expired. ChatGPT remains sole development owner; Gemini independent chat-only reviewer. Do not resume the superseded MEGA06 branch or overwrite main.
+- Next FIX01D1: route data at source rather than relying on guard rejection. Initial candidate D1A covers identified Studio export-dialog defaults; pending full Windows regression. Gateway storage roots and independent process writes require separate read-only audit and controlled migration; not claimed complete. Carry CP08 multimedia scope (idea/story/script/video/other source, film/image/comic outputs) as requirements, not implemented functionality.

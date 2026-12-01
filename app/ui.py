@@ -32,7 +32,7 @@ from .proxy_sync import find_login_slot, resolve_pool_proxy
 from .proxy_status import reconcile_account
 from .progress import project_milestones, remote_percent, units_percent, STATE_LABELS
 
-from .workspace_paths import episode_output_folder, configure_launch
+from .workspace_paths import episode_output_folder, configure_launch, pick_export_file
 from .d_storage import check_output
 if __name__ == '__main__':
     configure_launch(Path(__file__).resolve().parents[1])
@@ -593,13 +593,8 @@ class Studio(QMainWindow):
         if not self.pid:raise ValueError('Hãy tạo/chọn dự án ở Tab 01')
         return self.pid
     def choose_path(self,suggested,filter='ZIP (*.zip)'):
-        root = Path(os.environ['HUNGPV_D_STORAGE_ROOT']) if os.environ.get('HUNGPV_D_STORAGE_ROOT') else None
-        dest = (root/'04. OUTPUTS'/'EXPORTS') if root else APP_HOME
-        if root and filter.startswith('SQLite'):dest = root/'07. BACKUPS'/'LIVE_FILM'
-        if root and ('Diagnostic' in suggested or 'Log' in suggested):dest = root/'08. LOGS'/'LIVE_FILM'
-        path,_=QFileDialog.getSaveFileName(self,'Lưu file',str(dest/suggested),filter)
-        if path:check_output(path)
-        return path
+        kind='backups' if filter.startswith('SQLite') else 'logs' if any(x in suggested.casefold() for x in ('diagnostic','log')) else 'exports'
+        return pick_export_file(self,self.store.path.parent,'Lưu file',suggested,filter,kind)
     def make_projects(self):
         w=QWidget();v=QVBoxLayout(w)
         v.addWidget(label('CẤU HÌNH TẠO PHIM MỚI — không thay đổi dự án đang chọn.'))

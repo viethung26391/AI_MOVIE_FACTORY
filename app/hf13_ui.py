@@ -8,6 +8,7 @@ from .hf12_ui import Editor as OldEditor,label,button,card
 from . import hf12_director as d,hf13_contract as c,r8_engine as eng
 from .media import file_sha256
 from .hf16_live import Poller
+from .workspace_paths import pick_export_file,pick_export_directory
 
 
 def heading(layout,title,sub):
@@ -373,7 +374,7 @@ class Editor(OldEditor):
         except (ValueError,TypeError,KeyError,OverflowError) as ex:self.status.setText('Điểm cắt không hợp lệ: '+str(ex));self.sync_plan()
     def save_plan(self):
         def act():
-            inv=self.require();plan=json.loads(self.plan.toPlainText());c.timeline_rows(inv,plan);p,_=QFileDialog.getSaveFileName(self,'Lưu điểm cắt','EDIT_PLAN.json','JSON (*.json)')
+            inv=self.require();plan=json.loads(self.plan.toPlainText());c.timeline_rows(inv,plan);p=pick_export_file(self,self.st.store.path.parent,'Lưu điểm cắt','EDIT_PLAN.json','JSON (*.json)')
             if p:eng.atomic_json(p,plan);self.status.setText('Đã lưu kế hoạch; chưa duyệt nghệ thuật.')
         self.st.safe(act)
     def import_plan(self):
@@ -387,12 +388,12 @@ class Editor(OldEditor):
         self.st.safe(act)
     def export(self):
         def act():
-            inv=self.require();p,_=QFileDialog.getSaveFileName(self,'Yêu cầu GPT','EDIT_REQUEST_EN.json','JSON (*.json)')
+            inv=self.require();p=pick_export_file(self,self.st.store.path.parent,'Yêu cầu GPT','EDIT_REQUEST_EN.json','JSON (*.json)')
             if p:eng.atomic_json(p,c.director_request(inv,self.report));self.status.setText('Đã xuất yêu cầu GPT text-only')
         self.st.safe(act)
     def proxy(self):
         def act():
-            inv=self.require();folder=QFileDialog.getExistingDirectory(self,'Nơi xuất gói Muse')
+            inv=self.require();folder=pick_export_directory(self,self.st.store.path.parent,'Nơi xuất gói Muse')
             if not folder:return
             root=Path(folder)/('MUSE_ANALYSIS_'+uuid.uuid4().hex[:8]);root.mkdir()
             def work(s,p,e):
@@ -591,9 +592,11 @@ class Shell(QWidget):
         return ''
     def export_hf15(self):
         from .hf15_auto import safe_diagnostic
-        pid=self.st.require_pid();path,_=QFileDialog.getSaveFileName(self,'Xuất chẩn đoán HF15',str(Path.home()/'Desktop'/'HF15_FIX02_DIAGNOSTICS.zip'),'ZIP (*.zip)')
-        if path:
-            safe_diagnostic(self.st.store.path.parent/'hf15'/pid,path);self.st.statusBar().showMessage('Đã xuất ZIP chẩn đoán HF15',8000)
+        def act():
+            pid=self.st.require_pid();path=pick_export_file(self,self.st.store.path.parent,'Xuất chẩn đoán HF15','HF15_FIX02_DIAGNOSTICS.zip','ZIP (*.zip)','logs')
+            if path:
+                safe_diagnostic(self.st.store.path.parent/'hf15'/pid,path);self.st.statusBar().showMessage('Đã xuất ZIP chẩn đoán HF15',8000)
+        self.st.safe(act)
     def open_selected_gpt_if_any(self):
         row=self.jobs.currentRow();item=self.jobs.item(row,1) if row>=0 else None
         if item and item.text().startswith('GPT ·') and not item.text().startswith(('GPT · ROUTER ·','GPT · EXCHANGE ·')):self.st.safe(self.open_selected_gpt)

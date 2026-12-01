@@ -6,6 +6,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QPushButton,QFrame,QStackedWidget,QComboBox,QPlainTextEdit,QTableWidget,QTableWidgetItem,QFileDialog,QInputDialog,QProgressBar,QHeaderView,QSplitter)
 from . import hf12_director as d,r8_engine as eng
 from .storage import Store
+from .workspace_paths import pick_export_file,pick_export_directory
 
 def label(s,style=''):
     w=QLabel(s);w.setWordWrap(True);w.setObjectName(style);return w
@@ -57,7 +58,7 @@ class Editor(QWidget):
         return self.inv
     def export(self):
         def act():
-            inv=self.require();p,_=QFileDialog.getSaveFileName(self,'Yêu cầu GPT','EDIT_REQUEST_EN.json','JSON (*.json)')
+            inv=self.require();p=pick_export_file(self,self.st.store.path.parent,'Yêu cầu GPT','EDIT_REQUEST_EN.json','JSON (*.json)')
             if p:eng.atomic_json(p,d.director_request(inv));self.status.setText('Đã xuất yêu cầu text-only; gửi cùng báo cáo Muse nếu có.')
         self.st.safe(act)
     def import_plan(self):
@@ -76,7 +77,7 @@ class Editor(QWidget):
         self.st.safe(act)
     def proxy(self):
         def act():
-            inv=self.require();folder=QFileDialog.getExistingDirectory(self,'Nơi xuất proxy Muse')
+            inv=self.require();folder=pick_export_directory(self,self.st.store.path.parent,'Nơi xuất proxy Muse')
             if not folder:return
             root=Path(folder)/('MUSE_ANALYSIS_'+uuid.uuid4().hex[:8]);root.mkdir()
             def work(s,p,e):
@@ -99,7 +100,7 @@ class Editor(QWidget):
         def act():
             if not self.draft:raise ValueError('Cần bản dựng trước')
             if not self.st.confirm('Đã xem và chọn bản dựng này làm Picture Lock cho nhạc?'):return
-            p,_=QFileDialog.getSaveFileName(self,'Yêu cầu nhạc Muse','MUSIC_REQUEST_EN.json','JSON (*.json)')
+            p=pick_export_file(self,self.st.store.path.parent,'Yêu cầu nhạc Muse','MUSIC_REQUEST_EN.json','JSON (*.json)')
             if p:eng.atomic_json(p,d.music_request(self.draft));self.status.setText('Gửi JSON và picture.mp4 cho Muse nếu có hỗ trợ')
         self.st.safe(act)
     def mix(self):

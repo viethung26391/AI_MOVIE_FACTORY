@@ -140,3 +140,71 @@ def output_folder(home, pid):
 
 def episode_output_folder(home, pid):
     return _routed_output(home, pid, "episodes")
+
+
+def export_directory(home, kind="exports"):
+    """Resolve the intended output at the source, before opening a save dialog.
+    Never create a new active workspace or infer a profile from a filename.
+    Non-managed/isolated runs retain their own existing home.
+    """
+    from .d_storage import physical_path, require_inside
+    locations = {"exports": ("04. OUTPUTS", "EXPORTS"),
+                 "backups": ("07. BACKUPS", "LIVE_FILM"),
+                 "logs": ("08. LOGS", "LIVE_FILM")}
+    if kind not in locations:
+        raise ValueError("INVALID_EXPORT_KIND")
+    root = os.environ.get("HUNGPV_D_STORAGE_ROOT")
+    if not root:
+        return Path(home)
+    if os.environ.get("HUNGPV_WORKSPACE_LAYOUT_ACTIVE") != "1" or not Path(root).is_absolute():
+        raise ValueError("D_STORAGE_EXPORT_POLICY_INCOMPLETE")
+    root = physical_path(root)
+    if os.name == "nt" and root.drive.upper() != "D:":
+        raise PermissionError("D_STORAGE_PHYSICAL_DRIVE_REQUIRED")
+    if physical_path(home) != require_inside(root / "02. DATA" / "LIVE_FILM", root):
+        raise PermissionError("D_STORAGE_ACTIVE_HOME_REQUIRED")
+    dest = root.joinpath(*locations[kind])
+    actual = require_inside(dest, root)
+    if actual != dest or not dest.is_dir():
+        raise ValueError("D_STORAGE_EXPORT_ROOT_INVALID")
+    return dest
+
+
+def export_suggestion(home, filename, kind="exports"):
+    if not isinstance(filename, str) or not filename or filename in (".", "..") or any(x in filename for x in ("/", chr(92), ":")):
+        raise ValueError("EXPORT_FILENAME_REQUIRED")
+    return export_directory(home, kind) / filename
+
+
+def validate_export_target(home, target, kind="exports"):
+    """User may explicitly choose another folder in the managed D tree.
+    Disallow source checkout, archived original, and escaped physical targets.
+    Never silently substitute a different chosen destination.
+    """
+    from .d_storage import check_output, physical_path
+    if not target:
+        return target
+    export_directory(home, kind)
+    if os.environ.get("HUNGPV_D_STORAGE_ROOT"):
+        root = physical_path(os.environ["HUNGPV_D_STORAGE_ROOT"])
+        chosen = physical_path(target)
+        allowed = tuple(root.joinpath(*parts) for parts in (
+            ("04. OUTPUTS",), ("07. BACKUPS", "LIVE_FILM"), ("08. LOGS", "LIVE_FILM")))
+        if not any(chosen.is_relative_to(p) for p in allowed):
+            raise PermissionError("Chọn nơi xuất trong 04. OUTPUTS, 07. BACKUPS/LIVE_FILM hoặc 08. LOGS/LIVE_FILM.")
+    check_output(target)
+    return target
+
+
+def pick_export_file(parent, home, caption, filename, file_filter, kind="exports"):
+    from PySide6.QtWidgets import QFileDialog
+    suggested = export_suggestion(home, filename, kind)
+    target, _ = QFileDialog.getSaveFileName(parent, caption, str(suggested), file_filter)
+    return validate_export_target(home, target, kind)
+
+
+def pick_export_directory(parent, home, caption, kind="exports"):
+    from PySide6.QtWidgets import QFileDialog
+    dest = export_directory(home, kind)
+    target = QFileDialog.getExistingDirectory(parent, caption, str(dest))
+    return validate_export_target(home, target, kind)
