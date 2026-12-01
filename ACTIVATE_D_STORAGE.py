@@ -140,7 +140,7 @@ def activate(source_root, *, copy_legacy=False):
         raise ValueError("D_MAIN_WORKSPACE_REQUIRED")
     if git(source_root, "branch", "--show-current") != "main" or git(source_root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("CLEAN_MAIN_REQUIRED")
-    layout = read_layout(source_root)
+    layout = read_layout(source_root, active_only=True)
     if layout is None or ACTIVE_NAME not in layout["profiles"]:
         raise ValueError("FIX01C_LIVE_LAYOUT_REQUIRED")
     active = workspace / "02. DATA" / ACTIVE_NAME
@@ -155,7 +155,7 @@ def activate(source_root, *, copy_legacy=False):
         path.mkdir(parents=True, exist_ok=True)
     roots = active_roots(source_root)
     check_launch_processes(source_root)
-    check_studios_closed([active, original])
+    check_studios_closed([active])
     with FileLock(str(active/"studio_instance.lock"), timeout=0):
         before = db_check(active)
         for key, folder in roots.items():
