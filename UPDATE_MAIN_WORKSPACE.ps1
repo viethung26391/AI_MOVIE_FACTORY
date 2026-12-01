@@ -214,6 +214,17 @@ try {
         Write-Host "REPORTS: $Run"
         try {
             Invoke-OfflineChecks -TestRoot $TestRoot
+            Write-Host '===== MUSE RECEIVER EXACT SOURCE / ISOLATED FIXTURE TEST =====' -ForegroundColor Cyan
+            $ReceiverSource = Join-Path $P.muse_home 'gateway\muse2api'
+            $ReceiverStage = Join-Path $Run 'muse-receiver-candidate'
+            & $Py -B (Join-Path $TestRoot 'STAGE_MUSE_RECEIVER.py') $ReceiverSource $ReceiverStage
+            if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER SOURCE STAGING FAILED' }
+            $ReceiverOutput = & $Py -B (Join-Path $TestRoot 'TEST_STAGED_MUSE_RECEIVER.py') $ReceiverStage 2>&1
+            $ReceiverExit = $LASTEXITCODE
+            $ReceiverOutput | Out-Host
+            $ReceiverOutput | Out-File -LiteralPath (Join-Path $Run 'muse-receiver-fixture.log') -Encoding UTF8
+            if ($ReceiverExit -ne 0) { throw 'MUSE RECEIVER FIXTURE FAILED' }
+            Write-Host 'MUSE RECEIVER FIXTURE PASS - STAGED ONLY, NOT INSTALLED' -ForegroundColor Green
             Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green
             Write-Host 'Production database backup/rollback, real launcher and live production are separate acceptance gates.'
         } finally {
