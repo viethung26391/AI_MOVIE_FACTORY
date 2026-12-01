@@ -591,6 +591,10 @@ class Engine:
             refs=verify_shot_gate(self.store,self.pid,Plan(self.store,self.pid),sh,self.professional)
             from .hf16_rules import digest
             self.shot_gate={'shot_id':sh['id'],'input_sha256':ctx['input_sha256'],'direction_sha256':digest(planned[0]),'refs':[{ 'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs], 'state':'SHOT_TECHNICAL_GATE_NOT_SCENE_APPROVAL','professional':self.professional,'assets':gate_assets(self.store,self.pid,Plan(self.store,self.pid),sh,self.professional)}
+            if self.professional:
+                from .cp07_master_reference_plan import decision
+                d=decision(self.store,self.pid,Plan(self.store,self.pid),self.store.scene(self.pid,sh['scene_id']))
+                if d is not None:self.shot_gate['master_reference_plan_sha256']=digest(d)
         prompt=dialogue_r7.prompt_for(sh)
         if planned:prompt+='\n\nHF16 detailed plan takes precedence over generic motion descriptions while preserving approved story and dialogue:\n'+planned[1]
         from .hf16_fix01l import voice_targets
@@ -778,6 +782,24 @@ class Engine:
         p,scenes,shots,slots=self.scope()
         if not scenes or not shots or not slots:return 'BLOCKED',['Chưa có gói kịch bản native đã áp dụng']
         if any(not dialogue_r7.strict(sh) for sh in shots):return 'BLOCKED',['Cần kịch bản V7 có Dialogue Lock']
+        # Establish logical sheet IDs before planning. This does not send media.
+        if self.professional and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
+        authored=bool(self.professional and getattr(self.production_runtime,'studio_intelligence',False) and self.mode in ('master','film'))
+        if authored:
+            from .cp07_master_reference_plan import acquire,scope_sheets
+            states=self.state.setdefault('master_reference_plans',{})
+            for sc in scenes:
+                if sc['id'] in states:continue
+                if self.check_stop():return 'WAIT',[]
+                try:
+                    self.activity('MASTER_REFERENCE_PLAN',sc['id'])
+                    states[sc['id']]={'state':acquire(self.store,self.pid,p,sc,self.production_runtime)}
+                except Exception as ex:
+                    states[sc['id']]={'state':'CONSERVATIVE_REQUIRED','reason':clean_progress_detail(ex)[:240]}
+                return 'WORK',[]
+            raw_sheets=[s for s in slots if pro_master.is_sheet(s)]
+            required_ids={s['slot_id'] for s in scope_sheets(self.store,self.pid,p,scenes,raw_sheets)}
+            slots=[s for s in slots if not pro_master.is_sheet(s) or s['slot_id'] in required_ids]
         original_slots=slots[:];direction_errors=[];eligible={s['id'] for s in shots}
         dispatch=None
         if self.strict_scene_pool and self.mode=='film':
@@ -832,11 +854,11 @@ class Engine:
 
         # Restore prior approved Masters, with actual backup, on worker connection.
         if asset_reuse.sync(self.store,self.pid):return 'WORK',[]
-        if self.professional and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
         sheets=pro_master.scoped_sheets(self.store,self.pid,slots) if self.professional else []
+        if authored:sheets=scope_sheets(self.store,self.pid,p,scenes,sheets)
         if self.professional and self.mode=='film' and any(sh['status']!='QC_PASS' for sh in shots):
             owners={(s['owner_type'],s['owner_id']) for s in slots if asset_reuse.is_master(s)}
-            present={(s['owner_type'],s['owner_id'],s['role']) for s in sheets}
+            present={(s['owner_type'],s['owner_id'],s['role']) for s in pro_master.scoped_sheets(self.store,self.pid,slots)}
             missing_sheets={(t,o) for t,o in owners if any((t,o,r) not in present for r in pro_master.ROLES[t])}
         else:missing_sheets=set()
         if sheets:slots=list({s['slot_id']:s for s in slots+sheets}.values())
@@ -851,7 +873,7 @@ class Engine:
             from .hf16_legacy_recovery import refusal_recorded
             self.state['provider_refusals']=[{'target':j['shot_id'],'job_id':j['id'],'provider_jobid':j['provider_jobid'],
                 'status':'REFUSAL_RECORDED','action':'NO_RESEND','kind':j['kind']} for j in self.store.jobs(self.pid)
-                if j['shot_id'] in targets and refusal_recorded(j)]
+                if j['shot_id'] in (targets|{s['slot_id'] for s in pro_master.scoped_sheets(self.store,self.pid,slots)}) and refusal_recorded(j)]
         errors+=direction_errors
         # A: import validation and structural check, never claim human approval.
         affected={sc['id']:sc for sc in scenes}
@@ -934,7 +956,18 @@ class Engine:
                 except Exception:blocked_owners.add((sheet['owner_type'],sheet['owner_id']))
         def scene_blocked(sc):
             _,_,ss=p.scope(sc['episode_id'],sc['id'])
-            return not self.store.gates(sc)['A'] or any((s['owner_type'],s['owner_id']) in blocked_owners for s in ss if asset_reuse.is_master(s))
+            if not self.store.gates(sc)['A']:return True
+            if authored:
+                from .cp07_master_reference_plan import required_sheets
+                owners={(s['owner_type'],s['owner_id']) for s in ss if asset_reuse.is_master(s)}
+                if owners & missing_sheets:return True
+                try:
+                    for s in ss:
+                        if asset_reuse.is_master(s):native.resolve(self.store,self.pid,s['slot_id'])
+                    for s in required_sheets(self.store,self.pid,p,sc,ss):native.resolve(self.store,self.pid,s['slot_id'])
+                    return False
+                except (ValueError,RuntimeError,OSError,KeyError):return True
+            return any((s['owner_type'],s['owner_id']) in blocked_owners for s in ss if asset_reuse.is_master(s))
         blocked_scenes={sc['id'] for sc in scenes if scene_blocked(sc)}
         if blocked_scenes:errors.append('Cần Master/bảng tham chiếu đã duyệt hoặc kịch bản hợp lệ cho: '+', '.join(sorted(blocked_scenes)))
         allowed_slots={s['slot_id'] for sc in scenes if sc['id'] not in blocked_scenes for s in p.scope(sc['episode_id'],sc['id'])[2]}

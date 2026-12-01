@@ -173,7 +173,7 @@ def export(store,home,pid,target):
     if cp.is_file() and not cp.is_symlink() and links.resolve() in cp.resolve().parents:
         r=json.loads(cp.read_text(encoding='utf-8'))
         if r.get('project_id')==pid:add('screenplay_jobs/current_status.json',{k:r.get(k) for k in ('project_id','request_id','base_revision','state','validation_error','job_id','model','effort','workflow','research_version','evidence_sha256','fact_audit')})
-    add('README.json',{'project_id':pid,'version':'HF16_FIX02_P3_2_6_GENRE01_FIX01L UNIFIED CINEMA CP07 FIX01','omissions':missing,'note':'Explicit project diagnostic; review before sharing. Planned state is not actual QC. Muse prompt receipt records preparation, not provider confirmation. Includes exact creative text requests and responses if hash-verified; review before sharing. No raw SQLite, auth, cookies, profiles or media.'})
+    add('README.json',{'project_id':pid,'version':'HF16_FIX02_P3_2_6_GENRE01_FIX01L UNIFIED CINEMA CP07 MEGA06 FIX02C','omissions':missing,'note':'Explicit project diagnostic; review before sharing. Planned state is not actual QC. Muse prompt receipt records preparation, not provider confirmation. Includes exact creative text requests and responses if hash-verified; review before sharing. No raw SQLite, auth, cookies, profiles or media.'})
     manifest={'files':[{'path':n,'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()} for n,b in sorted(entries.items())]}
     target.parent.mkdir(parents=True,exist_ok=True);fd,tmp=tempfile.mkstemp(dir=target.parent,suffix='.zip');os.close(fd)
     try:

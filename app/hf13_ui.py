@@ -495,7 +495,7 @@ class Creative(QWidget):
 class Shell(QWidget):
     def __init__(self,st,tabs):
         super().__init__(st);self.st=st;self.tabs=tabs;self.signature=None;self.monitor_signature=None;self.last_pid=None;self.gallery_signature=None;h=QHBoxLayout(self);h.setContentsMargins(4,4,4,4);h.setSpacing(10)
-        nav=QFrame();nav.setObjectName('hf13Nav');nav.setFixedWidth(222);n=QVBoxLayout(nav);n.setContentsMargins(14,18,14,14);n.setSpacing(6);n.addWidget(label('◈  MOVIE FACTORY','hf13Title'));n.addWidget(label('V1 / CP07 MEGA05 FIX02B','hf13Muted'));n.addSpacing(12);h.addWidget(nav)
+        nav=QFrame();nav.setObjectName('hf13Nav');nav.setFixedWidth(222);n=QVBoxLayout(nav);n.setContentsMargins(14,18,14,14);n.setSpacing(6);n.addWidget(label('◈  MOVIE FACTORY','hf13Title'));n.addWidget(label('V1 / CP07 MEGA06 FIX02C','hf13Muted'));n.addSpacing(12);h.addWidget(nav)
         area=QWidget();a=QVBoxLayout(area);a.setContentsMargins(0,0,0,0);h.addWidget(area,1);bar=QHBoxLayout();a.addLayout(bar);self.current=label('Chưa chọn dự án','hf13Section');bar.addWidget(self.current,1);self.mode_button=button(bar,'AI DỰ ÁN',lambda:st.safe(self.choose_ai),True);self.stop_button=button(bar,'Dừng sản xuất',lambda:st.safe(st.r8.pause));button(bar,'Cài đặt',lambda:self.go(10));self.stack=QStackedWidget();a.addWidget(self.stack,1)
         dash,v=scroll_page();heading(v,'Production Command Center','STUDIO OVERVIEW  /  Dự án · Tiến độ · AI engines');r=QHBoxLayout();v.addLayout(r);self.metrics=[]
         for s in ('DỰ ÁN','SCENE HIỆN TẠI','SHOT ĐẠT QC','VIDEO ĐÃ TẢI'):

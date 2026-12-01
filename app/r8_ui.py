@@ -362,7 +362,7 @@ class Workspace(QObject):
         old=eng.read_json(eng.checkpoint(self.home,pid));_,all_sh,all_slots=p.scope('');base_slots=[s for s in all_slots if not pro_master.is_sheet(s)];budget=max(1,3*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
         auto=shot_ids is None and self.auto_enabled(pid) and pro_master.gpt_ready(st.store,pid);draft_sheets=mode=='master' and pro_master.gpt_ready(st.store,pid)
         attempts=self.quality_attempts.value()
-        if auto and mode=='film' and not pro_master.all_ready(st.store,pid):raise ValueError('Cần duyệt toàn bộ Master đúng phiên bản trước khi làm phim')
+        if auto and mode=='film' and not getattr(runtime,'studio_intelligence',False) and not pro_master.all_ready(st.store,pid):raise ValueError('Cần duyệt toàn bộ Master đúng phiên bản trước khi làm phim')
         budget=max(budget,attempts*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
         if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Lệnh này cho phép gửi ảnh tham chiếu và (với sản xuất phim) video của đúng dự án tới Muse để tạo media/QC. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả."):return
         import os
