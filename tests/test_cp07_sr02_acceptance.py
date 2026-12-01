@@ -101,3 +101,28 @@ def test_ambiguous_retry_not_repeated(tmp_path,monkeypatch):
     with pytest.raises(TimeoutError):s.live_probe(c,tmp_path,allow_new=True,allow_pre_send_recovery=True)
     assert s.live_probe(c,tmp_path,allow_pre_send_recovery=True)['state']=='PRE_SEND_RETRY_ALREADY_CLAIMED_NO_RESEND'
     assert c.retry_count==1
+
+
+def test_successor_probe_is_distinct_and_keeps_old_identity():
+    old=s.probe_request()
+    new=s.probe_request('BOUNDARY_FIX')
+    assert old['id']=='ac6d43cf1da0d9aa83c695fd55568281a68f56b4de49225eb0db1e362490acb9'
+    assert new['id']!=old['id'] and new['output_contract']!=old['output_contract']
+    assert new['conversation_policy']['facts']['language']=='English'
+    assert '30 to 45 seconds' in new['conversation_policy']['facts']['duration_policy']
+
+
+def test_successor_no_new_without_authorization(tmp_path):
+    c=Client()
+    with pytest.raises(RouteError,match='AUTHORIZATION_REQUIRED'):
+        s.live_probe(c,tmp_path,generation='BOUNDARY_FIX')
+    assert not c.calls
+
+
+def test_successor_live_and_get_only_reuse(tmp_path):
+    c=Client()
+    c.raw=json.dumps(s.probe_request('BOUNDARY_FIX')['conversation_policy']['facts']).encode()
+    r=s.live_probe(c,tmp_path,allow_new=True,generation='BOUNDARY_FIX')
+    assert r['state']=='SAME_THREAD_FACTS_AND_RESULT_PASS'
+    assert s.live_probe(c,tmp_path,generation='BOUNDARY_FIX')==r
+    assert sum(m=='POST' for m,p in c.calls)==1

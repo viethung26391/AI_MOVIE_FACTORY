@@ -43,19 +43,27 @@ EXPECTED={'schema':'HF16_CINEMA_ADVICE_V1','proposals':[
 def need(ok,code):
     if not ok:raise RouteError(code)
 
-def read_known(directory):
+def release_values(spec):
+    # Default remains the historical SR01 release, including test-injected
+    # hashes. A successor supplies a separate immutable release identity.
+    if spec is None:return BASE,CANDIDATE,patch,SCHEMA
+    return spec.BASE,spec.CANDIDATE,spec.patch,spec.SCHEMA
+
+
+def read_known(directory,*,spec=None):
+    base,candidate,_,_=release_values(spec)
     directory=Path(directory).absolute()
     need(directory.is_dir() and directory.resolve()==directory,'SR01_GATEWAY_DIRECTORY_SCOPE')
-    raws={name:gate.read_file(directory/name) for name in BASE}
+    raws={name:gate.read_file(directory/name) for name in base}
     hashes={name:sha(raw) for name,raw in raws.items()}
-    need(all(hashes[name] in (BASE[name],CANDIDATE[name]) for name in BASE),
+    need(all(hashes[name] in (base[name],candidate[name]) for name in base),
          'SR01_GATEWAY_SOURCE_UNKNOWN')
-    mode='BASE' if hashes==BASE else 'CANDIDATE' if hashes==CANDIDATE else 'MIXED'
+    mode='BASE' if hashes==base else 'CANDIDATE' if hashes==candidate else 'MIXED'
     return mode,raws
 
 
-def current(directory):
-    mode,raws=read_known(directory)
+def current(directory,*,spec=None):
+    mode,raws=read_known(directory,spec=spec)
     need(mode!='MIXED','SR01_GATEWAY_SOURCE_MIXED_OR_UNKNOWN')
     return mode,raws
 
@@ -157,9 +165,10 @@ def diagnostic(manager,phase,ex):
     return result
 
 
-def journal_backup(report,saved):
-    need(isinstance(saved,dict) and saved.get('schema')==SCHEMA
-         and saved.get('before')==BASE and saved.get('after')==CANDIDATE
+def journal_backup(report,saved,*,spec=None):
+    base,candidate,_,schema=release_values(spec)
+    need(isinstance(saved,dict) and saved.get('schema')==schema
+         and saved.get('before')==base and saved.get('after')==candidate
          and saved.get('state') in ('BACKUP_VERIFIED','INSTALLING','STARTING','APPLIED','ROLLED_BACK','MANUAL_RECOVERY_REQUIRED'),
          'SR01_JOURNAL_INVALID')
     name=saved.get('backup_name')
@@ -168,65 +177,67 @@ def journal_backup(report,saved):
     backup=report/name
     need(backup.resolve()==backup.absolute() and backup.is_dir(),'SR01_BACKUP_SCOPE')
     manifest=link.load(backup/'manifest.json')
-    need(manifest.get('schema')==SCHEMA and manifest.get('state')=='BACKUP_VERIFIED'
-         and manifest.get('before')==BASE and manifest.get('after')==CANDIDATE
+    need(manifest.get('schema')==schema and manifest.get('state')=='BACKUP_VERIFIED'
+         and manifest.get('before')==base and manifest.get('after')==candidate
          and manifest.get('backup_name')==name and manifest.get('old_pid')==saved.get('old_pid'),
          'SR01_BACKUP_MANIFEST_INVALID')
-    old={n:gate.read_file(backup/n) for n in BASE}
-    need({n:sha(v) for n,v in old.items()}==BASE,'SR01_BACKUP_HASH')
+    old={n:gate.read_file(backup/n) for n in base}
+    need({n:sha(v) for n,v in old.items()}==base,'SR01_BACKUP_HASH')
     return manifest,old
 
 
-def write_exact(directory,target):
+def write_exact(directory,target,*,spec=None):
     # Every current module must be recognized, even during rollback.
-    _,existing=read_known(directory)
+    _,existing=read_known(directory,spec=spec)
     for name,raw in target.items():
         if existing[name]!=raw:gate.atomic(directory/name,raw)
-    need(read_known(directory)[1]==target,'SR01_INSTALLED_HASH_MISMATCH')
+    need(read_known(directory,spec=spec)[1]==target,'SR01_INSTALLED_HASH_MISMATCH')
 
 
-def apply(manager,client,report,fixture_check):
+def apply(manager,client,report,fixture_check,*,spec=None):
     """Resume exact known-source deployment, including failed v1 rollback.
     Caller holds Studio production and managed release locks.
     """
+    base,candidate,patcher,schema=release_values(spec)
     directory=manager.directory
-    mode,raws=read_known(directory)
+    mode,raws=read_known(directory,spec=spec)
     journal=report/'deployment.json'
     pid=manager.managed_pid()
     if journal.exists():
         need(journal.resolve()==journal.absolute() and journal.is_file(),'SR01_JOURNAL_SCOPE')
         saved=link.load(journal)
-        manifest,old=journal_backup(report,saved)
-        files=patch(old)
+        manifest,old=journal_backup(report,saved,spec=spec)
+        files=patcher(old)
         fixture_check(files)
         if (mode=='CANDIDATE' and saved['state']=='APPLIED'
             and type(pid) is int and saved.get('new_pid')==pid):
             cap_ok(client)
+            if spec is not None:spec.verify_new(client)
             return saved
         print('SR01 RESUME',saved['state'],mode,flush=True)
     else:
         need(mode=='BASE','SR01_CANDIDATE_RUNTIME_UNVERIFIED_REVIEW_REQUIRED')
         need(type(pid) is int and pid>0,'SR01_MANAGED_GATEWAY_REQUIRED')
         cap_ok(client)
-        old=raws;files=patch(old)
+        old=raws;files=patcher(old)
         fixture_check(files)
         backup=report/('backup_'+uuid.uuid4().hex)
         backup.mkdir(parents=True,exist_ok=False)
         for name,raw in old.items():
             gate.atomic(backup/name,raw)
-            need(sha(gate.read_file(backup/name))==BASE[name],'SR01_BACKUP_HASH')
-        manifest={'schema':SCHEMA,'state':'BACKUP_VERIFIED','before':BASE,'after':CANDIDATE,
+            need(sha(gate.read_file(backup/name))==base[name],'SR01_BACKUP_HASH')
+        manifest={'schema':schema,'state':'BACKUP_VERIFIED','before':base,'after':candidate,
                   'old_pid':pid,'backup_name':backup.name}
         link.save(backup/'manifest.json',manifest)
         link.save(journal,manifest)
-        journal_backup(report,manifest)
+        journal_backup(report,manifest,spec=spec)
     # Drain outside mutation/rollback block: a busy service must be left alone.
     ensure_stopped(manager)
     phase='INSTALL'
     try:
         need(stopped(manager),'SR01_GATEWAY_NOT_STOPPED')
         link.save(journal,dict(manifest,state='INSTALLING'))
-        write_exact(directory,files)
+        write_exact(directory,files,spec=spec)
         phase='START'
         link.save(journal,dict(manifest,state='STARTING'))
         launched=manager.start()
@@ -234,7 +245,8 @@ def apply(manager,client,report,fixture_check):
         phase='VERIFY_RUNTIME'
         actual=wait_running(manager,client,launcher_pid)
         need(type(actual) is int and actual>0,'SR01_MANAGED_PID_INVALID')
-        need(current(directory)==('CANDIDATE',files),'SR01_INSTALLED_HASH_MISMATCH')
+        if spec is not None:spec.verify_new(client)
+        need(current(directory,spec=spec)==('CANDIDATE',files),'SR01_INSTALLED_HASH_MISMATCH')
         result=dict(manifest,state='APPLIED',new_pid=actual,launcher_pid=launcher_pid,
                     managed_restart_verified=True)
         link.save(journal,result)
@@ -248,9 +260,9 @@ def apply(manager,client,report,fixture_check):
             ensure_stopped(manager)
             need(stopped(manager),'SR01_ROLLBACK_GATEWAY_BUSY')
             rollback_phase='ROLLBACK_SOURCE'
-            _,verified_old=journal_backup(report,manifest)
-            write_exact(directory,verified_old)
-            need(current(directory)==('BASE',old),'SR01_ROLLBACK_HASH_MISMATCH')
+            _,verified_old=journal_backup(report,manifest,spec=spec)
+            write_exact(directory,verified_old,spec=spec)
+            need(current(directory,spec=spec)==('BASE',old),'SR01_ROLLBACK_HASH_MISMATCH')
             rollback_phase='ROLLBACK_START'
             launched=manager.start()
             actual=wait_running(manager,client,launched.get('pid'))

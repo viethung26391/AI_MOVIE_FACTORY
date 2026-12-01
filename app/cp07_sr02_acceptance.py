@@ -24,9 +24,13 @@ QUESTION={'schema':'CP07_CONVERSATION_QUESTION_V1','kind':'CLARIFICATION',
 def need(ok,code):
     if not ok:raise RouteError(code)
 
-def probe_request():
-    facts=facts_from({'language':'Vietnamese','target_sec':30},
-                     {'smart_duration_policy':policy(30,'FLEXIBLE',min_seconds=25,max_seconds=40)},enhanced=True)
+def probe_request(generation='ORIGINAL'):
+    # The corrective test is a different, explicitly authorized benign
+    # question. Never reuse or overwrite the historical UNKNOWN claim.
+    need(generation in ('ORIGINAL','BOUNDARY_FIX'),'SR02_PROBE_GENERATION')
+    language,target,lo,hi=('Vietnamese',30,25,40) if generation=='ORIGINAL' else ('English',35,30,45)
+    facts=facts_from({'language':language,'target_sec':target},
+                     {'smart_duration_policy':policy(target,'FLEXIBLE',min_seconds=lo,max_seconds=hi)},enhanced=True)
     need(set(facts)==set(FIELDS),'SR02_FACT_POLICY')
     conv={'protocol':VERSION,'question_mode':EXACT_MODE,'max_turns':3,'facts':facts}
     identity=digest({'schema':SCHEMA,'policy':conv,'question':QUESTION})
@@ -72,14 +76,14 @@ def fresh_caps(client):
          and c.get('inline_json_receipt_v1') is True,'SR02_GATEWAY_CAPABILITY_REQUIRED')
     return c
 
-def live_probe(client,folder,*,allow_new=False,allow_pre_send_recovery=False,
+def live_probe(client,folder,*,allow_new=False,allow_pre_send_recovery=False,generation='ORIGINAL',
                clock=time.monotonic,sleep=time.sleep):
     folder=Path(folder).absolute()
     need(folder.resolve()==folder,'SR02_REPORT_SCOPE')
     folder.mkdir(parents=True,exist_ok=True)
     with FileLock(str(folder/'probe.lock'),timeout=0):
         claim=folder/'probe_claim.json'
-        req=probe_request()
+        req=probe_request(generation)
         if claim.exists():
             need(claim.resolve()==claim.absolute() and link.load(claim)=={'schema':SCHEMA,'request':req,'sha256':digest(req)},'SR02_CLAIM_MISMATCH')
         else:
@@ -145,16 +149,63 @@ def live_probe(client,folder,*,allow_new=False,allow_pre_send_recovery=False,
         link.save(folder/'acceptance.json',report)
         return report
 
+class BoundaryRelease:
+    from STAGE_MUSE_RECEIVER_SR02 import BASE,CANDIDATE,patch
+    patch=staticmethod(patch)
+    SCHEMA='SR02_BOUNDARY_RELEASE_V1'
+
+    @staticmethod
+    def verify_new(client):
+        need(fresh_caps(client).get('native_pre_send_boundary_v1') is True,'SR02_BOUNDARY_CAPABILITY_REQUIRED')
+
+
+def boundary_fixtures(report,files):
+    import subprocess,uuid
+    from . import cp07_mega01_release as gate
+    from STAGE_MUSE_RECEIVER_SR02 import CANDIDATE,sha
+    need({k:sha(v) for k,v in files.items()}==CANDIDATE,'SR02_FIXTURE_SOURCE_HASH')
+    folder=report/('receiver_fixture_'+uuid.uuid4().hex)
+    folder.mkdir()
+    for name,raw in files.items():gate.atomic(folder/name,raw)
+    command=[sys.executable,'-B',str(Path(__file__).resolve().parents[1]/'TEST_SR02_RECEIVER.py'),str(folder)]
+    p=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=90)
+    (folder/'fixture.log').write_text(p.stdout+p.stderr,encoding='utf-8')
+    need(p.returncode==0 and 'Ran 13 tests' in p.stdout+p.stderr,'SR02_RECEIVER_FIXTURE_FAILED')
+    print('SR02 EXACT RECEIVER FIXTURE 13/13 PASS',flush=True)
+
+
+def original_unknown(client,report):
+    """Inspect the exact legacy failure. No retry, no state rewrite."""
+    req=probe_request()
+    claim=report/'live_probe'/'probe_claim.json'
+    need(claim.is_file() and claim.resolve()==claim.absolute()
+         and link.load(claim)=={'schema':SCHEMA,'request':req,'sha256':digest(req)},'SR02_ORIGINAL_CLAIM')
+    r=client._request('GET','/v1/hf16/text/jobs/'+req['id'],timeout=15)
+    verify_identity(req,r)
+    detail=r.get('error_detail') or {}
+    frames=detail.get('frames',[])
+    need(r.get('state')=='UNKNOWN' and r.get('error')=='MuseGenerationError'
+         and r.get('send_boundary') is True and r.get('safe_retry') is False
+         and r.get('cleanup_pending') is False and not r.get('conversation_turns')
+         and not any(r.get(k) for k in ('text','native_artifact','native_review','response_source','output_sha256'))
+         and isinstance(frames,list) and any(isinstance(f,dict) and f.get('module')=='engine.py'
+                      and f.get('function')=='ensure_page' for f in frames),
+         'SR02_ORIGINAL_FAILURE_NOT_EXACT')
+    return {'job_id':req['id'],'state':'UNKNOWN','error':'MuseGenerationError',
+            'phase':'ensure_page','no_resend':True}
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source-root',required=True,type=Path)
     p.add_argument('--report-root',required=True,type=Path)
     p.add_argument('--allow-authorized-text-probe',action='store_true')
+    p.add_argument('--apply-boundary-fix',action='store_true',help='Install exact SR02 successor; old UNKNOWN is never replayed.')
     a=p.parse_args()
     try:
         from .d_storage import read_policy,active_roots,configure_d_storage
         from .workspace_paths import read_layout,same_path
-        from .cp07_sr01_release import current,CANDIDATE
+        from .cp07_sr01_release import current,apply
         from .muse2api_manager import GatewayManager,LOCAL_URL
         from .providers import MuseClient
         root=a.source_root.resolve()
@@ -168,16 +219,32 @@ def main():
         configure_d_storage(root,pol,install_guard=False)
         manager=GatewayManager(pol['muse_home'])
         with FileLock(str(home/'studio_instance.lock'),timeout=0),FileLock(str(home/'r8_production.lock'),timeout=0),FileLock(str(manager.data_home/'gateway'/'mega01_release.lock'),timeout=0):
-            need(current(manager.directory)[0]=='CANDIDATE' and manager.managed_pid() is not None,'SR02_SR01_GATEWAY_REQUIRED')
+            if not a.apply_boundary_fix:
+                need(current(manager.directory)[0]=='CANDIDATE' and manager.managed_pid() is not None,'SR02_SR01_GATEWAY_REQUIRED')
             secret=manager.secret();client=MuseClient(secret,LOCAL_URL,timeout=10,admin_key=secret)
             try:
-                fresh_caps(client)
-                print('SR02 EXISTING SR01 GATEWAY VERIFIED / NO RESTART',flush=True)
-                if not a.allow_authorized_text_probe and not (report/'live_probe'/'probe_claim.json').is_file():
+                if a.apply_boundary_fix:
+                    fix=report/'boundary_fix'
+                    fix.mkdir(exist_ok=True)
+                    need(fix.resolve()==fix.absolute(),'SR02_REPORT_SCOPE')
+                    deployed=apply(manager,client,fix,lambda files:boundary_fixtures(fix,files),spec=BoundaryRelease)
+                    BoundaryRelease.verify_new(client)
+                    print('SR02 BOUNDARY FIX DEPLOYMENT',json.dumps(deployed,ensure_ascii=True),flush=True)
+                    old=original_unknown(client,report)
+                    link.save(fix/'original_observation.json',old)
+                    print('SR02 ORIGINAL RETAINED',json.dumps(old,ensure_ascii=True),flush=True)
+                    probe_dir=fix/'live_probe'
+                    generation='BOUNDARY_FIX'
+                else:
+                    fresh_caps(client)
+                    print('SR02 EXISTING SR01 GATEWAY VERIFIED / NO RESTART',flush=True)
+                    probe_dir=report/'live_probe'
+                    generation='ORIGINAL'
+                if not a.allow_authorized_text_probe and not (probe_dir/'probe_claim.json').is_file():
                     print('SR02 LIVE NOT AUTHORIZED',flush=True)
                     return 3
-                result=live_probe(client,report/'live_probe',allow_new=a.allow_authorized_text_probe,
-                                  allow_pre_send_recovery=a.allow_authorized_text_probe)
+                result=live_probe(client,probe_dir,allow_new=a.allow_authorized_text_probe,
+                                  allow_pre_send_recovery=a.allow_authorized_text_probe,generation=generation)
                 print('SR02 ACCEPTANCE',json.dumps(result,ensure_ascii=True),flush=True)
                 return 0 if result['state']=='SAME_THREAD_FACTS_AND_RESULT_PASS' else 3
             finally:client.session.close()
