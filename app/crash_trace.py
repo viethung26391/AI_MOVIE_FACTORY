@@ -15,6 +15,8 @@ def start(home):
     old=sys.excepthook
     def hook(t,v,b):
         record('python_exception',error_type=t.__name__)
+        from .ai_review_sync import record_exception
+        record_exception(v,b,'PYTHON_EXCEPTION')
         # Traceback may include paths; retained locally, not exported automatically.
         traceback.print_exception(t,v,b,file=_handle);_handle.flush();old(t,v,b)
     sys.excepthook=hook
