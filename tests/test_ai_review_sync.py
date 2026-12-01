@@ -1,0 +1,134 @@
+import json
+import os
+import sqlite3
+import subprocess
+from pathlib import Path
+import pytest
+
+from app import ai_review_sync as r
+from AI_REVIEW_SYNC import test_summary as read_test_summary
+
+COMMIT="a"*40
+
+def context(tmp_path):
+    workspace=tmp_path/"workspace"
+    source=workspace/"01. Muse Video"
+    source.mkdir(parents=True)
+    ctx=r.Review(workspace,source,COMMIT)
+    ctx.init_dirs()
+    return ctx
+
+def reports(ctx):
+    return list((ctx.root/"03. ERROR_REPORTS").glob("*.json"))
+
+def test_report_dedup_and_safe_exception(tmp_path):
+    ctx=context(tmp_path)
+    secret="cookie=PRIVATE_CONTENT_123"
+    ctx.exception(ValueError("timeout "+secret))
+    ctx.exception(ValueError("timeout "+secret))
+    paths=reports(ctx)
+    assert len(paths)==1
+    data=paths[0].read_text(encoding="utf-8")
+    assert secret not in data
+    assert "TIMEOUT_UNKNOWN" in data
+    assert COMMIT in data
+
+def test_projection_never_exports_raw_credentials(tmp_path):
+    ctx=context(tmp_path)
+    data=ctx.workspace/"02. DATA"
+    data.mkdir()
+    p=data/"studio.db"
+    db=sqlite3.connect(p)
+    try:
+        db.executescript("""
+        CREATE TABLE muse_jobs(id,project_id,shot_id,kind,status,error,created_at,updated_at,provider_jobid,account_email,response_json);
+        CREATE TABLE workflow_progress(work_id,project_id,item_id,category,state,detail,created_at,updated_at,account_id);
+        CREATE TABLE ai_exchanges(exchange_id,project_id,provider,state,send_boundary,error_code,created_at,updated_at,request_bytes,response_bytes);
+        CREATE TABLE r8_control_events(id,project_id,run_id,ts,stage,target,job_id,detail);
+        """)
+        t="2026-12-01T01:01:00+00:00"
+        db.execute("INSERT INTO muse_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            ("J_123456789ABC","MOV_123456789A","SC001_SH001","video","failed","503 token PRIVATE_SECRET",t,t,"task_PRIVATE_SECRET","private@example.org","RAW_PRIVATE_SECRET"))
+        db.execute("INSERT INTO workflow_progress VALUES(?,?,?,?,?,?,?,?,?)",
+            ("WORK_123456789ABCDEF012","MOV_123456789A","SC001_SH001","PROXY_TEST","FAILED","proxy http://user:PRIVATE_SECRET@example.org",t,t,"PRIVATE_SECRET"))
+        db.execute("INSERT INTO ai_exchanges VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ("PRIVATE_SECRET","MOV_123456789A","GPT","UNKNOWN",1,"timeout PRIVATE_SECRET",t,t,50,0))
+        db.execute("INSERT INTO r8_control_events VALUES(?,?,?,?,?,?,?,?)",
+            (1,"MOV_123456789A","PRIVATE_SECRET",t,"STATE","","","REVIEW_REQUIRED"))
+        db.commit()
+    finally:db.close()
+    assert ctx.collect(p)==4
+    assert ctx.collect(p)==0
+    assert len(reports(ctx))==4
+    combined="".join(x.read_text(encoding="utf-8") for x in reports(ctx))
+    assert "PRIVATE_SECRET" not in combined and "private@example.org" not in combined
+    assert "HTTP_503_UNAVAILABLE_CAUSE_UNKNOWN" in combined
+    assert "REVIEW_REQUIRED" in combined and "NOT_RECORDED_BY_LEGACY_LEDGER" in combined
+    assert "SC001_SH001" in combined
+
+def test_path_escape_rejected(tmp_path):
+    ctx=context(tmp_path)
+    outside=tmp_path/"outside"
+    outside.mkdir()
+    link=ctx.root/"escape"
+    if os.name=="nt":
+        from app.workspace_paths import make_junction
+        make_junction(link,outside)
+    else:link.symlink_to(outside,target_is_directory=True)
+    with pytest.raises(PermissionError):ctx.write(link/"bad.json",{})
+    with pytest.raises(PermissionError):ctx.write(outside/"bad.json",{})
+    assert not list(outside.iterdir())
+
+def test_source_policy_excludes_secret_and_private_paths():
+    assert r.source_file_allowed("app/media.py")
+    assert r.source_file_allowed("tests/test_main_storage_layout.py")
+    assert not r.source_file_allowed(".env")
+    assert not r.source_file_allowed("data/studio.db")
+    assert not r.source_file_allowed("gateway/.env.local")
+    assert not r.source_file_allowed("../bad.py")
+    assert not r.source_file_allowed("app/cookies.json")
+    token="sk-"+"A"*40
+    text,reason=r.source_text(("api_key = '"+token+"'").encode())
+    assert text is None and reason=="POTENTIAL_SECRET_LITERAL"
+
+def test_committed_source_only_and_repeatable_snapshot(tmp_path):
+    ctx=context(tmp_path)
+    def git(*args):
+        subprocess.run(["git","-C",str(ctx.source),*args],check=True,capture_output=True)
+    git("init","-q")
+    git("config","user.email","test@example.invalid")
+    git("config","user.name","Unit Test")
+    (ctx.source/"app").mkdir()
+    (ctx.source/"app"/"one.py").write_text("original = True\n",encoding="utf-8")
+    (ctx.source/"README.md").write_text("# review\n",encoding="utf-8")
+    (ctx.source/".env").write_text("KEY=SECRET_PRIVATE",encoding="utf-8")
+    (ctx.source/"bad.py").write_text("api_key='sk-"+"A"*40+"'\n",encoding="utf-8")
+    git("add",".")
+    git("commit","-qm","fixture")
+    ctx.commit=r.commit_at(ctx.source)
+    (ctx.source/"app"/"one.py").write_text("dirty = True\n",encoding="utf-8")
+    (ctx.source/"untracked.py").write_text("untracked = True\n",encoding="utf-8")
+    one=r.publish_source(ctx);two=r.publish_source(ctx)
+    assert one==two and one["published"]==2 and one["excluded"]==2
+    txt="".join(x.read_text(encoding="utf-8") for x in ctx.root.rglob("*.txt"))
+    assert "original = True" in txt
+    assert "dirty = True" not in txt and "untracked = True" not in txt
+    assert "SECRET_PRIVATE" not in txt and ("sk-"+"A"*40) not in txt
+
+def test_junit_summary_never_copies_failure_text(tmp_path):
+    p=tmp_path/"pytest.xml"
+    p.write_text("""<testsuites><testsuite tests="2" failures="1" errors="0" skipped="0">
+      <testcase classname="tests.test_review" name="test_example[PRIVATE_SECRET]">
+      <failure>PRIVATE_SECRET</failure><system-out>PRIVATE_SECRET</system-out></testcase>
+      <testcase classname="tests.test_review" name="test_pass"/></testsuite></testsuites>""",encoding="utf-8")
+    result=read_test_summary(p)
+    assert result["tests"]==2 and result["failures"]==1
+    assert result["failed_tests"]==[{"module":"test_review","test":"test_example"}]
+    assert "PRIVATE_SECRET" not in json.dumps(result)
+
+def test_missing_database_and_disabled_isolation(tmp_path,monkeypatch):
+    ctx=context(tmp_path)
+    with pytest.raises(ValueError):ctx.collect(ctx.workspace/"missing.db")
+    monkeypatch.setenv("QT_QPA_PLATFORM","offscreen")
+    monkeypatch.setenv("HUNGPV_D_STORAGE_ROOT",str(ctx.workspace))
+    assert r.enabled_review(ctx.source) is None
