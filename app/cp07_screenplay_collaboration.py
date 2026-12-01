@@ -45,6 +45,12 @@ def collaborate(client,folder,base_id,raw,pack,notify):
         # Keep complete text planning inputs and delivered skill references.
         ctx['request_documents']={n:z.read(n).decode('utf-8') for n in z.namelist()
                                   if n.startswith('context/') and n.endswith(('.json','.md','.txt','.srt'))}
+    from .film_skill_recipe import AUTHOR_DOCUMENT,PACKAGE_DOCUMENT,strict_json
+    # Package-only guidance belongs to the final compiler, not the author.
+    # The immutable original ZIP retains both documents.
+    ctx['request_documents'].pop(PACKAGE_DOCUMENT,None)
+    recipe_author=ctx['request_documents'].get(AUTHOR_DOCUMENT)
+    recipe_author=strict_json(recipe_author.encode('utf-8')) if recipe_author is not None else None
     ctx['request_identity']={k:pack[k] for k in ('project_id','request_id','base_revision')}
     ctx['facts']=pack['facts']
     instruction=AUTHORITY+'\n'+legacy.DRAFT_CONTRACT
@@ -80,6 +86,9 @@ def collaborate(client,folder,base_id,raw,pack,notify):
         notify('Muse · làm giàu Scene '+sc['id'])
         scene_context={'project':project,'user_note':ctx.get('user_note',''),'story':draft['overview']['story'],
                        'scene':sc,'facts':pack['facts']}
+        if recipe_author is not None:
+            scene_context['ufs_scene_reference']={k:recipe_author[k] for k in ('recipe_id','recipe_plan_sha256','specialization','policy','dispatch_authorized')}
+            scene_context['ufs_scene_reference']['screenplay']=recipe_author['stage_guidance']['screenplay']
         from .cp07_scene_advice_recovery import recovered_advice
         stage='SC_'+digest(sc['id'])[:32]
         recovered=recovered_advice(client.core.root,folder,base_id+'_'+stage,sc['id'])

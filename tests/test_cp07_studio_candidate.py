@@ -197,3 +197,51 @@ def test_refusal_reconciliation_rejects_changed_hash(tmp_path):
         state='COMPLETED',outbound_prompt=prompt,prompt_sha256=sha,text=REFUSAL_VI,output_sha256='0'*64))
     assert t.reconcile_refusal('SCREENPLAY',ctx,instruction) is None
     assert not m.calls
+
+
+def test_recipe_author_package_preserves_request_and_resume(tmp_path,monkeypatch):
+    """Real export/owner/compiler and synthetic transport; intake is stubbed."""
+    from app import film_skill_recipe as ufs
+    from test_ufs_curated_recipe import stage_plan
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('Fiction','A fictional magic watch.',language='en-US')
+        m=Muse(tmp_path,pid);r=runtime(tmp_path,pid,m)
+        # Existing mock runtime opts into intelligence for this integration test.
+        # Keep actual fixture contract's duration and output schema intact.
+        r.studio_intelligence=True
+        def compile_fixture(raw,recipe,inputs,chosen):
+            assert recipe=='HH3D_US'
+            p=stage_plan();preview={'recipe_id':recipe,'bundle_sha256':ufs.BUNDLE_SHA,
+              'status':'UNBOUND_PREVIEW_ONLY','dispatch_authorized':False,
+              'existing_inputs':inputs,'existing_inputs_sha256':ufs.digest(inputs),
+              'recipe_inputs':chosen,'recipe_inputs_sha256':ufs.digest(chosen)}
+            p['preview']=dict(preview,sha256=ufs.digest(preview))
+            p.pop('sha256');return dict(p,sha256=ufs.digest(p))
+        monkeypatch.setattr(ufs,'compile_research_recipe',compile_fixture)
+        out=execute(db,pid,r,note='Keep the original story.',recipe_bundle=b'fixture',
+                    recipe_id='HH3D_US',recipe_inputs={'cong_thuc':'WIN_01'})
+        assert out['state']=='DRAFT_READY',out
+        import zipfile
+        from pathlib import Path
+        path=Path(out['request_path']);raw=path.read_bytes()
+        with zipfile.ZipFile(path) as z:
+            author=json.loads(z.read(ufs.AUTHOR_DOCUMENT))
+            package=json.loads(z.read(ufs.PACKAGE_DOCUMENT))
+            assert author['recipe_id']=='HH3D_US'
+            assert author['recipe_plan_sha256']==out['ufs_recipe_plan_sha256']
+            assert author['recipe_inputs']=={'cong_thuc':'WIN_01'}
+            assert set(author['stage_guidance'])==set(ufs.AUTHOR_STAGES)
+            assert set(package['stage_guidance'])==set(ufs.PACKAGE_STAGES)
+            assert json.loads(z.read('context/project.json'))['idea']=='A fictional magic watch.'
+        assert ufs.AUTHOR_DOCUMENT in m.job['prompt'] and ufs.PACKAGE_DOCUMENT in m.job['prompt']
+        monkeypatch.setattr(ufs,'compile_research_recipe',lambda *a:pytest.fail('Resume must not recompile'))
+        assert execute(db,pid,r,resume=True)==out
+        assert path.read_bytes()==raw and len(m.calls)==2
+        with pytest.raises(RouteError,match='NEW_OWNER'):
+            execute(db,pid,r,resume=True,recipe_id='GENERAL_FILM',recipe_bundle=b'other')
+        assert len(m.calls)==2
+        path.write_bytes(raw+b'changed')
+        with pytest.raises(RouteError,match='REQUEST_HASH'):execute(db,pid,r,resume=True)
+        assert len(m.calls)==2
+    finally:db.close()

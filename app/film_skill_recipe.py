@@ -543,3 +543,89 @@ def stage_reference(plan, stage):
             'specialization':deepcopy(choice if stage=='concept' else choice['selected']),
             'policy':COMMON_CRAFT_POLICY,'dispatch_authorized':False}
     return dict(body, sha256=digest(body))
+
+
+# UFS02-B1: references for the existing screenplay author and package tasks.
+# These are not additional AI calls, new result schemas, or send permission.
+AUTHOR_DOCUMENT = 'context/ufs_recipe_author.json'
+PACKAGE_DOCUMENT = 'context/ufs_recipe_package.json'
+AUTHOR_STAGES = ('concept', 'bible', 'screenplay')
+PACKAGE_STAGES = ('script_review', 'masters', 'shot_direction', 'keyframe')
+
+
+def author_documents(plan):
+    """Derive bounded, deterministic guidance from a pinned, resolved plan.
+
+    A specialized AUTO choice is intentionally not silently resolved here.
+    The future concept selection workflow must persist the selected mechanism
+    before a combined authoring request can use later stages.
+    """
+    require(isinstance(plan, dict) and isinstance(plan.get('preview'), dict),
+            'RECIPE_AUTHOR_PLAN')
+    preview = plan['preview']
+    require(preview.get('recipe_id') == plan.get('recipe_id')
+            and preview.get('bundle_sha256') == BUNDLE_SHA
+            and preview.get('status') == 'UNBOUND_PREVIEW_ONLY'
+            and preview.get('dispatch_authorized') is False
+            and preview.get('sha256') == digest({k:v for k,v in preview.items() if k!='sha256'})
+            and isinstance(preview.get('existing_inputs'), dict)
+            and isinstance(preview.get('recipe_inputs'), dict)
+            and preview.get('existing_inputs_sha256') == digest(preview['existing_inputs'])
+            and preview.get('recipe_inputs_sha256') == digest(preview['recipe_inputs']),
+            'RECIPE_AUTHOR_PREVIEW_HASH')
+    require(plan.get('recipe_id') in A_IDS, 'RECIPE_AUTHOR_ID')
+    require(plan.get('catalog_selection', {}).get('state') in
+            ('USER_SELECTED', 'NOT_APPLICABLE'), 'RECIPE_AUTHOR_CATALOG_UNRESOLVED')
+    require((plan['recipe_id']=='GENERAL_FILM') ==
+            (plan['catalog_selection']['state']=='NOT_APPLICABLE'), 'RECIPE_AUTHOR_CATALOG_SCOPE')
+
+    def document(stages, scope):
+        # Validate each stage against the full pinned research plan. Keep
+        # research-only logical outputs out of the native output contract.
+        refs = {}
+        for stage in stages:
+            ref = stage_reference(plan, stage)
+            refs[stage] = {'guidance_en': ref['contract']['guidance_en'],
+                           'reference_sha256': ref['sha256']}
+        value = {'schema':'UFS_AUTHOR_REFERENCE_V1','scope':scope,
+                 'recipe_id':plan['recipe_id'],'recipe_plan_sha256':plan['sha256'],
+                 'specialization':deepcopy(plan['catalog_selection']['selected']),
+                 'stage_guidance':refs,'policy':COMMON_CRAFT_POLICY,
+                 'dispatch_authorized':False}
+        if scope=='AUTHOR':value['recipe_inputs']=deepcopy(preview['recipe_inputs'])
+        require(len(json.dumps(value,ensure_ascii=False,allow_nan=False).encode('utf-8'))<=32000,
+                'RECIPE_AUTHOR_REFERENCE_LIMIT')
+        return dict(value, sha256=digest(value))
+
+    return {AUTHOR_DOCUMENT:document(AUTHOR_STAGES,'AUTHOR'),
+            PACKAGE_DOCUMENT:document(PACKAGE_STAGES,'PACKAGE')}
+
+
+def author_input_snapshot(project, user_note, policy):
+    require(isinstance(project,dict) and isinstance(user_note,str) and isinstance(policy,dict),
+            'RECIPE_AUTHOR_INPUT')
+    return deepcopy({'project':project,'user_note':user_note,'policy':policy})
+
+
+def verify_author_inputs(plan, project, user_note, policy):
+    author_documents(plan)
+    require(plan['preview']['existing_inputs']==author_input_snapshot(project,user_note,policy),
+            'RECIPE_AUTHOR_INPUT_CHANGED')
+
+
+def verify_author_request(raw, plan, policy):
+    """Validate exact exported references against the owner, not current presets."""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        names=z.namelist()
+        found=[n for n in names if n.startswith('context/ufs_recipe_')]
+        if plan is None:
+            require(not found,'RECIPE_AUTHOR_UNOWNED_DOCUMENT')
+            return
+        expected=author_documents(plan)
+        require(len(found)==len(expected) and set(found)==set(expected),
+                'RECIPE_AUTHOR_DOCUMENTS_MISSING_OR_EXTRA')
+        project=strict_json(z.read('context/project.json'))
+        task=strict_json(z.read('task.json'))
+        verify_author_inputs(plan,project,task['user_note'],policy)
+        for name,value in expected.items():
+            require(strict_json(z.read(name))==value,'RECIPE_AUTHOR_DOCUMENT_CHANGED')

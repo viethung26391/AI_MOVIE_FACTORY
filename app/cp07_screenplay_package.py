@@ -76,6 +76,18 @@ def finish_prepared(store,rec,client,notify):
     link.require(link.sha(raw)==rec['request_sha256'],'REQUEST_CHANGED')
     link.require(all(m[k]==rec[k] for k in ('project_id','request_id','base_revision')),'REQUEST_IDENTITY_MISMATCH')
     link.require(store.project(pid)['revision']==rec['base_revision'] and not store.one('SELECT id FROM proposals WHERE request_id=?',(rid,)),'PROJECT_REVISION_OR_PROPOSAL_CHANGED')
+    # Validate a new recipe-bound request before research or any provider call.
+    # Historical request/owner bytes and task IDs are never rewritten.
+    from .film_skill_recipe import verify_author_request
+    from .cp07_studio_candidate import owner_path,read_owner,verify_recipe_checkpoint
+    if 'ufs_recipe_plan_sha256' in rec:
+        if not owner_path(home,pid).is_file():raise RouteError('UFS_RECIPE_OWNER_REQUIRED')
+        recipe_owner=read_owner(home,pid)
+        if recipe_owner['policy']!=client.policy or rec.get('cp07_candidate')!=recipe_owner['sha256']:
+            raise RouteError('UFS_RECIPE_OWNER_SCOPE')
+        verify_recipe_checkpoint(home,pid,recipe_owner,rec)
+    else:
+        verify_author_request(raw,None,client.policy)
     task_id='PKG_'+digest({'request_id':rid,'project_id':pid,'request_sha256':rec['request_sha256']})
     from .cp07_screenplay_research import acquire_pack, repair_once
     acquired=False
@@ -98,6 +110,7 @@ def finish_prepared(store,rec,client,notify):
     binding={'schema':'CP07_PREPARED_SCREENPLAY_V1','project_id':pid,'request_id':rid,
              'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
              'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
+    if 'ufs_recipe_plan_sha256' in rec:binding['ufs_recipe_plan_sha256']=rec['ufs_recipe_plan_sha256']
     if client.draft_context_version is not None:binding['draft_context_version']=client.draft_context_version
     if client.native_output_version is not None:binding['native_output_version']=client.native_output_version
     if client.creative_output_version is not None:binding['creative_output_version']=client.creative_output_version

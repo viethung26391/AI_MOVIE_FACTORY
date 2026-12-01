@@ -55,6 +55,12 @@ def read_owner(home,pid):
         if rec['creative_output_version']!=CREATIVE_VERSION or 'draft_context_version' in rec:
             raise RouteError('CREATIVE_OUTPUT_OWNER_INVALID')
         check_policy(rec['policy'],rec.get('native_output_version')==NATIVE_VERSION,True)
+    if 'ufs_recipe_plan' in rec:
+        from .film_skill_recipe import author_documents
+        plan=rec['ufs_recipe_plan'];author_documents(plan)
+        inputs=plan['preview']['existing_inputs']
+        if inputs['project'].get('id')!=pid or inputs['policy']!=rec['policy']:
+            raise RouteError('UFS_RECIPE_OWNER_SCOPE')
     if rec['legacy']!=legacy_snapshot(home,pid):raise RouteError('CP07_CANDIDATE_LEGACY_CHANGED')
     return rec
 
@@ -122,9 +128,12 @@ def check_intelligence_owner(owner,runtime):
     if owner.get('creative_output_version')!=(CREATIVE_VERSION if getattr(runtime,'creative_markdown',False) else None):
         raise RouteError('CREATIVE_OUTPUT_OWNER_CHANGED')
 
-def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True):
+def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True,recipe_bundle=None,recipe_id=None,recipe_inputs=None):
     home=Path(store.path.parent).resolve();require_id(pid)
     if runtime.home!=home or runtime.pid!=pid:raise RouteError('CP07_STUDIO_SCOPE_MISMATCH')
+    selected=recipe_bundle is not None or recipe_id is not None or recipe_inputs is not None
+    if selected and (resume or not isinstance(recipe_bundle,bytes) or recipe_id is None):
+        raise RouteError('UFS_RECIPE_SELECTION_REQUIRES_NEW_OWNER')
     path=owner_path(home,pid);path.parent.mkdir(parents=True,exist_ok=True)
     current=current_path(home,pid)
     with FileLock(str(home/'r8_production.lock'),timeout=0), FileLock(str(path)+'.lock',timeout=0):
@@ -138,6 +147,8 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             if (rec.get('cp07_candidate')!=owner['sha256'] or rec.get('request_id')!=owner['request_id'] or
                 rec.get('project_id')!=pid or rec.get('cinema_mode')!=owner['policy']['creativity']):
                 raise RouteError('CP07_CANDIDATE_CHECKPOINT_IDENTITY')
+            if 'ufs_recipe_plan' in owner:
+                verify_recipe_checkpoint(home,pid,owner,rec)
             if rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):return rec
             if rec.get('state') not in ('CP07_PENDING','REVIEW_REQUIRED'):
                 raise RouteError('CP07_CANDIDATE_STATE_INVALID')
@@ -148,6 +159,14 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             body={'schema':'CP07_STUDIO_CANDIDATE_V1','project_id':pid,'request_id':rid,
                   'policy':runtime.policy,'connections':connection_snapshot(runtime),'legacy':legacy_snapshot(home,pid),
                   'auto_fact_repair':auto_fact_repair is True}
+            if selected:
+                from .film_skill_recipe import compile_research_recipe,author_input_snapshot,author_documents
+                if not getattr(runtime,'studio_intelligence',False):
+                    raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
+                recipe_plan=compile_research_recipe(recipe_bundle,recipe_id,
+                    author_input_snapshot(store.project(pid),note,runtime.policy),recipe_inputs)
+                author_documents(recipe_plan)  # fail before the immutable owner or provider I/O
+                body['ufs_recipe_plan']=recipe_plan
             if getattr(runtime,'studio_intelligence',False):
                 body['studio_intelligence']=True
                 if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST' and not getattr(runtime,'creative_markdown',False):
@@ -174,11 +193,17 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             folder=home/'hf16'/pid/'prepared_screenplay_pilot'/rid
             folder.mkdir(parents=True,exist_ok=False)
             req=folder/'REQUEST.zip'
-            native.export_request(store,pid,req,note,workflow='V7',skill_v8=True,request_id=rid,smart_duration=bool(owner.get('studio_intelligence')))
+            recipe_options={}
+            if 'ufs_recipe_plan' in owner:
+                recipe_options={'recipe_plan':owner['ufs_recipe_plan'],'recipe_policy':owner['policy']}
+            native.export_request(store,pid,req,note,workflow='V7',skill_v8=True,request_id=rid,smart_duration=bool(owner.get('studio_intelligence')),**recipe_options)
             raw=req.read_bytes();m=link.inspect(raw,'REQUEST')
             rec={k:m[k] for k in ('project_id','request_id','base_revision')}
             rec.update(cp07_candidate=owner['sha256'],provider='CP07',state='CP07_PENDING',
                        request_path=str(req),request_sha256=link.sha(raw),cinema_mode=runtime.policy['creativity'])
+            if 'ufs_recipe_plan' in owner:
+                rec['ufs_recipe_plan_sha256']=owner['ufs_recipe_plan']['sha256']
+                verify_recipe_checkpoint(home,pid,owner,rec)
             link.save(current,rec)
         from .hf16_muse_screenplay import finish
         # Keep pending checkpoint before any network call. Exact task owners
@@ -203,12 +228,28 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
         return out
 
 
+def verify_recipe_checkpoint(home,pid,owner,rec):
+    from .film_skill_recipe import verify_author_request
+    plan=owner.get('ufs_recipe_plan')
+    if rec.get('ufs_recipe_plan_sha256')!=(plan['sha256'] if plan is not None else None):
+        raise RouteError('UFS_RECIPE_CHECKPOINT_HASH')
+    request=Path(rec['request_path'])
+    expected=Path(home).resolve()/'hf16'/pid/'prepared_screenplay_pilot'/owner['request_id']/'REQUEST.zip'
+    if request.resolve()!=expected or request.is_symlink() or not request.is_file():
+        raise RouteError('UFS_RECIPE_REQUEST_SCOPE')
+    raw=request.read_bytes()
+    if link.sha(raw)!=rec['request_sha256']:raise RouteError('UFS_RECIPE_REQUEST_HASH')
+    verify_author_request(raw,plan,owner['policy'])
+
+
 def verified_checkpoint(home,pid):
     owner=read_owner(home,pid)
     rec=link.load(current_path(home,pid))
     if (rec.get('cp07_candidate')!=owner['sha256'] or rec.get('project_id')!=pid or
         rec.get('request_id')!=owner['request_id'] or rec.get('cinema_mode')!=owner['policy']['creativity']):
         raise RouteError('CP07_CANDIDATE_CHECKPOINT_IDENTITY')
+    if 'ufs_recipe_plan' in owner or 'ufs_recipe_plan_sha256' in rec:
+        verify_recipe_checkpoint(home,pid,owner,rec)
     return owner,rec
 
 

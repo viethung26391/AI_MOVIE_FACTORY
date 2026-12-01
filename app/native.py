@@ -119,7 +119,7 @@ def validate(plan, members, jobs_doc, board):
         require([x.get('shot_key') for x in b.get('panels',[])]==[x['key'] for x in plan['shots'] if x['scene_key']==b['scene_key']],'Panel thiếu hoặc sai thứ tự')
     return plan
 
-def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None,smart_duration=False):
+def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None,smart_duration=False,recipe_plan=None,recipe_policy=None):
     from .bridge import request_payload
     from .asset_reuse import sync,reviewed_master,inventory as reuse_inventory
     sync(store,pid)
@@ -128,6 +128,12 @@ def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,re
     task['operation']='CONTINUE_EPISODE' if context['scenes'] else 'CREATE_PROJECT'
     task['operation_note']='Chỉ tạo Scene/Shot mới; không ghi đè. Nếu đã có Scene thì làm phần kế tiếp chưa có; nếu yêu cầu sửa, trả cảnh báo giới hạn preview.'
     files={'task.json':task}
+    if recipe_plan is not None:
+        require(workflow=='V7' and skill_v8 and task['operation']=='CREATE_PROJECT','UFS_AUTHOR_NEW_PROJECT_ONLY')
+        from .film_skill_recipe import author_documents,verify_author_inputs
+        verify_author_inputs(recipe_plan,context['project'],user_note,recipe_policy)
+        files.update(author_documents(recipe_plan))
+    elif recipe_policy is not None:raise ValueError('UFS_AUTHOR_POLICY_WITHOUT_PLAN')
     # Export only project data, not accounts, cookies, gateway keys or local absolute paths.
     for k,items in context.items():
         if k=='project': files['context/project.json']=items; continue
