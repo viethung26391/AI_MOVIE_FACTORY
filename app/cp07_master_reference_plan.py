@@ -130,6 +130,8 @@ def filter_slots(store,pid,plan,scene,slots):
 def scope_sheets(store,pid,plan,scenes,sheets):
     # Use union over affected scenes; if any scene lacks a plan its full
     # original requirements remain. Never delete slots, candidates or receipts.
+    from .cp07_studio_candidate import owner_path
+    if not owner_path(store.path.parent,pid).is_file():return sheets
     required=set();covered=set()
     from . import pro_master
     for sc in scenes:

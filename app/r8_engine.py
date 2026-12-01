@@ -782,9 +782,9 @@ class Engine:
         p,scenes,shots,slots=self.scope()
         if not scenes or not shots or not slots:return 'BLOCKED',['Chưa có gói kịch bản native đã áp dụng']
         if any(not dialogue_r7.strict(sh) for sh in shots):return 'BLOCKED',['Cần kịch bản V7 có Dialogue Lock']
-        # Establish logical sheet IDs before planning. This does not send media.
-        if self.professional and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
         authored=bool(self.professional and getattr(self.production_runtime,'studio_intelligence',False) and self.mode in ('master','film'))
+        # Establish logical sheet IDs before planning. Keep legacy sync order.
+        if authored and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
         if authored:
             from .cp07_master_reference_plan import acquire,scope_sheets
             states=self.state.setdefault('master_reference_plans',{})
@@ -854,6 +854,7 @@ class Engine:
 
         # Restore prior approved Masters, with actual backup, on worker connection.
         if asset_reuse.sync(self.store,self.pid):return 'WORK',[]
+        if not authored and self.professional and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
         sheets=pro_master.scoped_sheets(self.store,self.pid,slots) if self.professional else []
         if authored:sheets=scope_sheets(self.store,self.pid,p,scenes,sheets)
         if self.professional and self.mode=='film' and any(sh['status']!='QC_PASS' for sh in shots):

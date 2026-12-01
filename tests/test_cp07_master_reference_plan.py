@@ -31,3 +31,58 @@ def test_claim_stays_same_when_input_changes():
 def test_route_text_in_allowed_mode():
     assert plan_route('GPT + MUSE',TASK)['order']==['GPT','MUSE']
     assert plan_route('MUSE ONLY',TASK)['order']==['MUSE']
+
+
+def test_real_slots_router_receipt_and_refusal_preserved(tmp_path,monkeypatch):
+    """Real native DB + mock media/text; no provider calls."""
+    from types import SimpleNamespace
+    from app import pro_master as pm,native,r8_engine as eng,gpt_gateway_link as link
+    from app.canvas_direct import Plan
+    from app.cp07_production_policy import normalize
+    from app.cp07_studio_candidate import owner_path
+    from app.cp07_unified_router import TextEndpoint
+    from app.cp07_master_reference_plan import acquire,scene_context,decision,filter_slots,required_sheets,INSTRUCTION
+    from test_r8_engine import make,pump,approve,FakeMuse
+    db,pid=make(tmp_path)
+    try:
+        media=FakeMuse()
+        assert pump(eng.Engine(db,tmp_path,pid,'','master',media,professional=True))[0]=='COMPLETE'
+        approve(db,pid)
+        missing=next(s for s in native.rows(db,pid) if pm.is_sheet(s))
+        jid=db.save_job(pid,missing['slot_id'],'AUTO_POOL','image')
+        db.update_job(jid,'failed',error='REFUSED')
+        assert pump(eng.Engine(db,tmp_path,pid,'','master',media,professional=True))[0]=='BLOCKED'
+        assert len(media.calls)==5
+        for s in native.rows(db,pid):
+            if pm.is_sheet(s) and s['slot_id']!=missing['slot_id']:
+                pm.approve(db,pid,s['slot_id'],pm.candidates(db,pid,s)[0]['asset_id'])
+        policy=normalize('MUSE ONLY')
+        owner={'sha256':'a'*64,'studio_intelligence':True,'policy':policy,'connections':{'MUSE':{'model_id':'fake','connection_id':'M1'}}}
+        link.save(owner_path(tmp_path,pid),owner)
+        monkeypatch.setattr('app.cp07_studio_candidate.read_owner',lambda *_:owner)
+        p=Plan(db,pid);sc=p.scenes[0];ctx=scene_context(db,pid,p,sc)
+        assert ctx and missing['slot_id'] not in ctx['protected_sheet_ids']
+        assert 'REFUSED' not in str(ctx)
+        calls=[]
+        def invoke(task,c,instruction):
+            calls.append(task)
+            return {**{k:c[k] for k in ('schema','scene_id','input_sha256')},
+                    'sheets':[{'sheet_id':s['slot_id'],'required':s['slot_id']!=missing['slot_id'],
+                               'image_slots':[c['image_slots'][0]['slot_id']] if s['slot_id']!=missing['slot_id'] else [],
+                               'reason':'Required for visual reference' if s['slot_id']!=missing['slot_id'] else 'No specific reference function for this scene'} for s in c['sheets']]}
+        rt=SimpleNamespace(endpoints={'MUSE':TextEndpoint('MUSE','M1','fake',lambda:True,invoke)},args=lambda:{k:policy[k] for k in ('mode','enabled_providers','priority')})
+        assert acquire(db,pid,p,sc,rt)=='AI_PLAN_READY'
+        assert acquire(db,pid,p,sc,rt)=='REUSED'
+        assert calls==[TASK] and len(media.calls)==5
+        _,_,slots=p.scope(sc['episode_id'],sc['id'])
+        assert missing['slot_id'] not in {s['slot_id'] for s in filter_slots(db,pid,p,sc,slots)}
+        assert missing['slot_id'] not in {s['slot_id'] for s in required_sheets(db,pid,p,sc,slots)}
+        assert db.one('SELECT status,error FROM muse_jobs WHERE id=?',(jid,))=={'status':'failed','error':'REFUSED'}
+        assert decision(db,pid,p,sc) is not None
+        receipt=tmp_path/'hf16'/pid/'unified_text_v1'/(task_id(ctx)+'.result.json')
+        result=link.load(receipt);result['sheets'][0]['reason']='tampered'
+        link.save(receipt,result)
+        assert decision(db,pid,p,sc) is None
+        assert len(required_sheets(db,pid,p,sc,slots))==4
+        assert not native.get_slot(db,pid,missing['slot_id'])['selected_asset_id']
+    finally:db.close()
