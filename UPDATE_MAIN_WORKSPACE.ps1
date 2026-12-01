@@ -24,15 +24,16 @@ function Git-Run {
     if ($LASTEXITCODE -ne 0) { throw ('GIT FAILED: ' + ($args -join ' ')) }
 }
 function Publish-ReviewTest([string]$Suite,[string]$JUnit,[int]$ExitCode) {
-    if (!$ReviewEnabled) { return }
+    if (!$ReviewEnabled) { return $true }
     $ReviewScript = Join-Path $TestRoot 'AI_REVIEW_SYNC.py'
-    if (!(Test-Path -LiteralPath $ReviewScript -PathType Leaf)) { return }
+    if (!(Test-Path -LiteralPath $ReviewScript -PathType Leaf)) { return $false }
     try {
         $ReviewArgs = @('--test-result',$Suite,'--junit',$JUnit,'--exit-code',$ExitCode,'--expected-commit',$Commit)
         if ($VerifyOnly) { $ReviewArgs += @('--workspace-source',$Root) }
-        & $Py $ReviewScript @ReviewArgs
-        if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
-    } catch { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
+        & $Py $ReviewScript @ReviewArgs | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.'; return $false }
+        return $true
+    } catch { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.'; return $false }
 }
 function Assert-Clean {
     $d = @(Git-Run status --porcelain --untracked-files=normal)
@@ -72,10 +73,9 @@ function Invoke-OfflineChecks {
             TMPDIR = $TestTemp
             PYTHONDONTWRITEBYTECODE = '1'
             QT_QPA_PLATFORM = 'offscreen'
-            LOCALAPPDATA = $TestLocal
-            APPDATA = $TestRoaming
-            USERPROFILE = $TestProfile
-            HOME = $TestProfile
+            # Keep the real Windows profile for Studio Python Store/venv
+            # spawn resolution. App homes, temp and cache are isolated above.
+            # Gateway-only tests get a separate LOCALAPPDATA below.
             HF_HOME = (Join-Path $TestHome 'hf-cache')
             TORCH_HOME = (Join-Path $TestHome 'torch-cache')
             XDG_CACHE_HOME = (Join-Path $TestHome 'xdg-cache')
@@ -92,7 +92,7 @@ function Invoke-OfflineChecks {
             & $Py (Join-Path $TestRoot 'workspace_media_audit.py') --root $TestRoot --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
             if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
-            $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
+            $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py','tests/test_r8_hf03_reliability.py')
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_release_integrity.py')) { $Targeted += 'tests/test_release_integrity.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_fix01d1_chat_policy.py')) { $Targeted += 'tests/test_fix01d1_chat_policy.py' }
@@ -101,16 +101,16 @@ function Invoke-OfflineChecks {
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE
-            Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit
+            if (!(Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit)) { $Failures += 'REVIEW_TARGETED' }
             if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 60)) { $Failures += 'TARGETED_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 82)) { $Failures += 'TARGETED_INCOMPLETE' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             $FullXml = Join-Path $Run 'full-junit.xml'
             & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
             $FullExit = $LASTEXITCODE
-            Publish-ReviewTest 'FULL' $FullXml $FullExit
+            if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1404)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1426)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
@@ -120,6 +120,9 @@ function Invoke-OfflineChecks {
                 $GatewayXml = Join-Path $Run 'gateway-junit.xml'
                 $StudioPackages = Join-Path $Root '.venv\Lib\site-packages'
                 $GatewayExit = 1
+                $SavedGatewayLocal = [Environment]::GetEnvironmentVariable('LOCALAPPDATA','Process')
+                [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$TestLocal,'Process')
+                try {
                 if (Test-Path -LiteralPath $GatewayPy -PathType Leaf) {
                     Push-Location $TestGptRoot
                     try {
@@ -130,9 +133,10 @@ function Invoke-OfflineChecks {
                         }
                     } finally { Pop-Location }
                 }
-                Publish-ReviewTest 'GATEWAY' $GatewayXml $GatewayExit
+                } finally { [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$SavedGatewayLocal,'Process') }
+                if (!(Publish-ReviewTest 'GATEWAY' $GatewayXml $GatewayExit)) { $Failures += 'REVIEW_GATEWAY' }
                 if ($GatewayExit -ne 0) { $Failures += 'GATEWAY' }
-                elseif ($VerifyOnly -and !(Test-CompleteJUnit $GatewayXml 1)) { $Failures += 'GATEWAY_INCOMPLETE' }
+                elseif ($VerifyOnly -and !(Test-CompleteJUnit $GatewayXml 57)) { $Failures += 'GATEWAY_INCOMPLETE' }
             }
             if (@(Git-Run status --porcelain --untracked-files=no).Count) { $Failures += 'TRACKED_TEST_SOURCE_DIRTY' }
             if ($Failures.Count) { throw ('OFFLINE REGRESSION FAILED OR INCOMPLETE: ' + ($Failures -join ', ')) }

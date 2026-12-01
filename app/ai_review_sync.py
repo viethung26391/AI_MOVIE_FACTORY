@@ -185,10 +185,17 @@ class Review:
         identity=dict(obj)
         if kind in ("MUSE_JOB","WORKFLOW_FAILURE","AI_EXCHANGE_FAILURE","R8_FAILURE_EVENT"):
             identity.pop("observed_commit",None)  # Keep first observation across upgrades.
+        # Keep historical reports intact and avoid duplicates from the old
+        # projection in which media kind overwrote the incident envelope.
         key=digest(json_bytes(identity))[:32]
         path=self.safe_path(self.root/"03. ERROR_REPORTS"/(key+".json"))
         with _lock:
             if path.exists():return False
+            if kind == "MUSE_JOB" and "media_kind" in identity:
+                old = dict(identity)
+                old["kind"] = old.pop("media_kind")
+                old_key = digest(json_bytes(old))[:32]
+                if self.safe_path(self.root/"03. ERROR_REPORTS"/(old_key+".json")).exists():return False
             return self.write(path,{"report_id":key,**obj})
 
     def exception(self,exc,tb=None,stage="UI_EXCEPTION"):
@@ -223,7 +230,7 @@ class Review:
             tables={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             specs=[
                 ("muse_jobs","MUSE_JOB", "SELECT id,project_id,shot_id,kind,status,error,created_at,provider_jobid FROM muse_jobs WHERE UPPER(status) IN ("+','.join('?' for _ in JOB_BAD)+") ORDER BY updated_at DESC LIMIT ?",tuple(sorted(JOB_BAD)),
-                 lambda r:{"job_id":safe_id(r["id"]),"project_id":safe_id(r["project_id"]),"shot_id":safe_id(r["shot_id"]),"job_ref":correlation(r["id"]),"remote_task_ref":correlation(r["provider_jobid"]),"kind":safe_status(r["kind"],{"VIDEO","IMAGE","AUDIO","TEXT"}),"state":safe_status(r["status"],JOB_BAD),"category":classify(r["error"]),"created_at":timestamp(r["created_at"])}),
+                 lambda r:{"job_id":safe_id(r["id"]),"project_id":safe_id(r["project_id"]),"shot_id":safe_id(r["shot_id"]),"job_ref":correlation(r["id"]),"remote_task_ref":correlation(r["provider_jobid"]),"media_kind":safe_status(r["kind"],{"VIDEO","IMAGE","AUDIO","TEXT"}),"state":safe_status(r["status"],JOB_BAD),"category":classify(r["error"]),"created_at":timestamp(r["created_at"])}),
                 ("workflow_progress","WORKFLOW_FAILURE","SELECT work_id,project_id,item_id,category,state,detail,created_at FROM workflow_progress WHERE state IN (?,?) ORDER BY updated_at DESC LIMIT ?",("FAILED","INTERRUPTED"),
                  lambda r:{"work_id":safe_id(r["work_id"]),"work_ref":correlation(r["work_id"]),"project_id":safe_id(r["project_id"]),"item_id":safe_id(r["item_id"]),"work_category":safe_status(r["category"],CATEGORIES),"state":safe_status(r["state"],PROGRESS_BAD),"category":classify(r["detail"]),"created_at":timestamp(r["created_at"])}),
                 ("ai_exchanges","AI_EXCHANGE_FAILURE","SELECT exchange_id,project_id,provider,state,send_boundary,error_code,created_at,request_bytes,response_bytes FROM ai_exchanges WHERE state IN (?,?,?) ORDER BY updated_at DESC LIMIT ?",("FAILED","UNKNOWN","REFUSED"),

@@ -286,3 +286,35 @@ def test_strict_output_rejects_wrong_internal_alias(tmp_path, monkeypatch):
     with pytest.raises(PermissionError, match="OUTPUT_REPARSE"):
         w.output_folder(active, "MOV_1")
     assert not list(wrong.iterdir())
+
+
+def test_documented_reverse_diagnostics_binding(tmp_path,monkeypatch):
+    root,source,active=fixture_workspace(tmp_path)
+    logs=root/"08. LOGS"/"LIVE_FILM"
+    # Disposable fixture: remove only the known compatibility link and the
+    # empty test directory, then build the actual historical FIX01C layout.
+    (active/"diagnostics").rmdir() if os.name=="nt" else (active/"diagnostics").unlink()
+    logs.rmdir()
+    legacy=active/"diagnostics"
+    legacy.mkdir()
+    link_dir(logs,legacy)
+    assert d.active_roots(source)["logs"]==legacy
+    assert d.diagnostics_root(root)==legacy
+    if os.name!="nt" or root.drive.upper()=="D:":
+        monkeypatch.setenv("HUNGPV_D_STORAGE_ROOT",str(root))
+        monkeypatch.setenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE","1")
+        assert w.export_suggestion(active,"report.zip","logs")==legacy/"report.zip"
+        assert w.validate_export_target(active,str(logs/"report.zip"),"logs")==str(logs/"report.zip")
+
+
+def test_diagnostics_root_rejects_other_internal_alias(tmp_path):
+    root,source,active=fixture_workspace(tmp_path)
+    logs=root/"08. LOGS"/"LIVE_FILM"
+    (active/"diagnostics").rmdir() if os.name=="nt" else (active/"diagnostics").unlink()
+    logs.rmdir()
+    wrong=root/"wrong"
+    wrong.mkdir()
+    link_dir(logs,wrong)
+    link_dir(active/"diagnostics",wrong)
+    with pytest.raises(PermissionError,match="CANONICAL_ROOT_REPARSE"):
+        d.active_roots(source)

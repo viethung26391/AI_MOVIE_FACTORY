@@ -69,13 +69,37 @@ def read_policy(source_root):
         raise FileNotFoundError("D_STORAGE_ACTIVE_DATABASE_MISSING")
     return d
 
+def diagnostics_root(workspace):
+    """Support only the two documented LIVE_FILM diagnostics layouts.
+
+    FIX01C deliberately made 08. LOGS/LIVE_FILM a compatibility alias
+    to active/diagnostics, to preserve existing resolved containment checks.
+    Do not accept arbitrary aliases to other internal or external folders.
+    """
+    root = physical_path(workspace)
+    data = root / "02. DATA" / ACTIVE_NAME
+    logs_parent = root / "08. LOGS"
+    logs = logs_parent / ACTIVE_NAME
+    legacy = data / "diagnostics"
+    if physical_path(data) != data or physical_path(logs_parent) != logs_parent:
+        raise PermissionError("D_STORAGE_CANONICAL_ROOT_REPARSE: " + str(logs))
+    actual = require_inside(logs, root)
+    if actual not in (logs, legacy):
+        raise PermissionError("D_STORAGE_CANONICAL_ROOT_REPARSE: " + str(logs))
+    if not logs.is_dir() or not legacy.is_dir():
+        raise FileNotFoundError("D_STORAGE_ROOT_MISSING: " + str(logs))
+    if physical_path(legacy) != actual:
+        raise ValueError("D_STORAGE_CANONICAL_BINDING_MISMATCH: diagnostics")
+    return actual
+
+
 def active_roots(source_root):
     root = physical_path(Path(source_root).parent)
     data = root / "02. DATA" / ACTIVE_NAME
     roots = {"data": data, "media": root / "03. MEDIA" / ACTIVE_NAME,
              "outputs": root / "04. OUTPUTS" / ACTIVE_NAME,
              "backups": root / "07. BACKUPS" / ACTIVE_NAME,
-             "logs": root / "08. LOGS" / ACTIVE_NAME,
+             "logs": diagnostics_root(root),
              "runtime": root / "06. RUNTIME" / "STUDIO_TEMP",
              "gateway_logs": root / "08. LOGS" / "GATEWAYS",
              "exports": root / "04. OUTPUTS" / "EXPORTS"}

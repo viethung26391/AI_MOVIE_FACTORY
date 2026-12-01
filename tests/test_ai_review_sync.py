@@ -65,6 +65,9 @@ def test_projection_never_exports_raw_credentials(tmp_path):
     assert "HTTP_503_UNAVAILABLE_CAUSE_UNKNOWN" in combined
     assert "REVIEW_REQUIRED" in combined and "NOT_RECORDED_BY_LEGACY_LEDGER" in combined
     assert "SC001_SH001" in combined
+    muse=[json.loads(x.read_text(encoding="utf-8")) for x in reports(ctx)]
+    muse=[x for x in muse if x["kind"]=="MUSE_JOB"]
+    assert len(muse)==1 and muse[0]["media_kind"]=="VIDEO"
     summary=(ctx.root/'03. ERROR_REPORTS'/'INCIDENTS_DIGEST.txt').read_text(encoding='utf-8')
     assert 'MUSE_JOB' in summary and 'PRIVATE_SECRET' not in summary and 'private@example.org' not in summary
 
@@ -219,3 +222,19 @@ def test_verification_checkout_same_repository_and_pinned_commit(tmp_path):
     (checkout / "one.py").write_text("dirty = True\n", encoding="utf-8")
     with pytest.raises(ValueError, match="TRACKED_SOURCE_DIRTY"):
         validate_test_source(ctx, candidate, checkout)
+
+
+def test_test_only_review_survives_production_root_failure(tmp_path,monkeypatch):
+    import AI_REVIEW_SYNC as cli
+    ctx=context(tmp_path)
+    monkeypatch.setattr(cli,"read_policy",lambda _: {"state":"READY"})
+    def fail(_):
+        raise PermissionError("PRODUCTION_STORAGE_NOT_READY")
+    monkeypatch.setattr(cli,"active_roots",fail)
+    with pytest.raises(PermissionError):
+        cli.root_review(ctx.source,COMMIT)
+    review,roots=cli.root_review(ctx.source,COMMIT,test_only=True)
+    assert roots is None and review.commit==COMMIT
+    cli.publish_test_result(review,"GATEWAY",0,{"state":"PARSED","tests":57,"failures":0,"errors":0,"skipped":0})
+    assert (ctx.root/"04. TEST_RESULTS"/COMMIT/"GATEWAY.json").is_file()
+    assert not (ctx.root/"08. CURRENT_STATUS"/"CURRENT.json").exists()

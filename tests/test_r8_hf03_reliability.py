@@ -93,6 +93,8 @@ def test_asr_worker_process_failure_then_restarts(tmp_path):
     worker=ASRWorker(timeout=10)
     try:
         for _ in range(2):
+            worker.start()  # must truly launch, not accept a spawn failure as PASS
+            assert worker.process.pid is not None
             with pytest.raises(RuntimeError):worker.analyze({'media_path':str(tmp_path/'nonexistent.mp4')},'')
             assert worker.process is None and worker.conn is None
     finally:worker.close()
@@ -142,3 +144,28 @@ def test_two_scene_four_shot_full_pipeline(tmp_path,monkeypatch):
     assert len(cl.calls)==12
     for v in rec['subtitles'].values():assert Path(v['path']).read_text(encoding='utf-8-sig').count('-->')==4
     db.close()
+
+
+def test_asr_failed_spawn_preserves_cause_and_closes_pipes(monkeypatch):
+    from app import asr_worker as a
+    import multiprocessing as mp
+    ctx=mp.get_context("spawn")
+    real=ctx.Process
+    processes=[]
+    def factory(*args,**kw):
+        p=real(*args,**kw)
+        processes.append(p)
+        def fail():
+            raise FileNotFoundError("synthetic CreateProcess failure")
+        p.start=fail
+        return p
+    monkeypatch.setattr(ctx,"Process",factory)
+    monkeypatch.setattr(a.mp,"get_context",lambda _:ctx)
+    worker=a.ASRWorker()
+    for _ in range(2):
+        with pytest.raises(RuntimeError,match="ASR_WORKER_START_FAILED") as err:
+            worker.analyze({}, "")
+        assert isinstance(err.value.__cause__,FileNotFoundError)
+        assert worker.conn is None and worker.process is None
+    assert len(processes)==2
+    worker.close()

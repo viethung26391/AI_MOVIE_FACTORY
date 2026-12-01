@@ -127,8 +127,9 @@ def _routed_output(home, pid, kind):
         canonical = strict_root / "04. OUTPUTS" / "LIVE_FILM"
         if Path(item["outputs"]).absolute() != canonical or require_inside(canonical, strict_root) != canonical:
             raise PermissionError("D_STORAGE_OUTPUT_ROOT_INVALID")
-        if require_inside(target, canonical) != target:
+        if physical_path(target) != target:
             raise PermissionError("D_STORAGE_OUTPUT_REPARSE")
+        require_inside(target, canonical)
         expected_parent = (strict_root / "02. DATA" / "LIVE_FILM" / "r8" / pid
                            if kind == "records" else strict_root / "03. MEDIA" / "LIVE_FILM" / pid)
         if physical_path(legacy.parent) != expected_parent:
@@ -186,6 +187,9 @@ def export_directory(home, kind="exports"):
         raise PermissionError("D_STORAGE_PHYSICAL_DRIVE_REQUIRED")
     if physical_path(home) != require_inside(root / "02. DATA" / "LIVE_FILM", root):
         raise PermissionError("D_STORAGE_ACTIVE_HOME_REQUIRED")
+    if kind == "logs":
+        from .d_storage import diagnostics_root
+        return diagnostics_root(root)
     dest = root.joinpath(*locations[kind])
     actual = require_inside(dest, root)
     if actual != dest or not dest.is_dir():
@@ -211,8 +215,8 @@ def validate_export_target(home, target, kind="exports"):
     if os.environ.get("HUNGPV_D_STORAGE_ROOT"):
         root = physical_path(os.environ["HUNGPV_D_STORAGE_ROOT"])
         chosen = physical_path(target)
-        allowed = tuple(root.joinpath(*parts) for parts in (
-            ("04. OUTPUTS",), ("07. BACKUPS", "LIVE_FILM"), ("08. LOGS", "LIVE_FILM")))
+        from .d_storage import diagnostics_root
+        allowed = (root / "04. OUTPUTS", root / "07. BACKUPS" / "LIVE_FILM", diagnostics_root(root))
         if not any(chosen.is_relative_to(p) for p in allowed):
             raise PermissionError("Chọn nơi xuất trong 04. OUTPUTS, 07. BACKUPS/LIVE_FILM hoặc 08. LOGS/LIVE_FILM.")
     check_output(target)

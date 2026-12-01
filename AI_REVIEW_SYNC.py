@@ -77,11 +77,13 @@ def validate_test_source(review, expected_commit=None, checkout=None):
         raise ValueError("REVIEW_TEST_TRACKED_SOURCE_DIRTY")
 
 
-def root_review(source=None, commit=None):
+def root_review(source=None, commit=None, *, test_only=False):
     source=Path(source or Path(__file__).resolve().parent).resolve()
     policy=read_policy(source)
     if policy is None:raise ValueError("D_STORAGE_POLICY_REQUIRED")
-    roots=active_roots(source)
+    # Test evidence must survive a failed production storage preflight.
+    # The test-only path checks policy and Review.safe_path, never opens a DB.
+    roots=None if test_only else active_roots(source)
     review=Review(source.parent,source,commit or commit_at(source))
     if review.commit=="UNVERIFIED":raise ValueError("REVIEW_COMMIT_REQUIRED")
     review.init_dirs()
@@ -190,9 +192,9 @@ def main():
     if a.workspace_source:
         if not a.test_result:raise ValueError("REVIEW_VERIFICATION_TEST_ONLY")
         checkout=verification_checkout(a.workspace_source,Path(__file__).resolve().parent,a.expected_commit)
-        review,roots=root_review(a.workspace_source,a.expected_commit)
+        review,roots=root_review(a.workspace_source,a.expected_commit,test_only=True)
     else:
-        review,roots=root_review()
+        review,roots=root_review(test_only=bool(a.test_result))
     if a.test_result:
         if a.exit_code is None or not a.junit:raise ValueError("TEST_RESULT_ARGUMENTS_REQUIRED")
         validate_test_source(review, a.expected_commit, checkout)
