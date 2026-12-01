@@ -108,6 +108,7 @@ def test_default_d_and_reject_original_override(tmp_path,monkeypatch):
     for key in ("HUNGPV_MOVIE_HOME","HUNGPV_D_STORAGE_ROOT","HUNGPV_WORKSPACE_LAYOUT_ACTIVE",
                 "HUNGPV_GATEWAY_LOG_ROOT","HUNGPV_DISABLE_AUTO_GATEWAYS","TEMP","TMP","TMPDIR",
                 "HF_HOME","TORCH_HOME","XDG_CACHE_HOME"):
+        monkeypatch.setenv(key,"__isolated__")
         monkeypatch.delenv(key,raising=False)
     monkeypatch.setattr(tempfile,"tempdir",tempfile.tempdir)
     monkeypatch.setattr(sys,"dont_write_bytecode",sys.dont_write_bytecode)
