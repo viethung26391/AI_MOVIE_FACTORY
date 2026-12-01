@@ -26,7 +26,7 @@ function Publish-ReviewTest([string]$Suite,[string]$JUnit,[int]$ExitCode) {
     $ReviewScript = Join-Path $Root 'AI_REVIEW_SYNC.py'
     if (!(Test-Path -LiteralPath $ReviewScript -PathType Leaf)) { return }
     try {
-        & $Py $ReviewScript --test-result $Suite --junit $JUnit --exit-code $ExitCode
+        & $Py $ReviewScript --test-result $Suite --junit $JUnit --exit-code $ExitCode --expected-commit $Commit
         if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
     } catch { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
 }
@@ -164,6 +164,33 @@ with ExitStack() as stack:
             $FullExit = $LASTEXITCODE
             Publish-ReviewTest 'FULL' $FullXml $FullExit
             if ($FullExit -ne 0) { throw 'FULL REGRESSION FAILED' }
+            # The Studio test directory does not collect Gateway-local unittest
+            # modules. Reuse its existing interpreter; never install or start
+            # the production service. The offline HF10 tests use ephemeral ports.
+            $GatewayPolicyTest = Join-Path $GptRoot 'test_fix01d1_chat_policy.py'
+            if ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf)) {
+                Write-Host '===== GPT2API OFFLINE REGRESSION / CHAT ONLY =====' -ForegroundColor Cyan
+                $GatewayPy = Join-Path $GptRoot '.venv\Scripts\python.exe'
+                if (!(Test-Path -LiteralPath $GatewayPy -PathType Leaf)) { throw 'EXISTING GPT2API TEST ENVIRONMENT REQUIRED; no automatic setup.' }
+                $GatewayLocal = Join-Path $TestHome 'gateway-localappdata'
+                New-Item -ItemType Directory -Path $GatewayLocal -Force | Out-Null
+                $OldGatewayLocal = [Environment]::GetEnvironmentVariable('LOCALAPPDATA','Process')
+                $OldNoProxy = [Environment]::GetEnvironmentVariable('NO_PROXY','Process')
+                Push-Location $GptRoot
+                try {
+                    [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$GatewayLocal,'Process')
+                    [Environment]::SetEnvironmentVariable('NO_PROXY','localhost,127.0.0.1','Process')
+                    & $GatewayPy -c "import sys,struct,jwt; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8"
+                    if ($LASTEXITCODE -ne 0) { throw 'GPT2API OFFLINE TEST PREFLIGHT FAILED' }
+                    & $GatewayPy -m unittest -v test_gateway_hf10 test_hf16_fix01_stream test_fix01d1_chat_policy
+                    if ($LASTEXITCODE -ne 0) { throw 'GPT2API OFFLINE REGRESSION FAILED' }
+                    Write-Host 'GPT2API OFFLINE REGRESSION PASS; existing service unchanged.'
+                } finally {
+                    [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$OldGatewayLocal,'Process')
+                    [Environment]::SetEnvironmentVariable('NO_PROXY',$OldNoProxy,'Process')
+                    Pop-Location
+                }
+            }
         } finally {
             foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
         }

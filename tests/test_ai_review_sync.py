@@ -160,3 +160,26 @@ def test_suite_evidence_is_commit_specific_and_preserves_last_event(tmp_path):
     assert read(folder / "LATEST_FULL.json")["commit"] == COMMIT
     assert read(folder / "LATEST_TARGETED.json")["commit"] == second
     assert read(folder / COMMIT / "FULL.json")["exit_code"] == 1
+
+
+def test_test_evidence_rejects_stale_commit_and_dirty_tracked_source(tmp_path):
+    from AI_REVIEW_SYNC import validate_test_source
+    ctx = context(tmp_path)
+    def git(*args):
+        subprocess.run(["git", "-C", str(ctx.source), *args], check=True, capture_output=True)
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Unit Test")
+    tracked = ctx.source / "one.py"
+    tracked.write_text("x = 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "fixture")
+    ctx.commit = r.commit_at(ctx.source)
+    with pytest.raises(ValueError, match="COMMIT_MISMATCH"):
+        validate_test_source(ctx, "0" * 40)
+    validate_test_source(ctx, ctx.commit)
+    (ctx.source / "untracked.tmp").write_text("test fixture", encoding="utf-8")
+    validate_test_source(ctx, ctx.commit)
+    tracked.write_text("x = 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="TRACKED_SOURCE_DIRTY"):
+        validate_test_source(ctx, ctx.commit)
