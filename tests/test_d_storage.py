@@ -1,0 +1,155 @@
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from app import d_storage as d
+from app import workspace_paths as w
+import ACTIVATE_D_STORAGE as activate
+
+def link_dir(link, target):
+    if os.name == "nt":
+        w.make_junction(link,target)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+def fixture_workspace(tmp_path):
+    workspace = tmp_path/"workspace"
+    source = workspace/"01. Muse Video"
+    source.mkdir(parents=True)
+    active = workspace/"02. DATA"/"LIVE_FILM"
+    active.mkdir(parents=True)
+    sqlite3.connect(active/"studio.db").close()
+    for folder in ("03. MEDIA/LIVE_FILM","04. OUTPUTS/LIVE_FILM",
+                   "07. BACKUPS/LIVE_FILM","08. LOGS/LIVE_FILM",
+                   "06. RUNTIME/STUDIO_TEMP","08. LOGS/GATEWAYS","04. OUTPUTS/EXPORTS"):
+        (workspace/folder).mkdir(parents=True)
+    for alias, target in (("media","03. MEDIA/LIVE_FILM"),
+                          ("backups","07. BACKUPS/LIVE_FILM"),
+                          ("diagnostics","08. LOGS/LIVE_FILM")):
+        link_dir(active/alias,workspace/target)
+    return workspace,source,active
+
+def test_physical_guard_blocks_outside_and_new_path_through_link(tmp_path):
+    workspace=tmp_path/"workspace"
+    workspace.mkdir()
+    outside=tmp_path/"outside"
+    outside.mkdir()
+    guard=d.StorageGuard(workspace)
+    assert guard.check(workspace/"new"/"film.mp4")==workspace/"new"/"film.mp4"
+    with pytest.raises(PermissionError,match="D_STORAGE_OUTSIDE"):
+        guard.check(outside/"film.mp4")
+    link_dir(workspace/"escape",outside)
+    with pytest.raises(PermissionError,match="D_STORAGE_OUTSIDE"):
+        guard.check(workspace/"escape"/"new"/"film.mp4")
+    with pytest.raises(PermissionError,match="D_STORAGE_OUTSIDE"):
+        d.real_tree(workspace,workspace)
+
+def test_valid_inside_junction_and_binding(tmp_path):
+    workspace,source,active=fixture_workspace(tmp_path)
+    roots=d.active_roots(source)
+    assert roots["data"]==active
+    d.real_tree(active,workspace)
+    assert d.require_inside(active/"media"/"MOV_1"/"shot.mp4",workspace)==roots["media"]/"MOV_1"/"shot.mp4"
+
+def test_guard_credentials_are_not_production_write_exception(tmp_path):
+    workspace=tmp_path/"workspace"
+    workspace.mkdir()
+    vault=tmp_path/"vault"
+    vault.mkdir()
+    legacy=tmp_path/"gateway"
+    legacy.mkdir()
+    config=legacy/".env"
+    g=d.StorageGuard(workspace,[vault],[config])
+    assert g.check(vault/"connections.dpapi",credential=True)
+    assert g.check(config,credential=True)
+    with pytest.raises(PermissionError):
+        g.check(vault/"video.mp4",credential=True)
+    with pytest.raises(PermissionError):
+        g.check(config)
+    with pytest.raises(PermissionError):
+        g.check(legacy/"stdout.log",credential=True)
+
+def test_real_python_write_and_sqlite_guard_in_child(tmp_path):
+    root=tmp_path/"workspace"
+    root.mkdir()
+    outside=tmp_path/"outside"
+    outside.mkdir()
+    script=r'''
+import sys,sqlite3
+from pathlib import Path
+from app.d_storage import StorageGuard
+root,outside=map(Path,sys.argv[1:])
+sys.dont_write_bytecode=True
+sys.addaudithook(StorageGuard(root).audit)
+(root/"allowed.txt").write_text("yes")
+sqlite3.connect(root/"allowed.db").close()
+for action in (lambda:(outside/"blocked.txt").write_text("no"),
+               lambda:sqlite3.connect(outside/"blocked.db"),
+               lambda:sqlite3.connect((outside/"uri.db").as_uri(),uri=True),
+               lambda:(root/"allowed.txt").rename(outside/"moved.txt"),
+               lambda:(outside/"blocked_dir").mkdir()):
+    try:action()
+    except PermissionError:pass
+    else:raise SystemExit("OUTSIDE WRITE NOT BLOCKED")
+print("D_GUARD_CHILD_PASS")
+'''
+    r=subprocess.run([sys.executable,"-c",script,str(root),str(outside)],capture_output=True,text=True)
+    assert r.returncode==0,r.stdout+r.stderr
+    assert "D_GUARD_CHILD_PASS" in r.stdout
+    assert not list(outside.iterdir())
+
+def test_default_d_and_reject_original_override(tmp_path,monkeypatch):
+    workspace,source,active=fixture_workspace(tmp_path)
+    for key in ("HUNGPV_MOVIE_HOME","HUNGPV_D_STORAGE_ROOT","HUNGPV_WORKSPACE_LAYOUT_ACTIVE",
+                "HUNGPV_GATEWAY_LOG_ROOT","HUNGPV_DISABLE_AUTO_GATEWAYS","TEMP","TMP","TMPDIR",
+                "HF_HOME","TORCH_HOME","XDG_CACHE_HOME"):
+        monkeypatch.delenv(key,raising=False)
+    monkeypatch.setattr(tempfile,"tempdir",tempfile.tempdir)
+    monkeypatch.setattr(sys,"dont_write_bytecode",sys.dont_write_bytecode)
+    d.configure_d_storage(source,{},install_guard=False)
+    assert Path(os.environ["HUNGPV_MOVIE_HOME"])==active
+    assert Path(os.environ["TEMP"])==workspace/"06. RUNTIME"/"STUDIO_TEMP"
+    assert Path(os.environ["HUNGPV_GATEWAY_LOG_ROOT"])==workspace/"08. LOGS"/"GATEWAYS"
+    monkeypatch.setenv("HUNGPV_MOVIE_HOME",str(tmp_path/"ORIGINAL"))
+    with pytest.raises(PermissionError,match="D_STORAGE_ACTIVE_HOME_REQUIRED"):
+        d.configure_d_storage(source,{},install_guard=False)
+
+def test_archive_copy_failure_does_not_modify_original(tmp_path,monkeypatch):
+    workspace=tmp_path/"workspace"
+    (workspace/"07. BACKUPS").mkdir(parents=True)
+    source=tmp_path/"original"
+    source.mkdir()
+    with sqlite3.connect(source/"studio.db") as db:
+        db.execute("CREATE TABLE projects (id TEXT)")
+        db.execute("INSERT INTO projects VALUES ('MOV_1')")
+    (source/"media").mkdir()
+    (source/"media"/"film.mp4").write_bytes(b"old film")
+    before=activate.digest(source/"studio.db")
+    def fail(*args,**kwargs):raise PermissionError("ACL unavailable")
+    monkeypatch.setattr(activate,"private_archive_acl",fail)
+    r=activate.archive_original(source,workspace)
+    assert r["state"]=="SKIPPED"
+    assert activate.digest(source/"studio.db")==before
+    assert (source/"media"/"film.mp4").read_bytes()==b"old film"
+
+def test_archive_data_copy_uses_no_gateway_or_login_profile():
+    assert "gateway" not in activate.ARCHIVE_DIRS
+    assert "muse_login_profiles" not in activate.ARCHIVE_DIRS
+
+def test_d_policy_skips_original_when_ready(tmp_path,monkeypatch):
+    workspace,source,active=fixture_workspace(tmp_path)
+    legacy=workspace/"CP07_LIVE_FILM_01_DATA"
+    link_dir(legacy,active)
+    original=tmp_path/"missing-original"
+    layout={"schema":1,"state":"READY","source_root":str(source),
+            "muse_home":str(original),"gpt_source":str(source/"gateway_gpt2api"),
+            "profiles":{"ORIGINAL":{"legacy":str(original)},"LIVE_FILM":{
+                "legacy":str(legacy),"outputs":str(workspace/"04. OUTPUTS"/"LIVE_FILM")}}}
+    activate.atomic_json(w.layout_file(source),layout)
+    monkeypatch.setattr(d,"read_policy",lambda *_:{"state":"READY"})
+    assert w.read_layout(source)==layout
