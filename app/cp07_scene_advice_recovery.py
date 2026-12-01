@@ -14,7 +14,7 @@ def scoped(path):
     need(path.resolve()==path.absolute() and path.is_file() and 0<path.stat().st_size<=4_000_000,'ADVICE_RECOVERY_SCOPE')
     return link.load(path)
 
-def bindings(root,folder,task_id,scene):
+def bindings(root,folder,task_id,scene,*,allow_preserved_review=False):
     require_id(task_id);require_id(scene)
     need(task_id.endswith('_SC_'+digest(scene)[:32]),'ADVICE_RECOVERY_SCENE')
     route=scoped(root/(task_id+'.json'))
@@ -24,6 +24,7 @@ def bindings(root,folder,task_id,scene):
     status=scoped(native/'status.json')
     need(route.get('schema')=='CP07_UNIFIED_TEXT_V1' and route.get('task_id')==task_id
          and route.get('state')=='UNKNOWN' and route.get('provider')=='MUSE'
+         and 'pending_result_sha256' not in route
          and route.get('plan',{}).get('task')=='SCENE_CONSULTATION'
          and route.get('plan',{}).get('order')==['MUSE']
          and dispatch.get('task_id')==task_id and dispatch.get('payload_sha256')
@@ -38,12 +39,42 @@ def bindings(root,folder,task_id,scene):
          and status.get('state')=='UNKNOWN' and status.get('send_boundary') is True
          and status.get('safe_retry') is False and status.get('cleanup_pending') is False
          and not status.get('response_source') and not status.get('output_sha256')
-         and 'native_review_summary' not in status
+         and (allow_preserved_review or 'native_review_summary' not in status)
          and not (native/'refusal_receipt.json').exists() and not (native/contract['filename']).exists(),
          'ADVICE_RECOVERY_NATIVE_STATE')
     binding={'task_id':task_id,'scene_id':scene,'job_id':req['id'],'claim_sha256':claim['sha256'],
              'router_sha256':digest(route),'dispatch_sha256':digest(dispatch),'status_sha256':digest(status)}
     return binding,req,status
+
+def deferred_missing_artifact(core,folder,task_id,scene,context,instruction,error):
+    """Recognize only an exact, already-observed post-send missing document.
+
+    This is permission to process OTHER independent scenes, never to resend,
+    approve a partial screenplay, accept review text as advice or rotate on a
+    refusal. Other failures must propagate unchanged.
+    """
+    if type(error) is not RouteError or str(error)!='NATIVE_TERMINAL_NO_RESEND':
+        return None
+    try:
+        binding,req,status=bindings(core.root,folder,task_id,scene,allow_preserved_review=True)
+        route=scoped(core.root/(task_id+'.json'))
+        dispatch=scoped(folder/(task_id+'.dispatch.json'))
+        native=scoped(core.root.parent/'native_text_v1'/task_id/'request.json')
+        payload={'task':'SCENE_CONSULTATION','context':context,'instruction':instruction}
+        expected_route=digest(dict(payload,project=core.project_id,task_id=task_id))
+        expected_native=digest(dict(payload,version=VERSION,project=core.project_id,task_id=task_id))
+        need(route.get('identity')==expected_route and native['identity']==expected_native
+             and dispatch.get('payload_sha256')==digest(payload)
+             and digest(route)==binding['router_sha256']
+             and digest(dispatch)==binding['dispatch_sha256'],'SCENE_DEFER_BINDING')
+        need(status.get('native_error')=='ARTIFACT_EXPECTED_FILE_NOT_FOUND'
+             and status.get('semantic_state') is None
+             and type(status.get('attempt')) is int and 1<=status['attempt']<=3
+             and not status.get('conversation_turns'),'SCENE_DEFER_STATE')
+        return {**binding,'state':'UNKNOWN_NO_RESEND','reason':'ARTIFACT_EXPECTED_FILE_NOT_FOUND'}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return None
+
 
 def sidecar(folder,task_id):
     return folder/(task_id+'.user_advice.json')

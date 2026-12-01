@@ -74,7 +74,8 @@ def collaborate(client,folder,base_id,raw,pack,notify):
         raise RouteError('SCREENPLAY_PRO_REQUIRES_PRIORITY_SCENE')
     project={k:ctx['project'][k] for k in ('title','idea','style','mode','language','aspect','target_sec') if k in ctx['project']}
     project['request_identity']=ctx['request_identity']
-    rows=[]
+    rows=[];deferred=[]
+    progress_file=Path(folder)/'scene_advisory_progress.json'
     for sc in scenes:
         notify('Muse · làm giàu Scene '+sc['id'])
         scene_context={'project':project,'user_note':ctx.get('user_note',''),'story':draft['overview']['story'],
@@ -88,11 +89,34 @@ def collaborate(client,folder,base_id,raw,pack,notify):
                          'note':'User-provided advisory text, not a verified Gateway result. Original Muse job remains UNKNOWN.',
                          'recovery_sha256':recovered['sha256']})
             continue
-        advice,provider=dispatch_stage(client,folder,base_id,stage,
-                                       'SCENE_CONSULTATION',scene_context,
-                                       'Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE,
-                                       muse_only=True)
+        prompt='Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE
+        try:
+            advice,provider=dispatch_stage(client,folder,base_id,stage,
+                                           'SCENE_CONSULTATION',scene_context,prompt,muse_only=True)
+        except RouteError as ex:
+            from .cp07_scene_advice_recovery import deferred_missing_artifact
+            observation=deferred_missing_artifact(client.core,folder,base_id+'_'+stage,sc['id'],
+                                                  scene_context,prompt,ex)
+            if observation is None:raise
+            deferred.append(observation)
+            # Persist only structural progress. The original task receipts are
+            # authoritative and remain UNKNOWN; no substitute advice.
+            link.save(progress_file,{'schema':'CP07_SCENE_ADVISORY_PROGRESS_V1',
+                 'draft_sha256':digest(draft),'state':'INCOMPLETE',
+                 'required_scene_ids':[v['id'] for v in scenes],
+                 'completed_scene_ids':[v['scene_id'] for v in rows],
+                 'deferred':deferred,'final_package_authorized':False})
+            notify('Scene '+sc['id']+' · UNKNOWN, không gửi lại; tiếp tục Scene độc lập.')
+            continue
         rows.append({'scene_id':sc['id'],'provider':provider,'advice':legacy.validate_advice(advice)})
+    if deferred or progress_file.exists():
+        link.save(progress_file,{'schema':'CP07_SCENE_ADVISORY_PROGRESS_V1',
+             'draft_sha256':digest(draft),'state':'INCOMPLETE' if deferred else 'ALL_ADVICE_RECEIVED',
+             'required_scene_ids':[v['id'] for v in scenes],
+             'completed_scene_ids':[v['scene_id'] for v in rows],
+             'deferred':deferred,'final_package_authorized':False})
+    if deferred:
+        raise RouteError('SCENE_ADVISORY_INCOMPLETE_NO_RESEND')
     return {**({'source_mapping':source_mapping} if source_mapping is not None else {}),
             'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
             'draft_provider':draft_provider,'gpt_draft':draft,

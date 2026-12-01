@@ -75,3 +75,43 @@ def test_insufficient_evidence_no_send(tmp_path,prepared):
     with pytest.raises(RouteError,match='RESEARCH_INSUFFICIENT'):
         finish(db,dict(rec,evidence_sha256=research.hash_obj(pack)),client(tmp_path,pid,result,calls,level='FAST'))
     assert calls==[]
+
+
+def test_missing_native_scene_only_defers_independent_scene_not_final_package(tmp_path,prepared):
+    from app import cp07_native_output as n
+    from app.cp07_unified_router import digest
+    db,pid,rec,result=prepared
+    rec=dict(rec,cinema_mode='CINEMA MAX')
+    draft=copy.deepcopy(DRAFT)
+    draft['scenes'].append(dict(draft['scenes'][0],id='S02',priority=False))
+    failed=draft['scenes'][0]['id'];calls=[]
+    def advise(task_id,task,ctx,prompt):
+        sid=ctx['scene']['id'];calls.append(sid)
+        if sid!=failed:return ADVICE
+        identity,req=n.make_request(pid,task_id,task,ctx,prompt)
+        folder=tmp_path/'hf16'/pid/'native_text_v1'/task_id
+        claim={'identity':identity,'request':req}
+        link.save(folder/'request.json',dict(claim,sha256=digest(claim)))
+        link.save(folder/'status.json',{'id':req['id'],'prompt_sha256':req['prompt_sha256'],
+                  'state':'UNKNOWN','send_boundary':True,'safe_retry':False,
+                  'cleanup_pending':False,'attempt':1,'native_error':'ARTIFACT_EXPECTED_FILE_NOT_FOUND'})
+        raise RouteError('NATIVE_TERMINAL_NO_RESEND')
+    def gpt(task,ctx,prompt):
+        assert task=='SCREENPLAY','Final package must wait for required advice'
+        return draft
+    def recover(task_id,task,ctx,prompt):
+        # GET-only fixture: never invokes the submit function.
+        assert ctx['scene']['id']==failed
+        raise RouteError('NATIVE_TERMINAL_NO_RESEND')
+    eps={'GPT':TextEndpoint('GPT','G1','fixture',lambda:True,gpt),
+         'MUSE':TextEndpoint('MUSE','M1','fixture',lambda:True,lambda *a:pytest.fail('unexpected send'),
+                             run_with_id=advise,recover_with_id=recover)}
+    c=PreparedScreenplayEndpoint(tmp_path,pid,eps,mode='GPT + MUSE',creativity='CINEMA MAX')
+    for _ in range(2):
+        with pytest.raises(RouteError,match='SCENE_ADVISORY_INCOMPLETE_NO_RESEND'):
+            finish(db,rec,c)
+    assert calls==[failed,'S02']
+    progress=link.load(Path(rec['request_path']).parent/'scene_advisory_progress.json')
+    assert progress['state']=='INCOMPLETE' and progress['completed_scene_ids']==['S02']
+    assert progress['deferred'][0]['scene_id']==failed and not progress['final_package_authorized']
+    assert not db.proposals(pid)
