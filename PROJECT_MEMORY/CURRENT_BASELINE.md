@@ -7,3 +7,11 @@
 - Latest pushed baseline: commit `2788a75dc71e000f975f119e91ac18d29cfc678f` on `main`; local `main` and `origin/main` match; committed tree scan found no sensitive paths.
 - Official acceptance remains 1/13. CP07 local/provider/ledger regression: 97 passed; compileall PASS. Windows/Muse Live/product acceptance not proven.
 - Last audit package: `AI_MOVIE_FACTORY_LATEST_FULL_HANDOFF_TO_CHATGPT.zip`; independent audit identified A01-A10. A02-A06 have now been fixed locally and re-tested; A01 artifact completeness, A07-A10 remain open/partial.
+
+
+## 01/12/2026 — Main workspace transition (supersedes stale source status above)
+- Reviewed candidate baseline: MEGA07 `4622192ca24f5a0f8b8084136ae268799e394764`. User supplied Windows results: 18/18 targeted, 1361/1361 full regression, 7/7 SHA-256 and syntax PASS. Live film completion not yet verified.
+- GitHub main observed at `e31fffb480c2ea232d60ab745cdf4803235024fb`, 133 commits behind MEGA07, no divergent commits in remote comparison. Main working directory on Windows has not yet been audited in this session. Do not assume its HEAD or cleanliness.
+- Transition goal: use `D:\10. AI_Film_Studio\01. Muse Video` as the normal Windows source checkout, with Git branches for collaborative changes, not repeated installed test directories. Promote only after checking local changes and data/gateway isolation.
+- Existing live film data: `D:\10. AI_Film_Studio\CP07_LIVE_FILM_01_DATA` is already outside that source root. Preserve it and existing default Muse home; no physical move or DB migration performed by this preparation change.
+- Candidate transition branch adds collaboration instructions and ignore rules only. No source runtime behavior change; no remote main update, no local deployment, no live test claim.
