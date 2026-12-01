@@ -22,7 +22,8 @@ def start_gpt(directory=None):
         if r.returncode:raise ValueError()
     except Exception:raise m.ManagedError('GPT_PYTHON_ENV_INVALID') from None
     # Service independently holds a cross-process lock. No secret in args/env/log.
-    log=m.home()/'managed_service_start.log';log.parent.mkdir(parents=True,exist_ok=True)
+    logroot=Path(os.environ['HUNGPV_GATEWAY_LOG_ROOT']) if os.environ.get('HUNGPV_GATEWAY_LOG_ROOT') else m.home()
+    log=logroot/'managed_service_start.log';log.parent.mkdir(parents=True,exist_ok=True)
     with log.open('ab') as out:
         proc=subprocess.Popen([str(python),str(directory/'service.py')],cwd=directory,stdin=subprocess.DEVNULL,stdout=out,stderr=out,creationflags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP)
     for _ in range(40):
