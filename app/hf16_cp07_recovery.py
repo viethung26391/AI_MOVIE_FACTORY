@@ -48,12 +48,14 @@ def merge_pending_post(state,old,shots,prompt_hash_for,*,validated_only=False):
     identity may be selected. Never turn an invalid route into a new request.
     Existing historical non-resume path is retained for compatible old runs.
     """
-    routes=state.setdefault('scoped_post_route',{})
+    routes=state.get('scoped_post_route',{})
     pending=pending_post(old,shots,prompt_hash_for)
     if validated_only:
         pending=[sid for sid in pending if sid in routes]
     if not pending:
+        if 'recovered_post_ids' in state:state['recovered_post_ids']=[]
         return []
+    state['scoped_post_route']=routes
     by_id={sh['id']:sh for sh in shots}
     state['new_qc_ids']=sorted(set(state.get('new_qc_ids',[]))|set(pending))
     state['recovered_post_ids']=pending

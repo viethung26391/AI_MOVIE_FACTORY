@@ -209,7 +209,7 @@ class Engine:
     def recovery_status(self):
         """Expose a provider-free actionable CP07 checkpoint status."""
         from .hf16_cp07_recovery import checkpoint_status
-        return checkpoint_status(self.state,self.store.shots(self.pid),lambda sid: sid in self.state.get('recovered_post_ids',[]))
+        return checkpoint_status(self.state,self.store.shots(self.pid),lambda sid: sid in self.state.get('recovered_post_ids',[]) and self.state.get('scoped_post_route',{}).get(sid,{}).get('status') in ('REQUESTED','LOCAL_RETRY_REQUIRED'))
     def jobs(self,t):return self.store.many('SELECT * FROM muse_jobs WHERE project_id=? AND shot_id=? ORDER BY created_at,id',(self.pid,t))
     def pending(self,t):return [j for j in self.jobs(t) if j['status'].lower() in ACTIVE]
     def can_submit(self,t):
