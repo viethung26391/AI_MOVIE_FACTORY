@@ -54,6 +54,9 @@ def scene_context(store,pid,plan,scene):
          'sheets':sorted([slot(s) for s in sheets],key=lambda s:s['slot_id']),
          'image_slots':sorted(images,key=lambda s:s['slot_id']),
          'protected_sheet_ids':sorted(protected&{s['slot_id'] for s in sheets}),'owner_sha256':owner['sha256']}
+    from .film_skill_recipe import production_reference
+    reference=production_reference(owner,TASK)
+    if reference is not None:ctx['ufs_recipe_reference']=reference
     ctx['input_sha256']=digest(ctx)
     return ctx
 

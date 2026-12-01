@@ -33,7 +33,8 @@ def test_route_text_in_allowed_mode():
     assert plan_route('MUSE ONLY',TASK)['order']==['MUSE']
 
 
-def test_real_slots_router_receipt_and_refusal_preserved(tmp_path,monkeypatch):
+@pytest.mark.parametrize('ufs_enabled',[False,True])
+def test_real_slots_router_receipt_and_refusal_preserved(tmp_path,monkeypatch,ufs_enabled):
     """Real native DB + mock media/text; no provider calls."""
     from types import SimpleNamespace
     from app import pro_master as pm,native,r8_engine as eng,gpt_gateway_link as link
@@ -58,10 +59,17 @@ def test_real_slots_router_receipt_and_refusal_preserved(tmp_path,monkeypatch):
                 pm.approve(db,pid,s['slot_id'],pm.candidates(db,pid,s)[0]['asset_id'])
         policy=normalize('MUSE ONLY')
         owner={'sha256':'a'*64,'studio_intelligence':True,'policy':policy,'connections':{'MUSE':{'model_id':'fake','connection_id':'M1'}}}
+        if ufs_enabled:
+            from test_ufs_curated_recipe import production_owner
+            owner.update(production_owner())
         link.save(owner_path(tmp_path,pid),owner)
         monkeypatch.setattr('app.cp07_studio_candidate.read_owner',lambda *_:owner)
         p=Plan(db,pid);sc=p.scenes[0];ctx=scene_context(db,pid,p,sc)
         assert ctx and missing['slot_id'] not in ctx['protected_sheet_ids']
+        if ufs_enabled:
+            assert set(ctx['ufs_recipe_reference']['stage_guidance'])=={'masters','keyframe','continuity'}
+            assert ctx['ufs_recipe_reference']['dispatch_authorized'] is False
+        else:assert 'ufs_recipe_reference' not in ctx
         assert 'REFUSED' not in str(ctx)
         calls=[]
         def invoke(task,c,instruction):

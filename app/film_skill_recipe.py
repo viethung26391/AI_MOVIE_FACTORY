@@ -629,3 +629,36 @@ def verify_author_request(raw, plan, policy):
         verify_author_inputs(plan,project,task['user_note'],policy)
         for name,value in expected.items():
             require(strict_json(z.read(name))==value,'RECIPE_AUTHOR_DOCUMENT_CHANGED')
+
+
+# UFS02-B2A: guide the real reference supervisor and DirectionJournal.
+PRODUCTION_REFERENCE_VERSION = 'UFS_PRODUCTION_REFERENCE_V1'
+PRODUCTION_STAGES = {
+    'MASTER_REFERENCE_PLAN': ('masters', 'keyframe', 'continuity'),
+    'SHOT_DIRECTION': ('shot_direction', 'keyframe', 'video', 'continuity'),
+}
+
+
+def production_reference(owner, task):
+    """Scoped craft guidance from a versioned immutable owner; never dispatch."""
+    require(task in PRODUCTION_STAGES, 'RECIPE_PRODUCTION_TASK')
+    version = owner.get('ufs_production_reference_version')
+    if version is None:
+        return None
+    require(version == PRODUCTION_REFERENCE_VERSION, 'RECIPE_PRODUCTION_VERSION')
+    plan = owner.get('ufs_recipe_plan')
+    require(isinstance(plan, dict), 'RECIPE_PRODUCTION_OWNER')
+    author_documents(plan)
+    refs = {}
+    for stage in PRODUCTION_STAGES[task]:
+        ref = stage_reference(plan, stage)
+        refs[stage] = {'guidance_en':ref['contract']['guidance_en'],
+                       'reference_sha256':ref['sha256']}
+    body = {'schema':PRODUCTION_REFERENCE_VERSION,'task':task,
+            'recipe_id':plan['recipe_id'],'recipe_plan_sha256':plan['sha256'],
+            'specialization':deepcopy(plan['catalog_selection']['selected']),
+            'stage_guidance':refs,'policy':COMMON_CRAFT_POLICY,
+            'dispatch_authorized':False}
+    require(len(json.dumps(body,ensure_ascii=False,allow_nan=False).encode('utf-8'))<=16000,
+            'RECIPE_PRODUCTION_REFERENCE_LIMIT')
+    return dict(body,sha256=digest(body))

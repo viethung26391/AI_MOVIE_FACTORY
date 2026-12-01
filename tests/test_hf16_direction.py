@@ -95,3 +95,29 @@ def test_new_request_real_bundle_and_legacy_contract(tmp_path):
     with zipfile.ZipFile(p) as z:
         t=json.loads(z.read('task.json'));assert t['workflow_version']=='7.0' and t['dialogue_policy']['multi_speaker_verified'] is False;assert 'context/hf16_rule_bundle.json' in z.namelist();assert 'context/github_sources.json' not in z.namelist()
     db.close()
+
+
+
+def test_recipe_direction_context_pins_guidance_without_changing_locks(tmp_path,monkeypatch):
+    from app import gpt_gateway_link as link
+    from app.cp07_studio_candidate import owner_path
+    from test_ufs_curated_recipe import production_owner
+    db,pid=make(tmp_path)
+    try:
+        sh=db.shots(pid)[0];baseline=d.context_for(db,pid,sh)
+        owner=production_owner()
+        old={k:v for k,v in owner.items() if k!='ufs_production_reference_version'}
+        link.save(owner_path(tmp_path,pid),old)
+        assert d.context_for(db,pid,sh)==baseline
+        link.save(owner_path(tmp_path,pid),owner)
+        monkeypatch.setattr('app.cp07_studio_candidate.read_owner',lambda *_:owner)
+        current=d.context_for(db,pid,sh)
+        assert set(current['ufs_recipe_reference']['stage_guidance'])=={'shot_direction','keyframe','video','continuity'}
+        assert current['ufs_recipe_reference']['dispatch_authorized'] is False
+        assert current['input_sha256']!=baseline['input_sha256']
+        assert {k:v for k,v in current.items() if k not in ('ufs_recipe_reference','input_sha256')}=={k:v for k,v in baseline.items() if k!='input_sha256'}
+        assert current['input_sha256']==r.digest({k:v for k,v in current.items() if k!='input_sha256'})
+        assert not d.validate(current,plan(current))
+        assert d.context_for(db,pid,sh)==current
+        assert not db.jobs(pid)
+    finally:db.close()

@@ -90,3 +90,52 @@ def test_no_fake_authority_even_if_plan_rehashed():
     p['sha256']=r.digest(p)
     with pytest.raises(ValueError,match='PLAN_AUTHORITY'):
         r.stage_reference(p,'video')
+
+
+
+def production_owner():
+    p=stage_plan()
+    inputs={'project':{'id':'P'},'user_note':'Keep original story.','policy':{}}
+    selected={'cong_thuc':'WIN_01'}
+    preview={'recipe_id':'HH3D_US','bundle_sha256':r.BUNDLE_SHA,
+             'status':'UNBOUND_PREVIEW_ONLY','dispatch_authorized':False,
+             'existing_inputs':inputs,'existing_inputs_sha256':r.digest(inputs),
+             'recipe_inputs':selected,'recipe_inputs_sha256':r.digest(selected)}
+    p['preview']=dict(preview,sha256=r.digest(preview))
+    p.pop('sha256');p['sha256']=r.digest(p)
+    return {'ufs_recipe_plan':p,'ufs_production_reference_version':r.PRODUCTION_REFERENCE_VERSION}
+
+
+@pytest.mark.parametrize('task',sorted(r.PRODUCTION_STAGES))
+def test_production_reference_is_scoped_and_deterministic(task):
+    owner=production_owner()
+    ref=r.production_reference(owner,task)
+    assert ref==r.production_reference(owner,task)
+    assert set(ref['stage_guidance'])==set(r.PRODUCTION_STAGES[task])
+    assert ref['dispatch_authorized'] is False
+    assert ref['recipe_plan_sha256']==owner['ufs_recipe_plan']['sha256']
+    assert ref['sha256']==r.digest({k:v for k,v in ref.items() if k!='sha256'})
+    assert 'existing_inputs' not in ref and 'recipe_inputs' not in ref
+    assert ref['specialization']['id']=='WIN_01'
+    ref['stage_guidance'].clear()
+    assert r.production_reference(owner,task)['stage_guidance']
+
+
+def test_old_author_only_and_legacy_owners_do_not_change_production_context():
+    owner=production_owner()
+    owner.pop('ufs_production_reference_version')
+    assert r.production_reference(owner,'SHOT_DIRECTION') is None
+    assert r.production_reference({},'MASTER_REFERENCE_PLAN') is None
+
+
+def test_unknown_production_version_and_tampered_plan_rejected():
+    owner=production_owner()
+    owner['ufs_production_reference_version']='unknown'
+    with pytest.raises(ValueError,match='PRODUCTION_VERSION'):
+        r.production_reference(owner,'SHOT_DIRECTION')
+    owner=production_owner()
+    owner['ufs_recipe_plan']['stages']['video']['guidance_en']='changed'
+    with pytest.raises(ValueError,match='PLAN_HASH'):
+        r.production_reference(owner,'SHOT_DIRECTION')
+    with pytest.raises(ValueError,match='PRODUCTION_TASK'):
+        r.production_reference(owner,'VIDEO_GENERATION')

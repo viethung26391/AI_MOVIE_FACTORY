@@ -57,6 +57,16 @@ def context_for(store,pid,sh, _memo=None):
         registry.update({x['id']:x for x in prev_ctx.get('known_prop_registry',[])})
         for prop in obj.get('props',[]):registry.setdefault(prop['id'],{'id':prop['id'],'description':prop['description'],'source_shot':prev['id'],'input_sha256':prev_ctx['input_sha256']})
     context['known_prop_registry']=[registry[k] for k in sorted(registry)]
+    # Bind only explicitly versioned new UFS owners before hashing.
+    from .cp07_studio_candidate import owner_path,read_owner
+    marker=owner_path(store.path.parent,pid)
+    if marker.is_file():
+        from . import gpt_gateway_link as link
+        candidate=link.load(marker)
+        if 'ufs_production_reference_version' in candidate:
+            from .film_skill_recipe import production_reference
+            reference=production_reference(read_owner(store.path.parent,pid),'SHOT_DIRECTION')
+            if reference is not None:context['ufs_recipe_reference']=reference
     context['input_sha256']=rules.digest(context)
     _memo[sh['id']]=context
     return context
