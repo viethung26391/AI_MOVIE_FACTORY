@@ -141,8 +141,21 @@ if ($env:HUNGPV_COPY_ROOT_ONLY -ne '1') {
         stage = "ROOT_ACL" if root_only else "TREE_ACL"
         raise CrossVolumeCopyError(stage + "_VERIFY_FAILED_" + str(result.returncode))
 
-def cross_copy(src, dst, snap):
-    """Copy with security; verify every file and directory before cutover."""
+def cross_copy(src, dst, snap, retained=None):
+    """Reuse an exact rolled-back copy, otherwise copy with verified security."""
+    if retained is not None and exists(retained):
+        try:
+            reusable = snapshot(retained) == snap
+        except (OSError, ValueError):
+            reusable = False
+        if reusable:
+            # Restrict and verify the prior copy before making it canonical.
+            acl_copy_and_verify(src, retained)
+            if snapshot(retained) != snap or snapshot(src) != snap:
+                raise CrossVolumeCopyError("RETAINED_COPY_HASH_MISMATCH")
+            os.rename(retained, dst)
+            print("VERIFIED_PREVIOUS_COPY_REUSED:", dst, flush=True)
+            return
     needed = sum(size for size, _ in snap["files"].values())
     if shutil.disk_usage(dst.parent).free < needed + 64 * 1024 * 1024:
         raise CrossVolumeCopyError("INSUFFICIENT_FREE_SPACE")
@@ -164,7 +177,8 @@ def remove_verified_link(link, target):
     os.rmdir(link)
 
 class Transaction:
-    def __init__(self, journal):
+    def __init__(self, journal, prior_copies=None):
+        self.prior_copies = dict(prior_copies or {})
         self.journal = Path(journal)
         self.stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
         self.data = {"schema": 1, "state": "IN_PROGRESS", "stamp": self.stamp,
@@ -219,7 +233,7 @@ class Transaction:
             self.alias(dst, src)
             self.retain(src, "REPARSE_OR_EFS: retained physical location")
             return
-        same_volume = src.stat().st_dev == dst.parent.stat().st_dev
+        same_volume = on_same_volume(src, dst.parent)
         backup = src.with_name(src.name + "_PRE_LAYOUT_" + self.stamp) if not same_volume else None
         if backup and exists(backup):
             raise FileExistsError("BACKUP_EXISTS")
@@ -230,7 +244,7 @@ class Transaction:
             if same_volume:
                 os.rename(src, dst)
             else:
-                cross_copy(src, dst, snap)
+                cross_copy(src, dst, snap, self.prior_copies.get((str(src), str(dst))))
                 os.rename(src, backup)
             op["state"] = "MOVED"
             self.flush()
@@ -393,10 +407,17 @@ def archive_test(root, parent, tx, referenced):
                                     "reason": str(e) if isinstance(e, ValueError) else type(e).__name__})
     tx.flush()
 
+def on_same_volume(src, parent):
+    return src.stat().st_dev == parent.stat().st_dev
+
 def verify_rolled_back(previous):
     """Only retry a completed rollback with the original paths restored."""
     if previous.get("state") != "ROLLED_BACK":
         raise ValueError("EXISTING_MIGRATION_JOURNAL_REVIEW_REQUIRED")
+    stamp = previous.get("stamp", "")
+    if not stamp or any(x not in "0123456789_abcdef" for x in stamp):
+        raise ValueError("PREVIOUS_JOURNAL_STAMP_INVALID")
+    copies = {}
     for op in previous.get("operations", []):
         if op.get("state") not in ("ROLLED_BACK", "FAILED"):
             raise ValueError("PREVIOUS_OPERATION_NOT_ROLLED_BACK")
@@ -407,6 +428,10 @@ def verify_rolled_back(previous):
                 raise ValueError("PREVIOUS_MOVE_PATH_REVIEW_REQUIRED")
             if op.get("backup") and exists(Path(op["backup"])):
                 raise ValueError("PREVIOUS_BACKUP_REVIEW_REQUIRED")
+            if op.get("backup"):
+                retained = dst.with_name(dst.name + "_RETAINED_" + stamp)
+                if retained.is_dir() and not reparse(retained):
+                    copies[(str(src), str(dst))] = retained
         elif kind == "alias":
             if exists(Path(op["link"])):
                 raise ValueError("PREVIOUS_ALIAS_REVIEW_REQUIRED")
@@ -415,6 +440,7 @@ def verify_rolled_back(previous):
                 raise ValueError("PREVIOUS_DIRECTORY_REVIEW_REQUIRED")
         else:
             raise ValueError("UNKNOWN_PREVIOUS_OPERATION")
+    return copies
 
 def migrate(root):
     root = Path(root).resolve()
@@ -438,9 +464,10 @@ def migrate(root):
         read_layout(root)
         print("LAYOUT_ALREADY_READY; no duplicate copies created")
         return
+    prior_copies = {}
     if journal.is_file():
         previous = json.loads(journal.read_text(encoding="utf-8"))
-        verify_rolled_back(previous)
+        prior_copies = verify_rolled_back(previous)
         print("PREVIOUS_ROLLBACK_VERIFIED", flush=True)
         # Preserve previous journal evidence and all retained physical copies.
         os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
@@ -459,7 +486,7 @@ def migrate(root):
         p.mkdir(exist_ok=True)
         if not p.is_dir() or reparse(p):
             raise ValueError("CANONICAL_ROOT_MUST_BE_REAL_DIRECTORY")
-    tx = Transaction(journal)
+    tx = Transaction(journal, prior_copies=prior_copies)
     tx.data["source_head"] = git(root, "rev-parse", "HEAD")
     tx.data["db_before"] = before
     tx.flush()
