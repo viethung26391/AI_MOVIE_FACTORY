@@ -48,3 +48,13 @@ PARTIAL foundation; new hard Claude DIALOGUE ONLY scope and proactive complement
 
 ## MEGA10 Batch A — P1 + partial P2
 G02/G19 setup and ASR, G28 commit-pinned review snapshot and JUnit consistency: CODE / Windows verification pending. No completed count increase. Verify together using one existing UPDATE_MAIN_WORKSPACE.ps1 -VerifyOnly -EnableAIReview run. Remaining REV and 16-group acceptance, provider entitlement/budget guards, live A–Z are open.
+
+
+## 01/12/2026 — MEGA10 Batch A Windows VERIFY ONLY PASS
+User supplied Windows PowerShell 5.1 evidence, exact tested candidate `7666881ac37cfbf6d7188c8c3e9137832e22a58d`. Main unchanged `a2f92f19df36d524d1a7321564ad7a5f7e2c8b68`, independently verified remote HEAD.
+- SHA-256 exact 807/807 tracked files; zero CRLF normalization; 806 manifest entries; Python syntax 427/427.
+- Actual D roots 8/8 and diagnostics binding verified.
+- Targeted 116/116 (60.45s); full Studio 1439/1439 (367.27s); GPT2API five modules 57/57 (5.81s). All suites zero failures/errors/skips; JUnit counts_consistent true.
+- AI REVIEW all three commit-pinned test summaries and candidate source snapshot PASS (776 files published); cloud/Gemini receipt not independently verified. Local reports and candidate checkout retained at 07. BACKUPS/MAIN_UPDATES/transition_20261201_151625_9e836df6.
+- G02/REV-04 model/cache/setup/build routing and G19 default ASR regression PASS within tested fixture/offline scope. Actual model install/decode on production model, actual executable build, independent gateway internal storage and remaining write-site audit still open. G03 verified setup binding tests only, not live provider readiness. REV-06/07/G28 commit-pinned integrity and candidate snapshot PASS; historical tracked root manifest, full production publication, installed Muse and authenticated pool evidence remain open.
+- Batch A Windows offline gate passed on first supplied run. No production deployment, database backup/rollback execution, real Studio launch or live film acceptance inferred. All 16-group acceptance tasks and ZA01–ZA08 remain tracked, no whole-group or production completion increment. Next Batch B: integrated credit/entitlement guard, strict Claude DIALOGUE ONLY, nine-mode task-aware routing; no unverified or paid endpoints activated. This recording commit is documentation only, not separately tested.
