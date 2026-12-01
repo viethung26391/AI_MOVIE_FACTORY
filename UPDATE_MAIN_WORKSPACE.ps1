@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$SourceRoot,
-    [Parameter(Mandatory=$true)][string]$Commit
+    [Parameter(Mandatory=$true)][string]$Commit,
+    [switch]$ActivateDStorage
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -140,8 +141,12 @@ with ExitStack() as stack:
             foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
         }
         Write-Host '===== EXISTING KEY SOURCE / PATH CHECK =====' -ForegroundColor Cyan
-        foreach ($h in $Heads) {
-            & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $h -MuseHome $MuseHome -GptRoot $GptRoot
+        if (!$ActivateDStorage) {
+            foreach ($h in $Heads) {
+                & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $h -MuseHome $MuseHome -GptRoot $GptRoot
+            }
+        } else {
+            Write-Host 'D storage preflight follows source promotion, before push.'
         }
         Write-Host '===== LOCAL STORAGE / GIT MEDIA AUDIT =====' -ForegroundColor Cyan
         & $Py (Join-Path $Root 'workspace_media_audit.py') --root $Root --ref $Commit --report (Join-Path $Run 'MEDIA_AUDIT_LOCAL.json')
@@ -170,11 +175,25 @@ with ExitStack() as stack:
     Assert-Ancestor $LocalMain $Commit
     Git-Run branch -f main $Commit
     Git-Run checkout --no-overwrite-ignore --no-recurse-submodules main
+    if ($ActivateDStorage) {
+        Write-Host '===== ACTIVATE PHYSICAL D STORAGE =====' -ForegroundColor Cyan
+        $PreviousBytecode = $env:PYTHONDONTWRITEBYTECODE
+        try {
+            $env:PYTHONDONTWRITEBYTECODE = '1'
+            & $Py (Join-Path $Root 'ACTIVATE_D_STORAGE.py') --apply --copy-legacy
+            if ($LASTEXITCODE -ne 0) { throw 'D STORAGE ACTIVATION FAILED; no push or C fallback.' }
+            & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly
+        } finally {
+            $env:PYTHONDONTWRITEBYTECODE = $PreviousBytecode
+        }
+        Assert-Clean
+    }
     Git-Run push origin refs/heads/main:refs/heads/main
     Write-Host '===== MAIN WORKSPACE TRANSITION PASS =====' -ForegroundColor Green
     Write-Host "MAIN: $Commit"
     Write-Host "BACKUP AND LOCAL AUDIT: $Run"
-    Write-Host 'Original project homes and gateways preserved; no media deleted or moved.'
+    if ($ActivateDStorage) { Write-Host 'D STORAGE ACTIVE; legacy ORIGINAL archive only.' }
+    Write-Host 'Original data and gateways preserved; no originals deleted.'
     Write-Host 'Open active workspace: OPEN_MAIN_WORKSPACE.ps1'
     Write-Host 'Open existing live film: OPEN_MAIN_WORKSPACE.ps1 -LiveFilm'
 } finally {
