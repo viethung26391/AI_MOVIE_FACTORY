@@ -91,26 +91,71 @@ def atomic_json(path, value):
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.STDOUT).decode("utf-8", "replace").strip()
 
+class CrossVolumeCopyError(OSError):
+    """A copy could not meet the existing security and integrity contract."""
+
+def acl_copy_and_verify(src, dst, *, root_only=False):
+    """Compare protected DACLs, owner and group rather than inherited SDDL flags.
+
+    A different NTFS parent can change SDDL control flags. Convert inherited
+    ACEs to explicit ACEs on the destination; never change the source on disk.
+    Failure to preserve permissions is not permission to relax them.
+    """
+    env = dict(os.environ, HUNGPV_COPY_SRC=str(src), HUNGPV_COPY_DST=str(dst),
+               HUNGPV_COPY_ROOT_ONLY="1" if root_only else "0")
+    script = r'''
+$ErrorActionPreference = 'Stop'
+$src = $env:HUNGPV_COPY_SRC
+$dst = $env:HUNGPV_COPY_DST
+$sections = [System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group
+function DaclKey($acl) {
+    if (!$acl.AreAccessRulesCanonical) { throw 'NONCANONICAL_DACL' }
+    $acl.SetAccessRuleProtection($true,$true)
+    $sddl = $acl.GetSecurityDescriptorSddlForm($sections)
+    $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    if ($null -eq $raw.DiscretionaryAcl -or $null -eq $raw.Owner -or $null -eq $raw.Group) { throw 'MISSING_SECURITY_DESCRIPTOR' }
+    $bytes = New-Object byte[] $raw.DiscretionaryAcl.BinaryLength
+    $raw.DiscretionaryAcl.GetBinaryForm($bytes,0)
+    return ($raw.Owner.Value + '|' + $raw.Group.Value + '|' + [Convert]::ToBase64String($bytes))
+}
+function ApplyExact($a,$b) {
+    $source = Get-Acl -LiteralPath $a
+    $expected = DaclKey $source
+    Set-Acl -LiteralPath $b -AclObject $source
+    $actual = Get-Acl -LiteralPath $b
+    if (!$actual.AreAccessRulesProtected) { throw 'DACL_NOT_PROTECTED' }
+    if ((DaclKey $actual) -cne $expected) { throw 'NORMALIZED_SECURITY_MISMATCH' }
+}
+ApplyExact $src $dst
+if ($env:HUNGPV_COPY_ROOT_ONLY -ne '1') {
+    Get-ChildItem -LiteralPath $src -Force -Recurse -ErrorAction Stop | ForEach-Object {
+        if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'REPARSE_POINT' }
+        $rel = $_.FullName.Substring($src.Length).TrimStart('\')
+        ApplyExact $_.FullName (Join-Path $dst $rel)
+    }
+}
+'''
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive",
+                             "-Command", script], env=env, capture_output=True)
+    if result.returncode:
+        stage = "ROOT_ACL" if root_only else "TREE_ACL"
+        raise CrossVolumeCopyError(stage + "_VERIFY_FAILED_" + str(result.returncode))
+
 def cross_copy(src, dst, snap):
-    """NTFS security-aware copy; never delete the source after a cross-volume copy."""
+    """Copy with security; verify every file and directory before cutover."""
     needed = sum(size for size, _ in snap["files"].values())
     if shutil.disk_usage(dst.parent).free < needed + 64 * 1024 * 1024:
-        raise OSError("INSUFFICIENT_FREE_SPACE")
+        raise CrossVolumeCopyError("INSUFFICIENT_FREE_SPACE")
     dst.mkdir()
-    # Restrict target root before copying any data; verify root DACL after copy.
-    env = dict(os.environ, HUNGPV_COPY_SRC=str(src), HUNGPV_COPY_DST=str(dst))
-    ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
-    subprocess.run(ps + ["$ErrorActionPreference='Stop'; Set-Acl -LiteralPath $env:HUNGPV_COPY_DST -AclObject (Get-Acl -LiteralPath $env:HUNGPV_COPY_SRC)"],
-                   env=env, check=True, capture_output=True)
+    acl_copy_and_verify(src, dst, root_only=True)
     r = subprocess.run(["robocopy.exe", str(src), str(dst), "/E", "/COPY:DATS",
                         "/DCOPY:DAT", "/SECFIX", "/XJ", "/R:1", "/W:1",
                         "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], capture_output=True)
     if not 0 <= r.returncode < 8:
-        raise OSError("ROBOCOPY_FAILED_" + str(r.returncode))
-    subprocess.run(ps + ["$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:HUNGPV_COPY_SRC; $b=Get-Acl -LiteralPath $env:HUNGPV_COPY_DST; if($a.Sddl -ne $b.Sddl){throw 'ROOT_ACL_MISMATCH'}"],
-                   env=env, check=True, capture_output=True)
+        raise CrossVolumeCopyError("ROBOCOPY_FAILED_" + str(r.returncode))
+    acl_copy_and_verify(src, dst)
     if snapshot(dst) != snap or snapshot(src) != snap:
-        raise ValueError("CROSS_VOLUME_COPY_HASH_MISMATCH")
+        raise CrossVolumeCopyError("CROSS_VOLUME_COPY_HASH_MISMATCH")
 
 def remove_verified_link(link, target):
     if not Path(link).is_junction() or not same_path(link, target):
@@ -193,7 +238,7 @@ class Transaction:
             verify_paths(src, snap)
             op["state"] = "DONE"
             self.flush()
-        except Exception:
+        except Exception as exc:
             # The original or its verified backup remains intact. Do not delete copies.
             try:
                 self.undo(op)
@@ -201,6 +246,15 @@ class Transaction:
             except Exception:
                 op["state"] = "MANUAL_REVIEW"
             self.flush()
+            if (allow_retained and not same_volume and isinstance(exc, CrossVolumeCopyError)
+                    and op["state"] == "ROLLED_BACK" and not exists(dst)
+                    and snapshot(src) == snap):
+                # Verified original remains authoritative. A canonical junction
+                # is safe even if cross-volume ACL preservation is unavailable.
+                self.alias(dst, src)
+                self.retain(src, "CROSS_VOLUME_COPY_RETAINED: " + str(exc))
+                print("STORAGE_RETAINED_AT_ORIGINAL:", src, str(exc), flush=True)
+                return
             raise
     def undo(self, op):
         if op["kind"] == "mkdir":
@@ -339,6 +393,29 @@ def archive_test(root, parent, tx, referenced):
                                     "reason": str(e) if isinstance(e, ValueError) else type(e).__name__})
     tx.flush()
 
+def verify_rolled_back(previous):
+    """Only retry a completed rollback with the original paths restored."""
+    if previous.get("state") != "ROLLED_BACK":
+        raise ValueError("EXISTING_MIGRATION_JOURNAL_REVIEW_REQUIRED")
+    for op in previous.get("operations", []):
+        if op.get("state") not in ("ROLLED_BACK", "FAILED"):
+            raise ValueError("PREVIOUS_OPERATION_NOT_ROLLED_BACK")
+        kind = op.get("kind")
+        if kind == "move":
+            src, dst = Path(op["src"]), Path(op["dst"])
+            if not src.is_dir() or reparse(src) or exists(dst):
+                raise ValueError("PREVIOUS_MOVE_PATH_REVIEW_REQUIRED")
+            if op.get("backup") and exists(Path(op["backup"])):
+                raise ValueError("PREVIOUS_BACKUP_REVIEW_REQUIRED")
+        elif kind == "alias":
+            if exists(Path(op["link"])):
+                raise ValueError("PREVIOUS_ALIAS_REVIEW_REQUIRED")
+        elif kind == "mkdir":
+            if exists(Path(op["path"])):
+                raise ValueError("PREVIOUS_DIRECTORY_REVIEW_REQUIRED")
+        else:
+            raise ValueError("UNKNOWN_PREVIOUS_OPERATION")
+
 def migrate(root):
     root = Path(root).resolve()
     parent = root.parent
@@ -363,9 +440,9 @@ def migrate(root):
         return
     if journal.is_file():
         previous = json.loads(journal.read_text(encoding="utf-8"))
-        if previous.get("state") != "ROLLED_BACK":
-            raise ValueError("EXISTING_MIGRATION_JOURNAL_REVIEW_REQUIRED")
-        # Preserve previous journal evidence.
+        verify_rolled_back(previous)
+        print("PREVIOUS_ROLLBACK_VERIFIED", flush=True)
+        # Preserve previous journal evidence and all retained physical copies.
         os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
     check_launch_processes(root)
     check_studios_closed(homes.values())
@@ -475,6 +552,8 @@ def migrate(root):
     atomic_json(report, tx.data)
     print("WORKSPACE_LAYOUT_READY")
     print("DB_HASH_AND_COUNTS_PASS:", len(homes))
+    for item in tx.data["retained"]:
+        print("RETAINED:", item["path"], item["reason"])
     print("MOVES:", sum(x["kind"] == "move" and x["state"] == "DONE" for x in tx.data["operations"]))
     print("ALIASES:", sum(x["kind"] == "alias" and x["state"] == "DONE" for x in tx.data["operations"]))
     print("RETAINED_ANCHORS:", len(tx.data["retained"]))
