@@ -75,8 +75,10 @@ class ControlPanel(QWidget):
         self.st.gpt_panel.apply_managed_catalog(d)
     def refresh(self):self.work(lambda:m.status(),self.apply_snapshot)
     def tick(self):
-        if os.name!='nt' or self.busy or self.st.workers or self.st.r8_busy() or not self.online:return
-        self.refresh()
+        if os.name!='nt' or self.busy or self.st.workers or self.st.r8_busy():return
+        # Observe an already running service after a failed startup or login.
+        # Never restart or enable a paused queue from this timer.
+        if self.online or m.port_busy():self.refresh()
     def startup(self):
         if self.busy:return
         # Both independent: one failure never prevents the other check.

@@ -4,7 +4,9 @@ import os,sys,time,subprocess,struct,json
 from pathlib import Path
 from . import managed_common as m
 
-def service_directory():return Path(__file__).resolve().parents[1]/'gateway_gpt2api'
+def service_directory():
+    from .cp07_mega05_fix02b import configured_root
+    return configured_root('HUNGPV_GPT_GATEWAY_ROOT',Path(__file__).resolve().parents[1]/'gateway_gpt2api')
 def service_python(directory=None):return (Path(directory or service_directory())/'.venv'/'Scripts'/'python.exe')
 
 def start_gpt(directory=None):

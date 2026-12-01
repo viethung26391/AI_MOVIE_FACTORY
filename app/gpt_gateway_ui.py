@@ -56,6 +56,21 @@ class GatewayPanel(QWidget):
             i=self.account.findData(before[0]);self.account.setCurrentIndex(i if i>=0 else 0);self.account.blockSignals(False);self.models();self._loading_catalog=False
         if not self.active and not self.inflight:
             self.status.setText(('GPT2API đã kết nối • '+('hàng đợi tạm dừng' if d.get('paused') else 'hàng đợi sẵn sàng')+' • '+('Workflow V8.6 đúng hash' if self.expected in [x['hash'] for x in d.get('workflows',[])] else 'Thiếu Workflow V8.6')) if fresh else 'Gateway đã kết nối; vào tab GPT2API đăng nhập tài khoản.')
+        self.restore_current_cp07()
+    def restore_current_cp07(self):
+        import os
+        if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS') or self.st.workers or self.st.r8_busy() or self.inflight:return
+        pid=self.st.pid
+        if not pid or pid in self.cp07_sessions:return
+        from .cp07_studio_candidate import owner_path
+        if not owner_path(self.home,pid).is_file():return
+        try:
+            from .cp07_mega05_fix02b import restore_runtime
+            restore_runtime(self,pid)
+            self.status.setText('CP07 · Đã tự khôi phục đúng cấu hình dự án; kiểm tra live khi sản xuất.')
+        except Exception as ex:
+            from .progress import clean_progress_detail
+            self.status.setText('CP07 · Chưa thể khôi phục: '+clean_progress_detail(ex)[:220])
     def ready(self):
         if self.inflight or self.st.workers or self.st.r8_busy():raise ValueError('Studio đang bận; chờ tác vụ kết thúc.')
     def path(self,pid):

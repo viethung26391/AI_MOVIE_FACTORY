@@ -185,7 +185,7 @@ class LoginWorker(QThread):
 class Studio(QMainWindow):
     def __init__(self,legacy_workspace=False):
         super().__init__()
-        self.setWindowTitle('AI MOVIE FACTORY V1 — R8 HF16 / CINEMA INTELLIGENCE PRO (FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 FIX01)')
+        self.setWindowTitle('AI MOVIE FACTORY V1 — R8 HF16 / CINEMA INTELLIGENCE PRO (FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA05 FIX02B)')
         self.legacy_workspace=legacy_workspace;self.r8=None
         self.resize(1340,850)
         APP_HOME.mkdir(parents=True,exist_ok=True)
@@ -202,7 +202,8 @@ class Studio(QMainWindow):
         self.galleries={}
         self.muse_polling=set()
         self.muse_downloading=set()
-        self.gateway_manager=GatewayManager(APP_HOME)
+        from .cp07_mega05_fix02b import configured_root
+        self.gateway_manager=GatewayManager(configured_root('HUNGPV_MUSE_GATEWAY_HOME',APP_HOME))
         self.login_workers=set();self.monitor_workers={}
         self.tabs=QTabWidget()
         # Always-visible, compact top progress panel for all ten tabs.
@@ -245,7 +246,7 @@ class Studio(QMainWindow):
         if self.r8:self.r8.refresh(True)
         self.global_tasks=QLabel('LIVE TASKS · Chưa có tác vụ');self.global_tasks.setTextFormat(Qt.TextFormat.PlainText);self.global_tasks.setWordWrap(True);self.global_tasks.setMaximumWidth(430);self.global_tasks.setMaximumHeight(22);self.statusBar().addPermanentWidget(self.global_tasks,1)
         self.global_tasks_toggle=QPushButton('LIVE ▾');self.global_tasks_toggle.setCheckable(True);self.global_tasks_toggle.setChecked(False);self.global_tasks.hide();self.global_tasks_toggle.toggled.connect(self.global_tasks.setVisible);self.statusBar().addPermanentWidget(self.global_tasks_toggle)
-        self.statusBar().showMessage('R8 HF16 FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 FIX01 • Python 3.12 • ZIP 7.0 / Workflow V8.6')
+        self.statusBar().showMessage('R8 HF16 FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA05 FIX02B • Python 3.12 • ZIP 7.0 / Workflow V8.6')
         self.auto_timer=QTimer(self)
         self.auto_timer.timeout.connect(self.auto_collect_tick)
         self.auto_timer.timeout.connect(lambda:self.safe(self.r7_auto_tick))

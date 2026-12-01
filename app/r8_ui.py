@@ -338,7 +338,11 @@ class Workspace(QObject):
         from .cp07_studio_candidate import owner_path,authorize_production
         runtime=None
         if owner_path(self.home,pid).exists():
-            runtime=authorize_production(st.store,pid,st.gpt_panel.cp07_sessions.get(pid),mode)
+            runtime=st.gpt_panel.cp07_sessions.get(pid)
+            if runtime is None:
+                from .cp07_mega05_fix02b import restore_runtime
+                runtime=restore_runtime(st.gpt_panel,pid)
+            runtime=authorize_production(st.store,pid,runtime,mode)
         if runtime is None and mode=='film' and shot_ids is None and not regen and not (p1cfg['enabled'] and p1cfg['auto_muse_qc'] and p1cfg['unattended']) and local_ready(st.store,pid,ep):
             self.local_assemble(ep);return
         if runtime is None:

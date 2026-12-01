@@ -54,8 +54,13 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=MuseText(st.muse_client(),home,pid,root/'muse')
         add('MUSE',t,{'base':t.client.base},lambda t=t:bool(t.check()))
     if 'GPT' in providers:
-        a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
-        if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL')
+        if previous is not None:
+            from .cp07_mega05_fix02b import locked_gpt_selection
+            from .gpt_gateway_link import EFFORTS
+            a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
+        else:
+            a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
+            if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL')
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
     if not legacy:
