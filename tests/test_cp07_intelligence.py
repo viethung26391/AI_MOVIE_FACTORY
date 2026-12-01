@@ -63,3 +63,11 @@ def test_unknown_task_model_and_budget_fail_closed():
     with pytest.raises(RouteError,match='REASONING_INVALID'):plan(reasoning='extra')
     with pytest.raises(RouteError,match='BYTES_INVALID'):plan(mandatory_bytes=True)
     with pytest.raises(RouteError,match='REFERENCE_CAP'):plan(reference_cap=-1)
+
+@pytest.mark.parametrize('mode',MULTI_MODES)
+def test_master_reference_plan_profile_all_modes(mode):
+    p=plan(mode,task='MASTER_REFERENCE_PLAN')
+    assert p['family']=='DIRECTING' and p['requested_reasoning']=='high'
+    assert p['optional_reference_budget_bytes']==68000
+    assert p['route']['order']==p['policy']['priority']
+    assert not p['dispatch_authorized']
