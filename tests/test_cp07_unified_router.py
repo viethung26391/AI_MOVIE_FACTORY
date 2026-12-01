@@ -159,3 +159,68 @@ def test_readiness_error_does_not_rotate(tmp_path):
     with pytest.raises(OSError):
         run(r,mode='GPT + MUSE')
     assert calls==[]
+
+
+@pytest.mark.parametrize('provider',['GPT','MUSE','CLAUDE','GEMINI'])
+def test_local_result_commit_interruption_recovers_without_endpoint(tmp_path,monkeypatch,provider):
+    from app import gpt_gateway_link as link
+    calls=[]
+    mode='MUSE ONLY' if provider=='MUSE' else provider+' + MUSE'
+    r=UnifiedTextRouter(tmp_path,'P',{provider:endpoint(provider,calls)})
+    save=link.save
+    def interrupted(path,obj):
+        if path==r.root/'R1.json' and obj.get('state')=='COMPLETED':
+            raise OSError('fixture interrupted receipt commit')
+        return save(path,obj)
+    with monkeypatch.context() as patch:
+        patch.setattr(link,'save',interrupted)
+        with pytest.raises(OSError,match='interrupted'):
+            run(r,mode=mode)
+    prior=link.load(r.root/'R1.json')
+    assert prior['state']=='UNKNOWN' and prior['pending_result_sha256']
+    assert (r.root/'R1.result.json').is_file()
+    # Recovery is local even when the original endpoint is not configured.
+    recovered=UnifiedTextRouter(tmp_path,'P',{})
+    assert run(recovered,mode=mode)=={'provider':provider}
+    assert run(recovered,mode=mode)=={'provider':provider}
+    final=link.load(r.root/'R1.json')
+    assert final['state']=='COMPLETED' and final['reconciled_from']=='UNKNOWN'
+    assert 'pending_result_sha256' not in final
+    assert calls==[provider]
+
+
+@pytest.mark.parametrize('damage',['missing','hash','plan','refusal'])
+def test_interrupted_local_commit_bad_evidence_never_resends(tmp_path,monkeypatch,damage):
+    from app import gpt_gateway_link as link
+    calls=[]
+    r=UnifiedTextRouter(tmp_path,'P',{'MUSE':endpoint('MUSE',calls)})
+    save=link.save
+    def interrupted(path,obj):
+        if path==r.root/'R1.json' and obj.get('state')=='COMPLETED':raise OSError()
+        return save(path,obj)
+    with monkeypatch.context() as patch:
+        patch.setattr(link,'save',interrupted)
+        with pytest.raises(OSError):run(r,mode='MUSE ONLY')
+    p=r.root/'R1.result.json'
+    rec=link.load(r.root/'R1.json')
+    if damage=='missing':p.unlink()
+    elif damage=='hash':link.save(p,{'different':True})
+    elif damage=='plan':
+        rec['plan']['task']='SCREENPLAY_PACKAGE'
+        link.save(r.root/'R1.json',rec)
+    else:
+        rec['refusal_job_id']='a'*64
+        link.save(r.root/'R1.json',rec)
+    with pytest.raises(RouteError,match='NO_RESEND'):run(r,mode='MUSE ONLY')
+    assert calls==['MUSE']
+
+
+def test_waiting_route_with_orphan_result_cannot_submit(tmp_path):
+    from app import gpt_gateway_link as link
+    r=UnifiedTextRouter(tmp_path,'P',{})
+    with pytest.raises(RouteError,match='NO_READY_PROVIDER'):run(r,mode='MUSE ONLY')
+    link.save(r.root/'R1.result.json',{'unbound':True})
+    calls=[]
+    r=UnifiedTextRouter(tmp_path,'P',{'MUSE':endpoint('MUSE',calls)})
+    with pytest.raises(RouteError,match='ORPHAN_RESULT_NO_RESEND'):run(r,mode='MUSE ONLY')
+    assert calls==[]

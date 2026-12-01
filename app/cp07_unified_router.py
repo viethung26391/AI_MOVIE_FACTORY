@@ -92,6 +92,58 @@ class TextEndpoint:
     blocked_reason: Callable[[dict], str | None] | None = None
 
 
+def commit_received(receipt,result_path,record,value,*,reconciled_from=None):
+    """Commit a verified adapter return before marking the route COMPLETED.
+    
+    The receipt's pending hash binds the exact result to the original task,
+    plan and send claim. No recovery from a bare unbound result file.
+    The task lock must already be held.
+    """
+    if not isinstance(value,dict):
+        raise RouteError('INVALID_JSON_RESULT')
+    checksum=digest(value)
+    if 'pending_result_sha256' in record:
+        if record['pending_result_sha256']!=checksum:
+            raise RouteError('PENDING_RESULT_HASH_MISMATCH_NO_RESEND')
+    if result_path.exists() or result_path.is_symlink():
+        raise RouteError('UNEXPECTED_RESULT_FILE_NO_RESEND')
+    record['pending_result_sha256']=checksum
+    link.save(receipt,record)
+    link.save(result_path,value)
+    completed=dict(record,state='COMPLETED',result_sha256=checksum)
+    completed.pop('pending_result_sha256')
+    if reconciled_from is not None:completed['reconciled_from']=reconciled_from
+    link.save(receipt,completed)
+    return completed
+
+
+def recover_received(receipt,result_path,record,task_id,plan):
+    """Disk-only completion of an interrupted local commit, never an AI send."""
+    state=record.get('state')
+    checksum=record.get('pending_result_sha256')
+    if (record.get('schema')!='CP07_UNIFIED_TEXT_V1'
+        or record.get('task_id')!=task_id or record.get('plan')!=plan
+        or record.get('provider') not in plan['order']
+        or state not in ('UNKNOWN','SEND_CLAIMED')
+        or not isinstance(checksum,str) or len(checksum)!=64
+        or any(c not in '0123456789abcdef' for c in checksum)
+        or 'refusal_job_id' in record or 'refusal_output_sha256' in record):
+        raise RouteError('PENDING_RESULT_BINDING_INVALID_NO_RESEND')
+    require_id(record.get('connection_id'))
+    model=record.get('model_id')
+    if not isinstance(model,str) or not 0<len(model)<=200:
+        raise RouteError('PENDING_RESULT_MODEL_INVALID_NO_RESEND')
+    if result_path.is_symlink() or not result_path.is_file():
+        raise RouteError('PENDING_RESULT_MISSING_NO_RESEND')
+    value=link.load(result_path)
+    if not isinstance(value,dict) or digest(value)!=checksum:
+        raise RouteError('PENDING_RESULT_HASH_MISMATCH_NO_RESEND')
+    completed=dict(record,state='COMPLETED',result_sha256=checksum,reconciled_from=state)
+    completed.pop('pending_result_sha256')
+    link.save(receipt,completed)
+    return value,completed
+
+
 class UnifiedTextRouter:
     """Persistent, project-scoped logical task claim. Local project data only.
 
@@ -134,6 +186,11 @@ class UnifiedTextRouter:
                 if prior.get('identity') != identity:
                     raise RouteError('TASK_ID_PAYLOAD_MISMATCH')
                 state = prior.get('state')
+                if 'pending_result_sha256' in prior:
+                    value,completed=recover_received(receipt,result_path,prior,task_id,plan)
+                    from .cp07_output_collector import publish_safe
+                    publish_safe(self.root,self.project_id,task_id,completed)
+                    return value
                 if state == 'COMPLETED':
                     if prior.get('provider') not in plan['order']:
                         raise RouteError('CACHED_PROVIDER_NOT_ALLOWED')
@@ -170,11 +227,7 @@ class UnifiedTextRouter:
                         # server proves no send and explicitly authorizes retry.
                         try:
                             value=ep.recover_with_id(task_id,plan['task'],context,instruction)
-                            if not isinstance(value,dict):raise RouteError('INVALID_JSON_RESULT')
-                            checksum=digest(value)
-                            link.save(result_path,value)
-                            prior.update(state='COMPLETED',result_sha256=checksum,reconciled_from=state)
-                            link.save(receipt,prior)
+                            prior=commit_received(receipt,result_path,prior,value,reconciled_from=state)
                         except MuseRefused as ex:
                             prior.update(state='REFUSED',refusal_job_id=ex.job_id,refusal_output_sha256=link.sha(ex.response.encode()),reconciled_from=state)
                             link.save(receipt,prior)
@@ -188,7 +241,9 @@ class UnifiedTextRouter:
                         return value
                 if state != 'WAITING_PROVIDER':
                     raise RouteError('TASK_UNRESOLVED_OR_TERMINAL_NO_RESEND')
-            elif result_path.exists():
+                if result_path.exists() or result_path.is_symlink():
+                    raise RouteError('ORPHAN_RESULT_NO_RESEND')
+            elif result_path.exists() or result_path.is_symlink():
                 raise RouteError('ORPHAN_RESULT_NO_RESEND')
             rec = {'schema': 'CP07_UNIFIED_TEXT_V1', 'identity': identity,
                    'task_id': task_id, 'plan': plan, 'state': 'WAITING_PROVIDER',
@@ -240,12 +295,7 @@ class UnifiedTextRouter:
                     value = (prepared() if prepared is not None else
                              endpoint.run_with_id(task_id,plan['task'],context,instruction)
                              if endpoint.run_with_id is not None else endpoint.run(plan['task'], context, instruction))
-                    if not isinstance(value, dict):
-                        raise RouteError('INVALID_JSON_RESULT')
-                    checksum = digest(value)
-                    link.save(result_path, value)
-                    rec.update(state='COMPLETED', result_sha256=checksum)
-                    link.save(receipt, rec)
+                    rec=commit_received(receipt,result_path,rec,value)
                 except MuseRefused as ex:
                     rec.update(state='REFUSED',refusal_job_id=ex.job_id,
                                refusal_output_sha256=link.sha(ex.response.encode()))
