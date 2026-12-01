@@ -66,6 +66,29 @@ def verify_identity(req,r):
         or r.get('output_contract')!=req['output_contract']):
         raise RouteError('NATIVE_RECEIPT_IDENTITY')
 
+def native_review_summary(req,r):
+    """Verify private post-send observation; never accept it as a result."""
+    if 'native_review' not in r:return None
+    verify_identity(req,r)
+    o=r['native_review']
+    keys={'schema','reason','text','text_sha256','bytes','id','fingerprint','prompt_sha256','attempt','output_contract'}
+    if (not isinstance(o,dict) or set(o)!=keys or r.get('state')!='UNKNOWN'
+        or r.get('send_boundary') is not True or r.get('safe_retry') is not False
+        or any(r.get(k) for k in ('text','output_sha256','response_source','native_artifact'))
+        or r.get('native_error')!='ARTIFACT_EXPECTED_FILE_NOT_FOUND'
+        or o['schema']!='HF16_NATIVE_REVIEW_OBSERVATION_V1'
+        or o['reason']!='EXPECTED_FILE_NOT_FOUND'
+        or any(o[k]!=r.get(k) for k in ('id','fingerprint','prompt_sha256','attempt','output_contract'))
+        or type(o['attempt']) is not int or not 1<=o['attempt']<=3
+        or not isinstance(o['text'],str) or not o['text'].strip() or refusal(o['text'])):
+        raise RouteError('NATIVE_REVIEW_OBSERVATION_INVALID')
+    try:raw=o['text'].encode('utf-8')
+    except UnicodeError:raise RouteError('NATIVE_REVIEW_OBSERVATION_INVALID') from None
+    if type(o['bytes']) is not int or not 0<len(raw)<=LIMIT or o['bytes']!=len(raw) or o['text_sha256']!=link.sha(raw):
+        raise RouteError('NATIVE_REVIEW_OBSERVATION_HASH')
+    return {k:o[k] for k in ('schema','reason','text_sha256','bytes')}
+
+
 def verify_result(req,r):
     verify_identity(req,r)
     if r.get('state')!='COMPLETED' or r.get('cleanup_pending'):raise RouteError('NATIVE_NOT_COMPLETE')
@@ -271,6 +294,9 @@ class NativeMuseJSON:
                 state=r.get('state')
                 status={k:r.get(k) for k in ('id','prompt_sha256','state','stage','account_id','native_error','response_source','output_sha256',
                     'error','attempt','send_boundary','safe_retry','cleanup_pending','updated_at')}
+                observation_summary=native_review_summary(req,r)
+                if observation_summary is not None:
+                    status['native_review_summary']=observation_summary
                 from .cp07_conversation_integration import turn_summary
                 turns=turn_summary(req,r)
                 if 'conversation_policy' in req:

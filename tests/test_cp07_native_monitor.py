@@ -117,3 +117,17 @@ def test_known_missing_artifact_diagnostic_visible_without_new_request(tmp_path)
     assert 'Không tìm thấy file kết quả' in table[0]['status']
     assert 'không gửi lại' in table[0]['status']
     assert p.read_bytes()==before
+
+
+def test_preserved_response_monitor_metadata_only(tmp_path):
+    folder,q=fixture(tmp_path,state='UNKNOWN')
+    p=folder/'status.json';s=link.load(p)
+    s.update(send_boundary=True,safe_retry=False,native_error='ARTIFACT_EXPECTED_FILE_NOT_FOUND',
+             native_review_summary={'schema':'HF16_NATIVE_REVIEW_OBSERVATION_V1','reason':'EXPECTED_FILE_NOT_FOUND',
+                                    'text_sha256':'a'*64,'bytes':12})
+    link.save(p,s)
+    row=rows(tmp_path,'P')[0]
+    assert row['recovery_action']=='REVIEW_PRESERVED_RESPONSE_NO_RESEND'
+    assert 'Đã bảo toàn phản hồi' in text_monitor_rows(tmp_path,'P',[])[0][0]['status']
+    s['native_review_summary']['text']='PRIVATE';link.save(p,s)
+    assert 'native_review_summary' not in rows(tmp_path,'P')[0]

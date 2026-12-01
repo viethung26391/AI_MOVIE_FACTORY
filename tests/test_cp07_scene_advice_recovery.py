@@ -29,6 +29,9 @@ def test_user_advice_recovery(tmp_path):
     assert rec==a.recovered_advice(root,folder,task,scene)
     assert link.load(root/(task+'.json'))==route and link.load(native/'status.json')==status
     assert not (root/(task+'.result.json')).exists()
+    remote['native_review']={'reason':'EXPECTED_FILE_NOT_FOUND'}
+    with pytest.raises(RouteError,match='REMOTE_STATE'):a.register(root,folder,task,scene,req['id'],raw,Client())
+    remote.pop('native_review')
     remote['state']='COMPLETED'
     with pytest.raises(RouteError,match='REMOTE_STATE'):a.register(root,folder,task,scene,req['id'],raw,Client())
     route['state']='REFUSED';link.save(root/(task+'.json'),route)

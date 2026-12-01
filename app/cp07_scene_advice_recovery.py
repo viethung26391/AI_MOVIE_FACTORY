@@ -38,6 +38,7 @@ def bindings(root,folder,task_id,scene):
          and status.get('state')=='UNKNOWN' and status.get('send_boundary') is True
          and status.get('safe_retry') is False and status.get('cleanup_pending') is False
          and not status.get('response_source') and not status.get('output_sha256')
+         and 'native_review_summary' not in status
          and not (native/'refusal_receipt.json').exists() and not (native/contract['filename']).exists(),
          'ADVICE_RECOVERY_NATIVE_STATE')
     binding={'task_id':task_id,'scene_id':scene,'job_id':req['id'],'claim_sha256':claim['sha256'],
@@ -73,7 +74,8 @@ def register(root,folder,task_id,scene,job,raw,client):
          and remote.get('attempt')==status.get('attempt')
          and not remote.get('response_source') and not remote.get('text')
          and not remote.get('output_sha256') and not remote.get('native_artifact')
-         and not remote.get('conversation_turns'),'ADVICE_RECOVERY_REMOTE_STATE')
+         and not remote.get('conversation_turns')
+         and 'native_review' not in remote,'ADVICE_RECOVERY_REMOTE_STATE')
     body={'schema':'CP07_USER_SCENE_ADVICE_V1','source':'USER_SUPPLIED_UNVERIFIED_ORIGIN',
           'binding':b,'advice':advice,'advice_sha256':digest(advice),'input_sha256':link.sha(raw),
           'remote_observation':{'state':'UNKNOWN','account_id':remote['account_id'],'attempt':remote['attempt'],'fingerprint':remote['fingerprint']}}

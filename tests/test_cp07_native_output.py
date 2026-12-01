@@ -112,3 +112,41 @@ def test_nonadvertised_inline_keeps_attachment_contract(tmp_path):
     assert 'OUTPUT DELIVERY: Attach the actual downloadable JSON file' in c.req['prompt']
     assert 'If direct JSON delivery is unavailable' not in c.req['prompt']
     assert sum(m=='POST' for m,p in c.calls)==1
+
+
+class PreservedReviewClient(Client):
+    def _request(self,method,path,**kw):
+        out=super()._request(method,path,**kw)
+        if method!='GET' or path.endswith('capabilities'):return out
+        for k in ('text','output_sha256','response_source','native_artifact'):out.pop(k,None)
+        out.update(state='UNKNOWN',send_boundary=True,safe_retry=False,cleanup_pending=False,
+                   attempt=1,native_error='ARTIFACT_EXPECTED_FILE_NOT_FOUND')
+        text='PRIVATE_OBSERVED_RESPONSE'
+        out['native_review']={'schema':'HF16_NATIVE_REVIEW_OBSERVATION_V1','reason':'EXPECTED_FILE_NOT_FOUND',
+            'text':text,'text_sha256':link.sha(text.encode()),'bytes':len(text.encode()),
+            **{k:out[k] for k in ('id','fingerprint','prompt_sha256','attempt','output_contract')}}
+        return out
+
+
+def test_preserved_review_is_not_result_and_only_summary_is_saved(tmp_path):
+    c=PreservedReviewClient();a=n.NativeMuseJSON(c,tmp_path,'P')
+    r=UnifiedTextRouter(tmp_path,'P',{'MUSE':a.endpoint('M1','muse-spark',lambda:True)})
+    for _ in range(2):
+        with pytest.raises(RouteError,match='NO_RESEND'):
+            r.run('T','SCENE_CONSULTATION',{},'schema',mode='MUSE ONLY')
+    assert sum(m=='POST' for m,p in c.calls)==1
+    s=link.load(a.root/'T'/'status.json')
+    assert s['native_review_summary']['reason']=='EXPECTED_FILE_NOT_FOUND'
+    assert 'PRIVATE_OBSERVED_RESPONSE' not in str(s)
+    assert link.load(r.root/'T.json')['state']=='UNKNOWN'
+    assert not (r.root/'T.result.json').exists()
+
+
+def test_preserved_review_rejects_tampered_hash_and_binding():
+    c=PreservedReviewClient();_,c.req=n.make_request('P','T','SCENE_CONSULTATION',{},'schema')
+    r=c._request('GET','fixture')
+    assert n.native_review_summary(c.req,r)['bytes']>0
+    r['native_review']['text']='changed'
+    with pytest.raises(RouteError,match='OBSERVATION_HASH'):n.native_review_summary(c.req,r)
+    r=c._request('GET','fixture');r['native_review']['attempt']=2
+    with pytest.raises(RouteError,match='OBSERVATION_INVALID'):n.native_review_summary(c.req,r)

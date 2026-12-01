@@ -36,6 +36,8 @@ def text_monitor_rows(home,pid,profiles):
         if r.get('conversation_state')=='REVIEW_REQUIRED':status+=' · Cần xử lý phản hồi'
         if state=='UNKNOWN' and r.get('recovery_action')=='CHECK_EXISTING_RESULT_OR_GATEWAY_RECEIVER':
             status+=' · Không tìm thấy file kết quả · Đã qua ranh giới gửi; không gửi lại'
+        if state=='UNKNOWN' and r.get('recovery_action')=='REVIEW_PRESERVED_RESPONSE_NO_RESEND':
+            status+=' · Đã bảo toàn phản hồi để xem xét · Không gửi lại'
         # No raw creative content, gateway error body or keys in summary rows.
         rows.append({'id':r['id'],'shot_id':r['task'],'kind':'MUSE TEXT','status':status,'profile':label,
                      'elapsed':'—','queue':'—','attempt':r.get('attempt','—'),'media_path':'',

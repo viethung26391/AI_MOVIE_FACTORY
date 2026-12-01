@@ -71,6 +71,16 @@ def one(folder,router):
             row['recovery_status']='POST_SEND_UNRESOLVED_NO_RESEND'
             if row.get('native_error_code')=='ARTIFACT_EXPECTED_FILE_NOT_FOUND':
                 row['recovery_action']='CHECK_EXISTING_RESULT_OR_GATEWAY_RECEIVER'
+    observation=s.get('native_review_summary')
+    if (row['state']=='UNKNOWN' and row.get('native_error_code')=='ARTIFACT_EXPECTED_FILE_NOT_FOUND'
+        and isinstance(observation,dict)
+        and set(observation)=={'schema','reason','text_sha256','bytes'}
+        and observation['schema']=='HF16_NATIVE_REVIEW_OBSERVATION_V1'
+        and observation['reason']=='EXPECTED_FILE_NOT_FOUND'
+        and isinstance(observation['text_sha256'],str) and HEX.fullmatch(observation['text_sha256'])
+        and type(observation['bytes']) is int and 0<observation['bytes']<=LIMIT):
+        row['native_review_summary']=observation
+        row['recovery_action']='REVIEW_PRESERVED_RESPONSE_NO_RESEND'
     # Only bounded operational metadata; no prompt, raw error or credential.
     attempt=s.get('attempt')
     if type(attempt) is int and 1<=attempt<=3:row['attempt']=attempt
