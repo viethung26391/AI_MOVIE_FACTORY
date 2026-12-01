@@ -78,8 +78,13 @@ def configure_launch(source_root):
         os.environ.setdefault(key, d[name])
     os.environ["HUNGPV_WORKSPACE_LAYOUT_ACTIVE"] = "1"
 
-def output_folder(home, pid):
-    legacy = Path(home) / "r8" / pid / "films"
+def _routed_output(home, pid, kind):
+    if kind == "records":
+        legacy = Path(home) / "r8" / pid / "films"
+    elif kind == "episodes":
+        legacy = Path(home) / "media" / pid / "episodes"
+    else:
+        raise ValueError("INVALID_OUTPUT_KIND")
     if os.name != "nt" or os.environ.get("HUNGPV_WORKSPACE_LAYOUT_ACTIVE") != "1":
         return legacy
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", pid):
@@ -91,14 +96,22 @@ def output_folder(home, pid):
     item = next((v for v in d["profiles"].values() if same_path(home, v["legacy"])), None)
     if item is None:
         return legacy
-    target = Path(item["outputs"]) / pid
+    target = Path(item["outputs"]) / pid / kind
     if os.path.lexists(legacy):
         if legacy.is_junction() and not same_path(legacy, target):
             raise ValueError("FILM_OUTPUT_ALIAS_MISMATCH")
         # Never move a preexisting directory while production is running.
         return legacy
+    if target.is_symlink() or target.is_junction() or target.parent.is_symlink() or target.parent.is_junction():
+        raise ValueError("UNEXPECTED_OUTPUT_REPARSE")
     target.mkdir(parents=True, exist_ok=True)
     if any(target.iterdir()):
         raise ValueError("UNBOUND_FILM_OUTPUT_REVIEW_REQUIRED")
     make_junction(legacy, target)
     return legacy
+
+def output_folder(home, pid):
+    return _routed_output(home, pid, "records")
+
+def episode_output_folder(home, pid):
+    return _routed_output(home, pid, "episodes")
