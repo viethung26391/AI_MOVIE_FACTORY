@@ -6,6 +6,7 @@ a pre-send, non-billable health/capability check. No Studio cutover in P2.
 from .cp07_unified_router import TextEndpoint, RouteError
 from .hf16_ai_router import MULTI_MODES, production_allowlist, authorize_task
 from .ai_provider_adapters import ClaudeTextAdapter, GeminiTextAdapter
+from . import cp07_credit_guard as credit
 
 
 def gateway_endpoint(provider, connection_id, transport, *, ready):
@@ -55,6 +56,15 @@ def direct_endpoint(adapter, connection_id, *, ready, envelope=None):
 
     def available():
         # Never call a disabled direct transport.
-        return False if adapter.transport is None else ready()
+        return False if adapter.transport is None or credit.direct_block_reason(provider) is not None else ready()
 
-    return TextEndpoint(provider, connection_id, model, available, invoke, validate_plan, invoke_with_id)
+    return TextEndpoint(provider, connection_id, model, available, invoke, validate_plan, invoke_with_id,
+                        blocked_reason=lambda plan:credit.direct_block_reason(provider,plan['task']))
+
+
+def blocked_direct_endpoint(provider):
+    """A selected but unavailable provider, with stable owner identity."""
+    ident=credit.blocked_identity(provider)
+    def deny(*args):raise credit.CreditPolicyBlocked(credit.placeholder_reason(provider))
+    return TextEndpoint(provider,ident['connection_id'],ident['model_id'],lambda:False,deny,
+                        blocked_reason=lambda plan:credit.placeholder_reason(provider,plan['task']))

@@ -88,6 +88,8 @@ class TextEndpoint:
     reconcile_refusal: Callable[[str, dict, str], MuseRefused | None] | None = None
     # Explicit native endpoint only: recover exact existing claim; never fresh submit.
     recover_with_id: Callable[[str, str, dict, str], dict] | None = None
+    # Actual provider admission policy, before readiness/reservation/send claim.
+    blocked_reason: Callable[[dict], str | None] | None = None
 
 
 class UnifiedTextRouter:
@@ -198,6 +200,14 @@ class UnifiedTextRouter:
                     rec['decisions'].append({'provider': provider, 'reason': 'NOT_CONFIGURED'})
                     link.save(receipt, rec)
                     continue
+                if endpoint.blocked_reason is not None:
+                    reason=endpoint.blocked_reason(plan)
+                    if reason is not None:
+                        if not isinstance(reason,str) or not reason or len(reason)>100 or not reason.replace('_','').isalnum() or reason!=reason.upper():
+                            raise RouteError('INVALID_PRE_SEND_POLICY_REASON')
+                        rec['decisions'].append({'provider':provider,'reason':reason})
+                        link.save(receipt,rec)
+                        continue
                 if endpoint.validate_plan is not None:
                     endpoint.validate_plan(plan)
                 # Gemini must remain text-only; the adapter still performs its own gate.

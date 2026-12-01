@@ -7,7 +7,7 @@ factory supplies existing real integration boundaries, not a new film engine.
 from pathlib import Path
 from .cp07_production_policy import normalize
 from .cp07_unified_router import RouteError,require_id
-from .cp07_endpoint_bridge import gateway_endpoint,direct_endpoint
+from .cp07_endpoint_bridge import gateway_endpoint,direct_endpoint,blocked_direct_endpoint
 from .hf15_auto import GPTTransport,canonical
 from .hf16_ai_router import MuseText
 from .ai_provider_adapters import ClaudeTextAdapter,GeminiTextAdapter
@@ -15,16 +15,19 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
+        blocked=set(blocked_direct)
+        if not blocked<=direct or blocked & set(connections):raise RouteError('RUNTIME_BLOCKED_DIRECT_SCOPE')
+        direct-=blocked
         models={} if _pool_models is None else dict(_pool_models)
         pooled=_pool_configuration is not None
         if pooled and (set(models)!=direct or _pool is None or set(connections)&direct):
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
         if not pooled and (_pool is not None or models):raise RouteError('RUNTIME_POOL_CONFIGURATION_REQUIRED')
-        if set(connections)|set(models)!=set(self.policy['enabled_providers']):
+        if (set(connections)|set(models)|blocked)!=set(self.policy['enabled_providers']) or blocked & set(models):
             raise RouteError('RUNTIME_SELECTED_CONNECTIONS_REQUIRED')
         if type(shared_muse_health) is not bool:raise RouteError('SHARED_MUSE_HEALTH_CONFIG')
         if shared_muse_health and 'MUSE' not in connections:raise RouteError('SHARED_MUSE_CONNECTION_REQUIRED')
@@ -37,7 +40,7 @@ class RuntimeEndpoints:
         from .cp07_creative_workflow import check_policy
         check_policy(self.policy,native_screenplay,creative_markdown)
         self.creative_markdown=creative_markdown
-        self.endpoints={};self.muse_transport=None;self.muse_health=None
+        self.endpoints={p:blocked_direct_endpoint(p) for p in sorted(blocked)};self.muse_transport=None;self.muse_health=None
         for provider,config in connections.items():
             if not isinstance(config,dict) or set(config)!={'connection_id','transport','ready'}:
                 raise RouteError('RUNTIME_CONNECTION_SCHEMA')
@@ -98,7 +101,7 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
@@ -106,14 +109,16 @@ class RuntimeEndpoints:
         from .cp07_pool_config import PoolConfiguration
         normalized=normalize(**policy)
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
-        if not isinstance(models,dict) or set(models)!=direct or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
+        blocked=set(blocked_direct)
+        if not blocked<=direct:raise RouteError('RUNTIME_BLOCKED_DIRECT_SCOPE')
+        if not isinstance(models,dict) or set(models)!=direct-blocked or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct:return cls(home,pid,normalized,gateway_connections,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+        if not direct-blocked:return cls(home,pid,normalized,gateway_connections,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
     def envelope(self,provider):
         def build(task,ctx,instruction):

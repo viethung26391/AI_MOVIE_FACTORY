@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from .cp07_api_pool import DirectApiPool,MAX_ATTEMPTS,need
 from .cp07_production_policy import normalize
+from . import cp07_credit_guard as credit
 from .cp07_unified_router import TextEndpoint,RouteError,digest,require_id
 from .ai_provider_adapters import (ClaudeTextAdapter,GeminiTextAdapter,
     ClaudeHttpTransport,GeminiHttpTransport,ConfirmedApiRejection)
@@ -75,10 +76,13 @@ class PoolEndpoint:
 
     def endpoint(self):
         def forbidden(*args):raise RouteError('POOL_PREPARE_REQUIRED')
-        return TextEndpoint(self.provider,self.connection_id,self.model,lambda:True,forbidden,
-                            self.validate_plan,None,self.prepare)
+        return TextEndpoint(self.provider,self.connection_id,self.model,
+                            lambda:credit.direct_block_reason(self.provider) is None,forbidden,
+                            self.validate_plan,None,self.prepare,
+                            blocked_reason=lambda plan:credit.direct_block_reason(self.provider,plan['task']))
 
     def prepare(self,task_id,plan,context,instruction):
+        credit.require_direct_send(self.provider,plan['task'])
         self.validate_plan(plan)
         payload={'instruction':instruction,'context':context} if self.envelope is None else self.envelope(plan['task'],context,instruction)
         need(isinstance(payload,dict),'POOL_PAYLOAD_SCHEMA')
@@ -98,6 +102,7 @@ class PoolEndpoint:
         return lambda:self.execute(task_id,plan,text,ph,lease)
 
     def execute(self,task_id,plan,text,ph,lease):
+        credit.require_direct_send(self.provider,plan['task'])
         for attempt in range(MAX_ATTEMPTS):
             self.validate_plan(plan)
             lid=lease['lease_id'];cid=lease['connection_id'];payload=json.loads(text)
