@@ -28,11 +28,22 @@ function Assert-Ancestor([string]$Old,[string]$New) {
     if ($LASTEXITCODE -ne 0) { throw 'DIVERGED HISTORY - no overwrite or force push.' }
 }
 if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned commit required.' }
-foreach ($p in @($Py,(Join-Path $MuseHome 'studio.db'),(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
+$DPolicy = Join-Path $Parent '02. DATA\d_drive_policy.json'
+if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
+    $P = Get-Content -LiteralPath $DPolicy -Raw | ConvertFrom-Json
+    if ($P.state -ne 'READY') { throw 'D STORAGE POLICY NOT READY' }
+    $Heads = @((Join-Path $Parent '02. DATA\LIVE_FILM'))
+    if ($P.active_home -ne $Heads[0]) { throw 'D STORAGE HOME MISMATCH' }
+} else {
+    $Heads = @($MuseHome)
+    if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
+}
+foreach ($p in @($Py,(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
     if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Existing required file not found: $p" }
 }
-$Heads = @($MuseHome)
-if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
+foreach ($h in $Heads) {
+    if (!(Test-Path -LiteralPath (Join-Path $h 'studio.db') -PathType Leaf)) { throw 'Existing active database missing' }
+}
 Push-Location $Root
 try {
     Write-Host '===== MAIN WORKSPACE PREFLIGHT =====' -ForegroundColor Cyan
@@ -96,6 +107,8 @@ with ExitStack() as stack:
         Git-Run checkout --detach --no-overwrite-ignore --no-recurse-submodules $Commit
         $Switched = $true
         $TestHome = Join-Path $Run 'isolated-test-data'
+        $TestTemp = Join-Path $Run 'test-temp'
+        New-Item -ItemType Directory -Path $TestTemp | Out-Null
         $Vars = @{
             HUNGPV_MOVIE_HOME = $TestHome
             HUNGPV_GPT_GATEWAY_ROOT = (Join-Path $TestHome 'gpt')
@@ -103,6 +116,11 @@ with ExitStack() as stack:
             HUNGPV_MUSE_KEY_SOURCE_HOME = $null
             HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
             HUNGPV_WORKSPACE_LAYOUT_ACTIVE = $null
+            HUNGPV_D_STORAGE_ROOT = $null
+            HUNGPV_GATEWAY_LOG_ROOT = $null
+            TEMP = $TestTemp
+            TMP = $TestTemp
+            TMPDIR = $TestTemp
             PYTHONDONTWRITEBYTECODE = '1'
             QT_QPA_PLATFORM = 'offscreen'
         }
@@ -113,18 +131,17 @@ with ExitStack() as stack:
                 [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
             }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
-            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py tests/test_main_storage_layout.py
+            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py tests/test_main_storage_layout.py tests/test_d_storage.py --basetemp (Join-Path $Run 'pytest-targeted')
             if ($LASTEXITCODE -ne 0) { throw 'TARGETED TEST FAILED' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
-            & $Py -m pytest -q tests
+            & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full')
             if ($LASTEXITCODE -ne 0) { throw 'FULL REGRESSION FAILED' }
         } finally {
             foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
         }
         Write-Host '===== EXISTING KEY SOURCE / PATH CHECK =====' -ForegroundColor Cyan
-        & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $MuseHome -MuseHome $MuseHome -GptRoot $GptRoot
-        if ($Heads.Count -gt 1) {
-            & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $LiveHome -MuseHome $MuseHome -GptRoot $GptRoot
+        foreach ($h in $Heads) {
+            & (Join-Path $Root 'OPEN_MAIN_WORKSPACE.ps1') -CheckOnly -DataHome $h -MuseHome $MuseHome -GptRoot $GptRoot
         }
         Write-Host '===== LOCAL STORAGE / GIT MEDIA AUDIT =====' -ForegroundColor Cyan
         & $Py (Join-Path $Root 'workspace_media_audit.py') --root $Root --ref $Commit --report (Join-Path $Run 'MEDIA_AUDIT_LOCAL.json')
@@ -158,7 +175,7 @@ with ExitStack() as stack:
     Write-Host "MAIN: $Commit"
     Write-Host "BACKUP AND LOCAL AUDIT: $Run"
     Write-Host 'Original project homes and gateways preserved; no media deleted or moved.'
-    Write-Host 'Open original projects: OPEN_MAIN_WORKSPACE.ps1'
+    Write-Host 'Open active workspace: OPEN_MAIN_WORKSPACE.ps1'
     Write-Host 'Open existing live film: OPEN_MAIN_WORKSPACE.ps1 -LiveFilm'
 } finally {
     Pop-Location
