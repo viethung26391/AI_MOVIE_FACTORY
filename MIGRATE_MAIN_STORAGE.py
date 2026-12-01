@@ -465,12 +465,11 @@ def migrate(root):
         print("LAYOUT_ALREADY_READY; no duplicate copies created")
         return
     prior_copies = {}
+    previous = None
     if journal.is_file():
         previous = json.loads(journal.read_text(encoding="utf-8"))
         prior_copies = verify_rolled_back(previous)
         print("PREVIOUS_ROLLBACK_VERIFIED", flush=True)
-        # Preserve previous journal evidence and all retained physical copies.
-        os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
     check_launch_processes(root)
     check_studios_closed(homes.values())
     before = {name: db_check(home) for name, home in homes.items()}
@@ -486,6 +485,9 @@ def migrate(root):
         p.mkdir(exist_ok=True)
         if not p.is_dir() or reparse(p):
             raise ValueError("CANONICAL_ROOT_MUST_BE_REAL_DIRECTORY")
+    if previous is not None:
+        # Keep the previous journal until all preflight checks have passed.
+        os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
     tx = Transaction(journal, prior_copies=prior_copies)
     tx.data["source_head"] = git(root, "rev-parse", "HEAD")
     tx.data["db_before"] = before
