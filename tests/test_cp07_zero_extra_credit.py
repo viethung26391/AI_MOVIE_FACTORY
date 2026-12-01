@@ -70,3 +70,32 @@ def test_pure_policy_scope():
     assert credit.direct_block_reason('CLAUDE','SCRIPT_DOCTOR')=='CLAUDE_DIALOGUE_ONLY'
     assert credit.direct_block_reason('GEMINI','TEXT')=='GEMINI_CHAT_ONLY_NO_DIRECT_API'
     with pytest.raises(credit.CreditPolicyBlocked):credit.direct_block_reason('OTHER')
+
+
+def test_new_studio_blocked_direct_needs_no_api_vault_and_rebinds_exactly(tmp_path,monkeypatch):
+    pytest.importorskip('PySide6')
+    from types import SimpleNamespace
+    from app import cp07_studio_ui as ui,cp07_pool_config
+    from app.cp07_studio_candidate import connection_snapshot
+    from app.cp07_production_policy import normalize
+    def no_vault(*args,**kwargs):pytest.fail('Must not open unneeded vault')
+    monkeypatch.setattr(cp07_pool_config,'PoolConfiguration',no_vault)
+    panel=SimpleNamespace(st=SimpleNamespace(muse_client=lambda:SimpleNamespace(base='http://127.0.0.1:18610')))
+    policy=normalize('CLAUDE + GEMINI + MUSE',priority=['CLAUDE','GEMINI','MUSE'])
+    r=ui.assemble_runtime(panel,tmp_path,'P',policy,{'CLAUDE':None,'GEMINI':None})
+    assert r.policy==policy and not r.pooled_endpoints
+    assert set(r.endpoints)=={'CLAUDE','GEMINI','MUSE'}
+    previous={'policy':policy,'connections':connection_snapshot(r)}
+    again=ui.assemble_runtime(panel,tmp_path,'P',policy,{'CLAUDE':None,'GEMINI':None},previous=previous)
+    assert connection_snapshot(again)==previous['connections']
+    assert not again.pooled_endpoints
+
+def test_historical_unified_cache_remains_readable_under_direct_block(tmp_path):
+    # A synthetic completed historical router receipt, no actual API.
+    old=TextEndpoint('CLAUDE','C1','old-model',lambda:True,lambda *args:{'historical':True})
+    r=UnifiedTextRouter(tmp_path,'P',{'CLAUDE':old})
+    assert r.run('T','SCREENPLAY',{},'Write',mode='CLAUDE + MUSE')=={'historical':True}
+    before=(r.root/'T.json').read_bytes()
+    now=UnifiedTextRouter(tmp_path,'P',{'CLAUDE':blocked_direct_endpoint('CLAUDE')})
+    assert now.run('T','SCREENPLAY',{},'Write',mode='CLAUDE + MUSE')=={'historical':True}
+    assert (r.root/'T.json').read_bytes()==before

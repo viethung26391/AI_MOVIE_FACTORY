@@ -83,7 +83,7 @@ class Tests(unittest.TestCase):
         class Thread:
             def __init__(self,target,**kw):self.target=target
             def start(self):self.target()
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(dir=staged.parent) as d:
             app=App();engine=Engine();pool=types.SimpleNamespace(acquire=lambda **kw:{'id':'A','cookies':{}},release=lambda a:None)
             slots=types.SimpleNamespace(acquire=lambda **kw:True,release=lambda:None)
             def fail(*a,**kw):raise n.NativeReviewRequired('Bound response')
@@ -102,4 +102,4 @@ class Tests(unittest.TestCase):
                 again=app.routes['/v1/hf16/text/jobs/{jid}/retry'](jid,req)
                 self.assertEqual(again['attempt'],1);self.assertEqual(again['state'],'UNKNOWN')
 
-if __name__=='__main__':unittest.main(verbosity=2)
+if __name__=='__main__':unittest.main(testRunner=unittest.TextTestRunner(stream=sys.stdout,verbosity=2))
