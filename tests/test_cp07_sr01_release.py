@@ -216,3 +216,107 @@ def test_rollback_records_phases_and_keeps_known_backup(release,monkeypatch):
     assert saved['rollback_error']['phase']=='ROLLBACK_START'
     assert saved['state']=='MANUAL_RECOVERY_REQUIRED'
     assert s.current(d)==('BASE',old)
+
+
+class RetryFixture(LiveFixture):
+    def __init__(self):
+        import json
+        super().__init__(json.dumps(s.EXPECTED).encode(),source='CHAT_JSON')
+        self.attempt=1
+        self.fail_first=True
+        self.retry_posts=0
+    def _request(self,method,path,**kw):
+        import json
+        if method=='POST' and path.endswith('/retry'):
+            self.calls.append((method,path))
+            assert kw['json']==self.req
+            self.retry_posts+=1
+            self.attempt+=1
+            self.fail_first=False
+            return {'id':self.req['id'],'prompt_sha256':self.req['prompt_sha256'],
+                    'fingerprint':link.sha(json.dumps(self.req,sort_keys=True,ensure_ascii=False).encode()),
+                    'output_contract':self.req['output_contract'],'attempt':self.attempt}
+        out=super()._request(method,path,**kw)
+        if path.endswith('capabilities'):
+            out.update(safe_retry_v1=True,max_attempts=3,pre_send_proxy_retry=True)
+        elif method=='GET':
+            out['attempt']=self.attempt
+            if self.fail_first:
+                for key in ('text','output_sha256','response_source','native_artifact'):out.pop(key,None)
+                out.update(state='FAILED',send_boundary=False,safe_retry=True,cleanup_pending=False,
+                           error='MuseProxyError',stage='SESSION_RENEW',requested_account_id=None,
+                           account_id=s.LEGACY_BLOCKED_ACCOUNT)
+        return out
+
+
+def test_live_pre_send_retry_same_job_only(tmp_path):
+    c=RetryFixture()
+    out=s.live_probe(c,tmp_path,allow_new=True)
+    assert out['state']=='LIVE_DELIVERY_AND_GET_ONLY_REUSE_PASS'
+    assert out['verified_pre_send_retry_claims']==1
+    assert c.retry_posts==1
+    assert sum(m=='POST' and p=='/v1/hf16/text/jobs' for m,p in c.calls)==1
+
+
+def test_resume_exact_legacy_blocked_retry(tmp_path,monkeypatch):
+    c=RetryFixture()
+    original=s.ProbeClient.retry_transport
+    def blocked(*a,**kw):raise RouteError('SR01_PROBE_REQUEST_NOT_AUTHORIZED_NO_RESEND')
+    with monkeypatch.context() as m:
+        m.setattr(s.ProbeClient,'retry_transport',blocked)
+        with pytest.raises(RouteError,match='NOT_AUTHORIZED_NO_RESEND'):
+            s.live_probe(c,tmp_path,allow_new=True)
+    # Represent the exact legacy wrapper's old immutable submit marker.
+    # The newly written fixture marker differs only in this policy field.
+    p=tmp_path/'submit_once.json';rec=link.load(p);rec['no_retry']=True;link.save(p,rec)
+    monkeypatch.setattr(s,'LEGACY_BLOCKED_JOB_PREFIX',c.req['id'][:12])
+    assert c.retry_posts==0
+    out=s.live_probe(c,tmp_path,resume_authorized=True)
+    assert out['state']=='LIVE_DELIVERY_AND_GET_ONLY_REUSE_PASS'
+    assert s.live_probe(c,tmp_path,resume_authorized=True)==out
+    assert c.retry_posts==1
+    assert sum(m=='POST' and p=='/v1/hf16/text/jobs' for m,p in c.calls)==1
+
+
+def test_resume_no_new_job_without_existing_claim(tmp_path):
+    class NoSend:
+        def _request(self,*a,**kw):pytest.fail('unexpected provider I/O')
+    with pytest.raises(RouteError,match='AUTHORIZATION_REQUIRED'):
+        s.live_probe(NoSend(),tmp_path,resume_authorized=True)
+
+
+def test_retry_transport_failure_never_repeated(tmp_path,monkeypatch):
+    c=RetryFixture()
+    orig=c._request
+    def failed(method,path,**kw):
+        if method=='POST' and path.endswith('/retry'):
+            c.retry_posts+=1
+            raise TimeoutError()
+        return orig(method,path,**kw)
+    monkeypatch.setattr(c,'_request',failed)
+    with pytest.raises(TimeoutError):s.live_probe(c,tmp_path,allow_new=True)
+    monkeypatch.setattr(s,'LEGACY_BLOCKED_JOB_PREFIX',c.req['id'][:12])
+    with pytest.raises(RouteError,match='NO_RESEND|GET_ONLY'):
+        s.live_probe(c,tmp_path,resume_authorized=True)
+    assert c.retry_posts==1
+
+
+def test_legacy_unknown_is_never_retried(tmp_path,monkeypatch):
+    c=RetryFixture()
+    def blocked(*a,**kw):raise RouteError('SR01_PROBE_REQUEST_NOT_AUTHORIZED_NO_RESEND')
+    with monkeypatch.context() as m:
+        m.setattr(s.ProbeClient,'retry_transport',blocked)
+        with pytest.raises(RouteError,match='NOT_AUTHORIZED_NO_RESEND'):
+            s.live_probe(c,tmp_path,allow_new=True)
+    p=tmp_path/'submit_once.json';rec=link.load(p);rec['no_retry']=True;link.save(p,rec)
+    monkeypatch.setattr(s,'LEGACY_BLOCKED_JOB_PREFIX',c.req['id'][:12])
+    orig=c._request
+    def unknown(method,path,**kw):
+        out=orig(method,path,**kw)
+        if method=='GET' and '/jobs/' in path:
+            out.update(state='UNKNOWN',send_boundary=True,safe_retry=False)
+        return out
+    monkeypatch.setattr(c,'_request',unknown)
+    with pytest.raises(RouteError,match='NO_RESEND'):
+        s.live_probe(c,tmp_path,resume_authorized=True)
+    assert c.retry_posts==0

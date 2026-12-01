@@ -112,14 +112,14 @@ function Invoke-OfflineChecks {
             $TargetExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit)) { $Failures += 'REVIEW_TARGETED' }
             if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
-            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $TargetXml 239)) { $Failures += 'TARGETED_INCOMPLETE' }
+            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $TargetXml 260)) { $Failures += 'TARGETED_INCOMPLETE' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             $FullXml = Join-Path $Run 'full-junit.xml'
             & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $FullXml 1490)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif (($VerifyOnly -or $SR01) -and !(Test-CompleteJUnit $FullXml 1511)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
