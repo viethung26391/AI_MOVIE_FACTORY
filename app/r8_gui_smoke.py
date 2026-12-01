@@ -26,9 +26,13 @@ def main():
                 task=json.loads(z.read('task.json'))
             p,docs=demo_r7(task)
             db.apply_proposal(pid,import_result(db,write_package(home/'res.zip',p,docs)))
-        calls=[];pool_calls=[];lock=threading.Lock();errors=[];old=sys.excepthook;sys.excepthook=lambda t,v,b:errors.append(''.join(traceback.format_exception(t,v,b)))
+        calls=[];pool_calls=[];sessions=[];lock=threading.Lock();errors=[];old=sys.excepthook;sys.excepthook=lambda t,v,b:errors.append(''.join(traceback.format_exception(t,v,b)))
+        class FakeSession:
+            def __init__(self):self.close_count=0
+            def close(self):self.close_count+=1
         class Fake:
-            def __init__(self,*a,**kw):pass
+            def __init__(self,*a,**kw):
+                self.session=FakeSession();sessions.append(self.session)
             def health(self):return {}
             def accounts(self):
                 pool_calls.append('accounts')
@@ -134,6 +138,9 @@ def main():
                 node=next(iter(cv.items.values()));cv.view.set_zoom(1);cv.view.centerOn(node);app.processEvents();point=cv.view.mapFromScene(node.mapToScene(node.boundingRect().center()))
                 for _ in range(20):QTest.mouseClick(cv.view.viewport(),Qt.LeftButton,Qt.NoModifier,point);cooperative_wait(5)
                 assert len(calls)==6 and not errors,errors
+                # The worker owns its client and must close the session even
+                # when a repeated Create has no missing resources.
+                assert len(sessions)==3 and all(x.close_count==1 for x in sessions),[x.close_count for x in sessions]
                 print('R8 HF14 GUI SMOKE OK — six tabs, 2 anchors + 4 draft sheets in one run, individual/batch approval, exact references, no duplicate jobs, Production Flow and passive Canvas; fake Muse, temporary data only',flush=True)
         finally:
             if st:
