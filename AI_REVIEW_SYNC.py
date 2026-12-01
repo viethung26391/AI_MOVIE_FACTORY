@@ -32,7 +32,14 @@ def test_summary(path):
         name=case.get("name","").split("[",1)[0]
         if not re.fullmatch(r"test_[A-Za-z0-9_]{1,150}",mod):mod="UNAVAILABLE"
         if not re.fullmatch(r"test_[A-Za-z0-9_]{1,150}",name):name="UNAVAILABLE"
-        failed.append({"module":mod,"test":name})
+        entry={"module":mod,"test":name}
+        failure=case.find("failure")
+        if failure is None:failure=case.find("error")
+        # Never copy the XML message or traceback. Only fixed exception types.
+        typ=failure.get("type","") if failure is not None else ""
+        if typ in {"AssertionError","ValueError","TypeError","RuntimeError","TimeoutError","PermissionError","OSError"}:
+            entry["error_type"]=typ
+        failed.append(entry)
     return {"state":"PARSED",**sums,"failed_tests":failed[:100]}
 
 def root_review():
@@ -78,6 +85,7 @@ def main():
         payload={"schema":SCHEMA,"commit":review.commit,"suite":a.test_result,"exit_code":a.exit_code,**result}
         key=digest(json_bytes(payload))[:20]
         review.write(review.root/"04. TEST_RESULTS"/(a.test_result+"_"+key+".json"),payload)
+        review.write(review.root/"04. TEST_RESULTS"/"LATEST_TESTS.json",payload)
         print("AI_REVIEW_TEST_RESULT_WRITTEN",a.test_result)
         if a.exit_code != 0:
             # Preserve the exact failed candidate source without changing CURRENT.

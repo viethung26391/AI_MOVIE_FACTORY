@@ -99,6 +99,13 @@ def classify(value):
         (("ffmpeg","ffprobe"),"MEDIA_TOOL_INDICATED"),
         (("continuity",),"CONTINUITY_INDICATED"),
         (("schema","json decode"),"STRUCTURE_INDICATED"),
+        (("gpt_chat_only_policy","model_not_discovered","model_not_allowed"),"MODEL_POLICY_INDICATED"),
+        (("review_required","review_blocking_errors"),"REVIEW_GATE_INDICATED"),
+        (("gateway_database_changed","job_identity_mismatch","identity_conflict"),"IDENTITY_CONFLICT_INDICATED"),
+        (("network_or_tls_error","gateway_unreachable"),"CONNECTION_INDICATED"),
+        (("contracterror","contract_error","contract mismatch"),"CONTRACT_INDICATED"),
+        (("routeerror","route_error","route blocked"),"ROUTING_INDICATED"),
+        (("qc_fail","qc failed"),"QC_FAILURE_INDICATED"),
     ):
         if any(n in text for n in needles):
             return code
@@ -152,12 +159,15 @@ class Review:
             self.safe_path(self.root/folder).mkdir(exist_ok=True)
 
     def write(self,path,value):
+        return self.write_bytes(path,json_bytes(value))
+
+    def write_bytes(self,path,raw,*,immutable=False):
         path=self.safe_path(path)
         self.safe_path(path.parent).mkdir(parents=True,exist_ok=True)
-        raw=json_bytes(value)
         with _lock:
             if path.is_file() and path.stat().st_size==len(raw) and path.read_bytes()==raw:
                 return False
+            if immutable and path.exists():raise ValueError('REVIEW_IMMUTABLE_BUNDLE_CONFLICT')
             fd,tmp=tempfile.mkstemp(prefix=".review-",dir=path.parent)
             try:
                 with os.fdopen(fd,"wb") as f:
@@ -189,13 +199,16 @@ class Review:
             except (OSError,ValueError):
                 continue
             if source_file_allowed(p):
-                frames.append({"file":p,"line":f.lineno})
+                frame={"file":p,"line":f.lineno}
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,120}",f.name):frame["function"]=f.name
+                frames.append(frame)
         # Never serialize exception message, stack source line, locals or
         # third-party absolute path. Category is only a fixed code.
         name=type(exc).__name__ if isinstance(exc,BaseException) else "UnstructuredError"
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}",name):
             name="Exception"
-        return self.incident(stage,{"error_type":name,"category":classify(exc),"frames":frames})
+        return self.incident(stage,{"error_type":name,"category":classify(exc),"frames":frames,
+                                    "event_origin_commit":self.commit})
 
     def collect(self,db_path):
         db_path=Path(db_path).resolve()
@@ -318,7 +331,8 @@ def publish_source(review):
                         if os.path.exists(tmp):os.unlink(tmp)
                 parts=[];size=0;index+=1
             for name,text,sha in items:
-                entry="\n==================== FILE: "+name+" ====================\n"+text+"\n"
+                numbered="\n".join(f"{n:04d}: {line}" for n,line in enumerate(text.splitlines(),1))
+                entry="\n==================== FILE: "+name+" ====================\n"+numbered+"\n"
                 n=len(entry.encode("utf-8"))
                 if parts and size+n>BUNDLE_BYTES:flush()
                 records.append({"path":name,"state":"PUBLISHED","sha256":sha,
@@ -330,4 +344,17 @@ def publish_source(review):
                   "excluded":sum(x["state"]!="PUBLISHED" for x in records),
                   "limitations":"Committed text allowlist and heuristic secret scan only; not proof of absence of sensitive data or full model ingestion. Review before cloud sync."}
         review.write(review.root/"08. CURRENT_STATUS"/("SOURCE_MANIFEST_"+review.commit+".json"),manifest)
+        # Index only published paths. Raw git diffs can reveal deleted secrets;
+        # never publish the unsanitized diff or names from excluded paths.
+        rows=['COMMIT '+review.commit,'PUBLISHED FILE INDEX (original line numbers inside bundles)','']
+        rows.extend(r['path']+' -> '+r['bundle'] for r in manifest['files'] if r['state']=='PUBLISHED')
+        try:
+            parent=git(review.source,'rev-parse',review.commit+'^').decode('ascii').strip()
+            if not HEX_RE.fullmatch(parent):raise ValueError('INVALID_PARENT')
+            changed=set(git(review.source,'diff','--name-only','-z','--no-renames',parent,review.commit).decode('utf-8').split('\0'))
+            rows.extend(['','PARENT '+parent,'CHANGED PUBLISHED PATHS (no raw/deleted contents):'])
+            rows.extend(r['path'] for r in manifest['files'] if r['state']=='PUBLISHED' and r['path'] in changed)
+        except (OSError,ValueError,UnicodeError,subprocess.SubprocessError):
+            rows.extend(['','PARENT DIFF UNAVAILABLE'])
+        review.write_bytes(review.root/'01. SOURCE'/review.commit/'00_INDEX_AND_DIFF.txt',('\n'.join(rows)+'\n').encode('utf-8'),immutable=True)
     return manifest

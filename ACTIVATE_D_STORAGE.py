@@ -81,6 +81,9 @@ def copy_archive_tree(src, dst):
     return {"files": len(snap["files"]), "bytes": required}
 
 def backup_original_db(source, archive):
+    # Inspect the actual input before resolving it to an alias target.
+    if reparse(source) or reparse(source / "studio.db"):
+        raise ValueError("ARCHIVE_DATABASE_REPARSE")
     before = db_check(source)
     dst = archive / "studio.db"
     if dst.exists():

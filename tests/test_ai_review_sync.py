@@ -111,7 +111,9 @@ def test_committed_source_only_and_repeatable_snapshot(tmp_path):
     one=r.publish_source(ctx);two=r.publish_source(ctx)
     assert one==two and one["published"]==2 and one["excluded"]==2
     txt="".join(x.read_text(encoding="utf-8") for x in ctx.root.rglob("*.txt"))
-    assert "original = True" in txt
+    assert "0001: original = True" in txt
+    index=(ctx.root/'01. SOURCE'/ctx.commit/'00_INDEX_AND_DIFF.txt').read_text(encoding='utf-8')
+    assert 'app/one.py ->' in index and '.env' not in index
     assert "dirty = True" not in txt and "untracked = True" not in txt
     assert "SECRET_PRIVATE" not in txt and ("sk-"+"A"*40) not in txt
 
@@ -125,6 +127,8 @@ def test_junit_summary_never_copies_failure_text(tmp_path):
     assert result["tests"]==2 and result["failures"]==1
     assert result["failed_tests"]==[{"module":"test_review","test":"test_example"}]
     assert "PRIVATE_SECRET" not in json.dumps(result)
+    p.write_text('<testsuite tests="1" failures="1"><testcase classname="tests.test_review" name="test_example"><failure type="AssertionError">PRIVATE_SECRET</failure></testcase></testsuite>',encoding='utf-8')
+    assert read_test_summary(p)['failed_tests']==[{'module':'test_review','test':'test_example','error_type':'AssertionError'}]
 
 def test_missing_database_and_disabled_isolation(tmp_path,monkeypatch):
     ctx=context(tmp_path)
