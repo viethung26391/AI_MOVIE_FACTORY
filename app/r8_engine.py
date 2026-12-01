@@ -297,6 +297,11 @@ class Engine:
                     if self.autonomous:
                         self.recovery_waiting=True;raise autonomous_engine.Deferred('Đã tìm thấy kết quả cũ; tự tiếp tục tải')
                     raise ValueError('Đã tìm thấy kết quả cũ; Tiếp tục để tải, không gửi mới')
+                if str(remote.get('status','')).lower() in ACTIVE:
+                    self.update_remote(old['id'],remote)
+                    if self.autonomous:
+                        self.recovery_waiting=True;raise autonomous_engine.Deferred('Job cũ hoạt động lại; tự chờ, không gửi mới')
+                    raise ValueError('Job cũ hoạt động lại; không gửi mới')
                 if not ((legacy(old,response_for(old)) and legacy(old,remote)) or (pre_send(old,response_for(old)) and pre_send(old,remote))):raise ValueError('Media Job: kết quả đã đổi hoặc chưa rõ; không gửi mới')
         if kind=='video' and refs and not self.allow_refs:raise ValueError('Cần xác nhận thử video reference tại Cài đặt')
         if self.check_stop():return
@@ -439,7 +444,11 @@ class Engine:
                 status=response.get('status')
                 if status in ('completed','started') or (not j['provider_jobid'] and status=='failed'):
                     self.update_remote(jid,response);moved=True
-                elif status=='failed':self.store.update_job(jid,current['status'],raw=response,error=str(response.get('error') or current['error']))
+                elif status=='failed':
+                    self.store.update_job(jid,current['status'],raw=response,error=str(response.get('error') or current['error']))
+                    from .hf16_legacy_recovery import permit
+                    refreshed=self.store.one('SELECT * FROM muse_jobs WHERE id=?',(jid,))
+                    if refreshed and permit(self.home,self.pid,refreshed):moved=True
             except Exception as ex:self.activity('MUSE_REVIEW_LOOKUP',j['shot_id'],jid,type(ex).__name__)
         for j in self.store.jobs(self.pid):
             jid=j['id'];status=j['status'].lower()
@@ -588,13 +597,15 @@ class Engine:
             from .hf16_direction import context_for
             ctx=context_for(self.store,self.pid,sh)
             if not continuity_ready(self.store,self.pid,sh,ctx,self.local_errors,self.pending):raise ValueError('Shot continuity chưa đủ')
-            refs=verify_shot_gate(self.store,self.pid,Plan(self.store,self.pid),sh,self.professional)
+            plan=Plan(self.store,self.pid)
+            from .cp07_master_reference_plan import decision
+            d=decision(self.store,self.pid,plan,self.store.scene(self.pid,sh['scene_id'])) if self.professional else None
+            targeted=bool(self.autonomous and getattr(self.production_runtime,'studio_intelligence',False) and d is not None)
+            refs=verify_shot_gate(self.store,self.pid,plan,sh,self.professional,targeted=targeted)
             from .hf16_rules import digest
-            self.shot_gate={'shot_id':sh['id'],'input_sha256':ctx['input_sha256'],'direction_sha256':digest(planned[0]),'refs':[{ 'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs], 'state':'SHOT_TECHNICAL_GATE_NOT_SCENE_APPROVAL','professional':self.professional,'assets':gate_assets(self.store,self.pid,Plan(self.store,self.pid),sh,self.professional)}
-            if self.professional:
-                from .cp07_master_reference_plan import decision
-                d=decision(self.store,self.pid,Plan(self.store,self.pid),self.store.scene(self.pid,sh['scene_id']))
-                if d is not None:self.shot_gate['master_reference_plan_sha256']=digest(d)
+            self.shot_gate={'shot_id':sh['id'],'input_sha256':ctx['input_sha256'],'direction_sha256':digest(planned[0]),'refs':[{ 'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs], 'state':'SHOT_TECHNICAL_GATE_NOT_SCENE_APPROVAL','professional':self.professional,'assets':gate_assets(self.store,self.pid,plan,sh,self.professional,targeted=targeted)}
+            if d is not None:self.shot_gate['master_reference_plan_sha256']=digest(d)
+            if targeted:self.shot_gate['reference_scope']='AI_IMAGE_TARGETS_V1'
         prompt=dialogue_r7.prompt_for(sh)
         if planned:prompt+='\n\nHF16 detailed plan takes precedence over generic motion descriptions while preserving approved story and dialogue:\n'+planned[1]
         from .hf16_fix01l import voice_targets
@@ -784,7 +795,7 @@ class Engine:
         if any(not dialogue_r7.strict(sh) for sh in shots):return 'BLOCKED',['Cần kịch bản V7 có Dialogue Lock']
         authored=bool(self.professional and getattr(self.production_runtime,'studio_intelligence',False) and self.mode in ('master','film'))
         # Establish logical sheet IDs before planning. Keep legacy sync order.
-        if authored and self.mode=='master' and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
+        if authored and (self.mode=='master' or self.autonomous) and pro_master.ensure(self.store,self.pid,slots):return 'WORK',[]
         if authored:
             from .cp07_master_reference_plan import acquire,scope_sheets
             states=self.state.setdefault('master_reference_plans',{})
@@ -922,7 +933,9 @@ class Engine:
                     except Exception as ex:missing_master.append(name);errors.append(name+' — '+str(ex)[:120])
                     continue
                 missing_master.append(name)
-                if self.mode!='master':continue
+                # Film recovery may prepare a missing non-refused supplemental
+                # candidate; it never approves the result or resends a refusal.
+                if self.mode!='master' and not (authored and self.autonomous and p.owners[s['owner_id']]['status']=='APPROVED'):continue
                 if self.pending(sid):
                     if not waiting:errors.append(name+' — còn job chưa giải quyết')
                     continue
@@ -944,6 +957,7 @@ class Engine:
                     self._image(s)
                     if requested:self.regen_done(sid,name)
                     return 'WORK',[]
+                except autonomous_engine.Deferred as ex:errors.append(name+' — '+str(ex));continue
                 except Exception as ex:self.local_errors[sid]=name+' — '+str(ex)[:200];errors.append(self.local_errors[sid])
         if self.mode=='master':
             if waiting or any('chờ suất Muse' in e for e in errors):return 'WAIT',errors
@@ -972,6 +986,17 @@ class Engine:
         blocked_scenes={sc['id'] for sc in scenes if scene_blocked(sc)}
         if blocked_scenes:errors.append('Cần Master/bảng tham chiếu đã duyệt hoặc kịch bản hợp lệ cho: '+', '.join(sorted(blocked_scenes)))
         allowed_slots={s['slot_id'] for sc in scenes if sc['id'] not in blocked_scenes for s in p.scope(sc['episode_id'],sc['id'])[2]}
+        independent_scenes=set()
+        if authored and self.autonomous:
+            from .cp07_master_reference_plan import decision,image_ready
+            for sc in scenes:
+                if sc['id'] not in blocked_scenes or not self.store.gates(sc)['A']:continue
+                if decision(self.store,self.pid,p,sc) is None:continue
+                independent_scenes.add(sc['id'])
+                for slot in p.scope(sc['episode_id'],sc['id'])[2]:
+                    if slot['owner_type'] in ('storyboard','keyframe') and not slot['selected_asset_id'] and image_ready(self.store,self.pid,p,sc,slot):
+                        allowed_slots.add(slot['slot_id'])
+        self.state['independent_scene_recovery']=sorted(independent_scenes)
         def process_images():
             for slot in (ordered_slots(slots,dispatch) if dispatch is not None else slots):
                 sid=slot['slot_id']
@@ -993,7 +1018,7 @@ class Engine:
         if dispatch is None and process_images():return 'WORK',[]
         for sc in (ordered_scenes(scenes,dispatch) if dispatch is not None else scenes):
             sid=sc['id'];ss=self.store.shots(self.pid,sid)
-            if sid in blocked_scenes and any(x['status']!='QC_PASS' for x in ss):continue
+            if sid in blocked_scenes and sid not in independent_scenes and any(x['status']!='QC_PASS' for x in ss):continue
             if not self.store.gates(sc)['B']:
                 if p.gate_b(sc)['code']=='gate_b' and self.shot_ids is None:
                     if sid in self.local_errors:errors.append(self.local_errors[sid]);continue
@@ -1012,7 +1037,9 @@ class Engine:
                             ctx=context_for(self.store,self.pid,sh)
                             if not continuity_ready(self.store,self.pid,sh,ctx,self.local_errors,self.pending):
                                 errors.append(t+' — chờ continuity/video QC Shot trước');continue
-                            refs=verify_shot_gate(self.store,self.pid,p,sh,self.professional)
+                            from .cp07_master_reference_plan import decision
+                            targeted=bool(authored and self.autonomous and decision(self.store,self.pid,p,sc) is not None)
+                            refs=verify_shot_gate(self.store,self.pid,p,sh,self.professional,targeted=targeted)
                         except Exception as ex:
                             errors.append(t+' — chờ Gate Shot: '+clean_progress_detail(ex)[:200]);continue
                 elif any(prev['status']!='QC_PASS' or prev['id'] in self.local_errors or self.pending(prev['id']) for prev in ss[:index]):continue
@@ -1258,6 +1285,9 @@ class Engine:
                 wait_state=autonomous_engine.waiting_state(self.pool_view,state=='WAIT',pending_recovery,self.resource_wait)
                 if wait_state:
                     self.say(autonomous_engine.MESSAGES[wait_state],wait_state,errors);self.stop.wait(.5 if self.inflight else 5);continue
+                from .hf16_legacy_recovery import recovery_reason
+                self.state['media_recovery_decisions']=[{'job_id':j['id'],'target':j['shot_id'],'provider_jobid':j['provider_jobid'],
+                    'action':recovery_reason(self.home,self.pid,j)} for j in self.store.jobs(self.pid) if j['status'].lower() in FAILED]
                 self.say('Cần xử lý điều kiện thực sự chưa đủ; dữ liệu được giữ, không gửi trùng','REVIEW_REQUIRED',errors);return self.state
             if state=='BLOCKED' or time.monotonic()-self.idle_since>self.wait_limit:self.say('Cần xử lý điều kiện còn thiếu; tiến độ được giữ','BLOCKED',errors);return self.state
             self.say('Đang chờ Muse hoặc tài nguyên; chưa có tiến triển trong thời gian dài, không gửi trùng' if time.monotonic()-self.idle_since>self.wait_limit else 'Đang chờ Muse hoặc tài nguyên','RUNNING',errors);self.stop.wait(.25 if self.inflight else 3)
