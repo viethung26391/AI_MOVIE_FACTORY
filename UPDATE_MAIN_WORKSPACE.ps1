@@ -147,8 +147,12 @@ with ExitStack() as stack:
                 $Old[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
                 [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
             }
+            Write-Host '===== PINNED SOURCE SHA256 / PYTHON SYNTAX =====' -ForegroundColor Cyan
+            & $Py (Join-Path $Root 'workspace_media_audit.py') --root $Root --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
+            if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
             $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
+            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_release_integrity.py')) { $Targeted += 'tests/test_release_integrity.py' }
             if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
             if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_fix01d1_chat_policy.py')) { $Targeted += 'tests/test_fix01d1_chat_policy.py' }
             if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
