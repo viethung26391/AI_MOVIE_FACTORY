@@ -88,3 +88,6 @@ EXPORTS/
 
 # Local workspace reports, not a release source artifact
 WORKSPACE_MEDIA_AUDIT_LOCAL.json
+
+*.[mM][pP][gG]
+*.[mM][pP][eE][gG]
