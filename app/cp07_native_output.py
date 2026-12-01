@@ -42,7 +42,12 @@ def make_request(pid,task_id,task,context,instruction):
     pid=require_id(pid);task_id=require_id(task_id)
     if output_format(task)!='JSON_OBJECT':raise RouteError('NATIVE_TEXT_ONLY')
     identity=digest({'version':VERSION,'project':pid,'task_id':task_id,'task':task,'context':context,'instruction':instruction})
-    prompt,_=build(task,context,instruction)
+    # Keep logical identity on the original instruction. Only new native
+    # requests use the delivery-compatible wording; persisted claims stay exact.
+    delivery_instruction=instruction.replace(
+        'do not generate media, call tools, create files, or claim tested capabilities.',
+        'do not generate media, call external tools, or claim tested capabilities. The requested JSON result attachment is the sole permitted file output.')
+    prompt,_=build(task,context,delivery_instruction)
     filename=task.lower()+'_'+identity[:16]+'.json'
     marker='HF16_NATIVE_'+identity[:32]
     prompt+=('\nOUTPUT DELIVERY: Attach the actual downloadable JSON file named '+filename+
