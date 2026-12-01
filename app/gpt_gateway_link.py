@@ -13,6 +13,13 @@ class LinkError(ValueError):pass
 
 def require(ok,code):
     if not ok:raise LinkError(code)
+def chat_model_allowed(model):
+    return isinstance(model, str) and bool(model.strip()) and not any(
+        word in model.casefold() for word in ('codex', 'work'))
+
+def require_chat_model(model):
+    require(chat_model_allowed(model),'GPT_CHAT_ONLY_POLICY')
+
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def atomic(path,raw):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -61,6 +68,10 @@ class Client:
         self.key=key;self.base=f'http://127.0.0.1:{port}';self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     def call(self,path,body=None):
         require(path in ('/health','/accounts','/workflows','/jobs') or re.fullmatch(r'/jobs/[a-f0-9]{32}(/result)?',path) or re.fullmatch(r'/jobs/by-idem/[A-Za-z0-9_-]{1,120}',path),'PATH_INVALID')
+        if path == '/jobs' and body is not None:
+            require(isinstance(body,dict),'INVALID_JOB_BODY')
+            require_chat_model(body.get('model'))
+            if 'mode' in body:require_chat_model(body['mode'])
         data=None if body is None else json.dumps(body,ensure_ascii=False,separators=(',',':')).encode()
         req=urllib.request.Request(self.base+path,data=data,headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json','Accept':'application/json'},method='GET' if data is None else 'POST')
         try:
@@ -77,6 +88,7 @@ class Client:
     def catalog(self):
         return self.call('/health'),self.call('/accounts').get('accounts',[]),self.call('/workflows').get('workflows',[])
     def submit(self,raw,account,model,effort,workflow):
+        require_chat_model(model)
         m=inspect(raw,'REQUEST');require(isinstance(account,str) and ID.fullmatch(account),'INVALID_ACCOUNT');require(isinstance(model,str) and 0<len(model)<=200,'INVALID_MODEL');require(effort in EFFORTS and isinstance(workflow,str) and SHA.fullmatch(workflow),'INVALID_SETTINGS')
         body={'idem':m['request_id'],'account':account,'project':m['project_id'],'model':model,'effort':effort,'workflow':workflow,'request_b64':base64.b64encode(raw).decode()}
         obj=self.call('/jobs',body);jid=obj.get('job_id');require(isinstance(jid,str) and HEX.fullmatch(jid),'INVALID_JOB_ID');return jid

@@ -56,8 +56,14 @@ class NoRedirect(HTTPRedirectHandler):
 OPENER=build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
 ALLOWED={AUTH+'/api/accounts/oauth/token',AUTH+'/.well-known/jwks.json',RESOURCE+'/models',RESOURCE+'/responses'}
 
+def chat_model_allowed(model):
+    return isinstance(model, str) and bool(model.strip()) and not any(
+        word in model.casefold() for word in ('codex', 'work'))
+
 def remote(url, *, token=None, form=None, payload=None, stream=False, diagnostics=None):
     if url not in ALLOWED: raise ProbeError('ENDPOINT_NOT_ALLOWED')
+    if url == RESOURCE+'/responses' and (not isinstance(payload, dict) or not chat_model_allowed(payload.get('model')) or ('mode' in payload and not chat_model_allowed(payload['mode']))):
+        raise ProbeError('GPT_CHAT_ONLY_POLICY')
     headers={'Accept':'text/event-stream' if stream else 'application/json','User-Agent':'HungPV-GPT2API-AccountTest/'+VERSION}
     data=None
     if token: headers['Authorization']='Bearer '+token
@@ -163,6 +169,7 @@ def get_models(obj):
     for item in models:
         if not isinstance(item,dict) or item.get('visibility')!='list': continue
         slug=item.get('slug'); name=item.get('display_name')
+        if not chat_model_allowed(slug) or ('mode' in item and item['mode'] is not None and not chat_model_allowed(item['mode'])): continue
         if isinstance(slug,str) and slug and len(slug)<=200 and all(c.isascii() and (c.isalnum() or c in '-_.:') for c in slug) and slug not in seen:
             items.append((slug,name if isinstance(name,str) and len(name)<=150 and name.isprintable() else slug)); seen.add(slug)
     if not items: raise ProbeError('NO_VISIBLE_MODELS')

@@ -104,6 +104,7 @@ class GPTTransport:
         home=next((p for p in self.folder.parents if (p/'hf14_gpt_preferences.json').is_file() or (p/'studio.db').is_file()),None)
         self.routing_preferences=read(home/'hf14_gpt_preferences.json') if home else {}
     def check(self):
+        g.require_chat_model(self.model)
         health,accounts,_=self.client.catalog()
         if health.get('paused') and health.get('reason')=='USAGE_LIMIT_REVIEW':
             from .hf16_ai_router import UsageLimit
@@ -116,6 +117,7 @@ class GPTTransport:
         if not any(a['id']==self.account and a.get('connected') and self.model in [m[0] for m in a['models']] for a in accounts):raise ValueError('Model GPT đã chọn không khả dụng; không fallback')
         return health['gateway_id']
     def run(self,task,context,instruction):
+        g.require_chat_model(self.model)
         from . import hf16_rules as hf16
         from .hf16_p323 import skill_receipt,audit_usage,task_name
         bundle={'task':'CONTEXT_PROBE','policy':'Synthetic marker test only; no film craft rules or personal data.'} if task=='CONTEXT_PROBE' else hf16.route(task)

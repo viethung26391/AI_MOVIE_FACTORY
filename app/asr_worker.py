@@ -6,6 +6,11 @@ import time
 
 
 def _serve(conn):
+    # The spawned process inherits the parent's selected home. Validate a
+    # managed layout before importing the media/ASR implementation.
+    from pathlib import Path
+    from .workspace_paths import configure_launch
+    configure_launch(Path(__file__).resolve().parents[1])
     from .dialogue_r7 import analyze_video
     try:
         while True:

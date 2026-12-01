@@ -16,9 +16,9 @@ class Accounts:
   require(isinstance(self.reg.get('profiles'),dict) and isinstance(self.reg.get('host_id'),str),'REGISTRATION_INVALID')
  def profiles(self):
   with self.lock:
-   return [{'id':k,'label':v['label'],'connected':k in self.sessions,'models':self.sessions.get(k,{}).get('models',[])} for k,v in self.reg['profiles'].items()]
+   return [{'id':k,'label':v['label'],'connected':k in self.sessions,'models':[x for x in self.sessions.get(k,{}).get('models',[]) if auth.chat_model_allowed(x[0])]} for k,v in self.reg['profiles'].items()]
  def getmodels(self,k):
-  with self.lock: return list(self.sessions.get(k,{}).get('models',[]))
+  with self.lock: return [x for x in self.sessions.get(k,{}).get('models',[]) if auth.chat_model_allowed(x[0])]
  def connected(self,k):
   with self.lock: return k in self.sessions and k not in self.busy
  @staticmethod
@@ -78,6 +78,7 @@ class Accounts:
 MAX_PUBLIC_OUTPUT_BYTES = 4_000_000
 
 def inference(token,model,prompt,effort,cancel,diag,live=None,partial=None):
+ require(auth.chat_model_allowed(model),'GPT_CHAT_ONLY_POLICY')
  start=time.monotonic(); deadline=start+1200; payload={'model':model,'input':[{'role':'user','content':prompt}],'store':False,'stream':True}
  if effort!='default':payload['reasoning']={'effort':effort}
  try:
@@ -122,7 +123,7 @@ class Engine:
  def workflows(self):return [p.stem for p in sorted(self.wfdir.glob('*.zip')) if re.fullmatch('[0-9a-f]{64}',p.stem)]
  def submit(self,j):
   require(isinstance(j,dict) and set(j)<= {'idem','account','project','model','prompt','effort','workflow','request_b64'},'UNKNOWN_JOB_FIELDS')
-  j=dict(j); require(j.get('model') in [x[0] for x in self.accounts.getmodels(j.get('account'))],'MODEL_NOT_DISCOVERED')
+  j=dict(j); require(auth.chat_model_allowed(j.get('model')),'GPT_CHAT_ONLY_POLICY'); require(j.get('model') in [x[0] for x in self.accounts.getmodels(j.get('account'))],'MODEL_NOT_DISCOVERED')
   if 'request_b64' in j:
    require('prompt' not in j,'REQUEST_AND_PROMPT_CONFLICT')
    try: raw=base64.b64decode(j.pop('request_b64'),validate=True)
@@ -157,6 +158,7 @@ class Engine:
   j=self.store.get(jid);require(j and j['kind']=='MOVIE_DRAFT' and j['state'] in ('DRAFT_READY','REVIEW_REQUIRED') and j['answer'],'REPAIR_PARENT_NOT_READY')
   meta=parse(j['meta']);require(not meta.get('repair_parent'),'REPAIR_LIMIT')
   require(meta['manifest']['task_type']=='PRODUCTION_PACKAGE','REPAIR_TYPE_UNSUPPORTED')
+  require(auth.chat_model_allowed(j['model']),'GPT_CHAT_ONLY_POLICY')
   require(j['model'] in [x[0] for x in self.accounts.getmodels(j['account'])],'MODEL_NOT_DISCOVERED')
   idem='repair_'+jid
   prior=self.store.by_idem(idem)
@@ -188,6 +190,7 @@ class Engine:
     with self.live_lock:self.live_data={'id':j['id'],'started':started,'output':''.join(parts)[-200000:],'diagnostics':{k:d[k] for k in ('http_status','stream_event_count','stream_bytes_read','stream_max_line_bytes','output_bytes_received','stream_limit_kind','stream_limit_bytes') if k in d}}
    live([],diag)
    try:
+    require(auth.chat_model_allowed(j['model']),'GPT_CHAT_ONLY_POLICY')
     self.accounts.reserve(j['account']); reserved=True; token=self.accounts.token(j['account']); require(j['model'] in [x[0] for x in self.accounts.getmodels(j['account'])],'MODEL_NOT_DISCOVERED'); require(not self.cancel.is_set(),'CANCELLED'); sent=True
     part=self.partial_path(j['id'])
     # Save public output incrementally; never persist raw SSE/reasoning. Exclusive create prevents replay overwrite.
