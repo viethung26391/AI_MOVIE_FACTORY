@@ -1,0 +1,9 @@
+# MEGA07 — Autonomous Recovery / scoped continuation
+Baseline b21f6042574769e70769b32bc26d26e32fe7aaa7 (MEGA06 FIX02C1). Source changes only; no project DB or Gateway mutation. Evidence: 2026-12-01 HF16 detail export, failed image J_50FB3ACD5712 (exact pre-send SESSION_RENEW/BROWSER_START/BROWSER_PREPARE/FAILED), refused sheet J_3D25122F9A97, scene consultation native artifact UNKNOWN, ready Shot 1.
+- New strict technical pre-send replacement permission. Exact live GET, request key, kind, job ID, original prompt/reference hashes, no assets, no send boundary, bounded attempts and budget still mandatory. Existing refusal latch retained. Gateway owns account leases; no guarantee a different account is selected.
+- Reconcile active old job if it reappears, never duplicate. Distinguish lookup count from actual generation attempts.
+- New native JSON prompt removes observed contradictory no-file phrase in task instruction only; context and logical identity unchanged. Old claims remain GET-only. Existing inline JSON support is retained; no fabricated result from UNKNOWN.
+- Verified AI reference-plan target scopes enable independent images/shots. Explicit dependencies and required untargeted sheets remain mandatory. Scene Gate B/C and final completeness unchanged. New video receipt records scope + AI plan digest; old video receipt retains legacy scope.
+- Autonomous film can prepare missing non-refused supplemental candidates (approved root only); no automatic artistic approval or resend of REFUSED.
+- Review report includes per-failed-job recovery decision. No automatic rewrite of approved screenplay, old receipt, selected Master, clip or QC.
+- Actual Windows tests, provider recovery and film completion require acceptance; refusal may still require a permitted resolution, and old UNKNOWN native job requires exact gateway result. No arbitrary repeat of a genuine provider refusal.
