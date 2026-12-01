@@ -13,6 +13,12 @@ $Py = Join-Path $Root '.venv\Scripts\python.exe'
 if (!$MuseHome) { $MuseHome = Join-Path $env:USERPROFILE 'Documents\HungPV_AI_Movie_Studio_R1' }
 if (!$GptRoot) { $GptRoot = Join-Path $Root 'gateway_gpt2api' }
 if ($LiveFilm -and $DataHome) { throw 'Choose LiveFilm or DataHome, not both.' }
+$PolicyFile = Join-Path (Split-Path $Root -Parent) '02. DATA\d_drive_policy.json'
+if (Test-Path -LiteralPath $PolicyFile -PathType Leaf) {
+    $Policy = Get-Content -LiteralPath $PolicyFile -Raw | ConvertFrom-Json
+    if ($Policy.state -ne 'READY') { throw 'D STORAGE POLICY NOT READY' }
+    if (!$DataHome) { $DataHome = $Policy.active_home }
+}
 if (!$DataHome) {
     if ($LiveFilm) { $DataHome = Join-Path (Split-Path $Root -Parent) 'CP07_LIVE_FILM_01_DATA' }
     else { $DataHome = $MuseHome }
@@ -41,10 +47,11 @@ try {
         $old[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
         [Environment]::SetEnvironmentVariable($k,$vars[$k],'Process')
     }
-    & $Py -c "import sys,struct,os; from pathlib import Path; from app.local_gateway import studio_muse_keys; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8; keys=studio_muse_keys(Path(os.environ['HUNGPV_MUSE_GATEWAY_HOME'])/'gateway'/'muse2api'); assert keys.get('client') and keys.get('admin'); print('PYTHON / EXISTING MUSE KEY SOURCE PASS (no key printed)')"
+    & $Py -c "import sys,struct,os; from pathlib import Path; from app.workspace_paths import configure_launch; configure_launch(Path.cwd()); from app.local_gateway import studio_muse_keys; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8; keys=studio_muse_keys(Path(os.environ['HUNGPV_MUSE_GATEWAY_HOME'])/'gateway'/'muse2api'); assert keys.get('client') and keys.get('admin'); print('PYTHON / EXISTING MUSE KEY SOURCE PASS (no key printed)')"
     if ($LASTEXITCODE -ne 0) { throw 'Workspace preflight failed.' }
     Write-Host "SOURCE: $Root"
     Write-Host "PROJECT DATA: $DataHome"
+    if (Test-Path -LiteralPath $PolicyFile -PathType Leaf) { Write-Host 'D STORAGE POLICY: ENABLED; legacy ORIGINAL archive only.' }
     Write-Host 'Existing gateways retained; automatic gateway start disabled.'
     if (!$CheckOnly) {
         & $Py launch.py
