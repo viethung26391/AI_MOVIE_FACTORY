@@ -77,6 +77,8 @@ def _run_render(command,duration,callback=None,stall_seconds=180,wall_seconds=36
 
 def render_clips(clips, output, aspect='16:9', progress=None, clip_durations=None, live_progress=False):
     """Transcode to one profile and concatenate. No synthetic AI shots."""
+    from .d_storage import check_output
+    check_output(output)
     if not clips:raise MediaError('Không có Shot để dựng')
     if clip_durations is not None:clip_durations.clear()
     infos=[probe_media(c) for c in clips]
@@ -121,6 +123,8 @@ def render_clips(clips, output, aspect='16:9', progress=None, clip_durations=Non
 
 def export_subtitles(dialogues,output,language='vi'):
     """Only timestamps explicitly verified against final audio are exportable."""
+    from .d_storage import check_output
+    check_output(output)
     if language not in ('vi','en'):raise MediaError('Ngôn ngữ sub phải là vi hoặc en')
     lines=[];last=0
     for i,d in enumerate(dialogues,1):
@@ -147,7 +151,8 @@ def export_editing_tracks(source, progress=None):
     """
     source=Path(source);meta=probe_media(source);digest=file_sha256(source)
     if not meta['has_audio']:raise MediaError('Phim cuối chưa có audio stream')
-    folder=source.parent/(source.stem+'_EDIT');folder.mkdir(parents=True,exist_ok=True)
+    from .d_storage import check_output
+    folder=source.parent/(source.stem+'_EDIT');check_output(folder);folder.mkdir(parents=True,exist_ok=True)
     paths={'video':folder/'VIDEO.mp4','audio':folder/'AUDIO.wav'}
     result={}
     for i,(kind,path) in enumerate(paths.items(),1):
@@ -183,6 +188,8 @@ def concat_scenes(clips,output,aspect,progress=None,clip_durations=None):
     """Avoid the second encode if normalized streams are truly compatible.
     Otherwise normalize with source-preserving profile. Verify output before publish.
     """
+    from .d_storage import check_output
+    check_output(output)
     if not clips:raise MediaError('Không có cảnh')
     output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
     if clip_durations is not None:clip_durations.clear()
@@ -209,6 +216,8 @@ def burn_subtitles(source,srt,lang):
     if lang not in ('vi','en'):raise MediaError('Ngôn ngữ không hợp lệ')
     source=Path(source).resolve();srt=Path(srt).resolve();digest=file_sha256(source);meta=probe_media(source)
     dest=source.with_name(source.stem+'_SUB_'+lang.upper()+'_'+uuid.uuid4().hex[:8]+'.mp4')
+    from .d_storage import check_output
+    check_output(dest)
     with tempfile.TemporaryDirectory(prefix='hungpv_sub_',dir=source.parent) as td:
         td=Path(td);shutil.copyfile(srt,td/'captions.srt');tmp=td/'burn.mp4'
         vf="subtitles=captions.srt:force_style='MarginV=50'" if (meta.get('height') or 0)>(meta.get('width') or 0) else 'subtitles=captions.srt'
