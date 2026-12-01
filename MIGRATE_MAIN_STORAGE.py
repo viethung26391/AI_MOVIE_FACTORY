@@ -268,7 +268,38 @@ def check_launch_processes(root):
     if r.stdout.strip():
         raise ValueError("CLOSE_STUDIO_WINDOWS_BEFORE_MIGRATION")
 
-def archive_test(root, parent, tx):
+def old_source_references(homes, old):
+    # Conservative check before removing/moving a worktree. No content exported.
+    needles = {str(old).casefold(), old.as_posix().casefold(),
+               str(old).replace("\\", "\\\\").casefold()}
+    for home in homes:
+        with closing(sqlite3.connect((home / "studio.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+            for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+                qtable = '"' + table.replace('"', '""') + '"'
+                for row in db.execute("SELECT * FROM " + qtable):
+                    if any(n in cell.casefold() for cell in row if isinstance(cell, str) for n in needles):
+                        return True
+        for folder in ("r8", "hf14", "hf16", "cp07", "projects", "packages"):
+            base = home / folder
+            if not base.is_dir():
+                continue
+            for cur, dirs, files in os.walk(base, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
+                cur = Path(cur)
+                # Unknown junctions can hide further references: retain the worktree.
+                if any(reparse(cur / name) for name in dirs):
+                    return True
+                for name in files:
+                    p = cur / name
+                    if p.suffix.lower() not in (".json", ".md", ".txt", ".jsonl"):
+                        continue
+                    if reparse(p) or p.stat().st_size > 32*1024*1024:
+                        return True
+                    data = p.read_text(encoding="utf-8", errors="replace").casefold()
+                    if any(n in data for n in needles):
+                        return True
+    return False
+
+def archive_test(root, parent, tx, homes, referenced):
     worktree = parent / "CP07_GPT_FIX01_TEST_02"
     if not exists(worktree):
         return
@@ -281,6 +312,8 @@ def archive_test(root, parent, tx):
         ancestor = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"],
                                   capture_output=True).returncode == 0
         # A pristine, fully integrated checkout can be recreated from main.
+        if referenced:
+            raise ValueError("OLD_WORKTREE_PATH_REFERENCED_OR_SCAN_INCOMPLETE")
         if not entries and ancestor:
             git(root, "worktree", "remove", str(worktree))
             action, target = "REMOVED_PRISTINE_INTEGRATED_WORKTREE", None
@@ -327,6 +360,13 @@ def migrate(root):
     check_launch_processes(root)
     check_studios_closed(homes.values())
     before = {name: db_check(home) for name, home in homes.items()}
+    old = parent / "CP07_GPT_FIX01_TEST_02"
+    referenced = False
+    if exists(old):
+        try:
+            referenced = old_source_references(homes.values(), old)
+        except Exception:
+            referenced = True
     for name in FOLDERS:
         p = parent / name
         p.mkdir(exist_ok=True)
@@ -411,15 +451,16 @@ def migrate(root):
             raise
     except Exception:
         tx.rollback()
-        if tx.data["state"] == "ROLLED_BACK" and manifest.is_file():
-            os.rename(manifest, manifest.with_name("workspace_layout_failed_" + tx.stamp + ".json"))
+        if tx.data["state"] == "ROLLED_BACK":
+            if manifest.is_file():
+                os.rename(manifest, manifest.with_name("workspace_layout_failed_" + tx.stamp + ".json"))
         else:
             atomic_json(manifest, {"schema": SCHEMA, "state": "MANUAL_REVIEW"})
         raise
     # Commit the verified directory layout before optional worktree cleanup.
     tx.data["state"] = "READY"
     tx.flush()
-    archive_test(root, parent, tx)
+    archive_test(root, parent, tx, homes.values(), referenced)
     report = parent / "08. LOGS" / ("workspace_migration_" + tx.stamp + ".json")
     atomic_json(report, tx.data)
     print("WORKSPACE_LAYOUT_READY")
