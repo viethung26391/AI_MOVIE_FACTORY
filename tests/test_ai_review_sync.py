@@ -183,3 +183,39 @@ def test_test_evidence_rejects_stale_commit_and_dirty_tracked_source(tmp_path):
     tracked.write_text("x = 2\n", encoding="utf-8")
     with pytest.raises(ValueError, match="TRACKED_SOURCE_DIRTY"):
         validate_test_source(ctx, ctx.commit)
+
+
+def test_verification_checkout_same_repository_and_pinned_commit(tmp_path):
+    from AI_REVIEW_SYNC import verification_checkout, validate_test_source, publish_test_result
+    ctx = context(tmp_path)
+    def git(*args):
+        subprocess.run(["git", "-C", str(ctx.source), *args], check=True, capture_output=True)
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Unit Test")
+    (ctx.source / "one.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = r.commit_at(ctx.source)
+    (ctx.source / "one.py").write_text("x = 2\n", encoding="utf-8")
+    git("commit", "-qam", "candidate")
+    candidate = r.commit_at(ctx.source)
+    checkout = ctx.workspace / "07. BACKUPS" / "MAIN_UPDATES" / "run1" / "candidate"
+    checkout.parent.mkdir(parents=True)
+    git("worktree", "add", "--detach", str(checkout), candidate)
+    git("checkout", "--detach", base)
+    assert verification_checkout(ctx.source, checkout, candidate) == checkout.resolve()
+    ctx.commit = candidate
+    validate_test_source(ctx, candidate, checkout)
+    result = publish_test_result(ctx, "GATEWAY", 0, {"state":"PARSED","tests":1,"failures":0,"errors":0,"skipped":0})
+    assert result["commit"] == candidate and result["suite"] == "GATEWAY"
+    assert (ctx.root / "04. TEST_RESULTS" / candidate / "GATEWAY.json").is_file()
+    assert not (ctx.root / "08. CURRENT_STATUS" / "CURRENT.json").exists()
+    assert r.commit_at(ctx.source) == base
+    with pytest.raises(ValueError, match="COMMIT_MISMATCH"):
+        verification_checkout(ctx.source, checkout, base)
+    with pytest.raises(ValueError, match="LOCATION_INVALID"):
+        verification_checkout(ctx.source, ctx.source, base)
+    (checkout / "one.py").write_text("dirty = True\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="TRACKED_SOURCE_DIRTY"):
+        validate_test_source(ctx, candidate, checkout)

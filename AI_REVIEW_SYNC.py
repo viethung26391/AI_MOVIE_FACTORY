@@ -50,7 +50,7 @@ def publish_test_result(review, suite, exit_code, result):
     LATEST_TESTS.json remains the last event for older review readers; never
     use it alone to infer that both suites passed the same candidate.
     """
-    if suite not in ("TARGETED", "FULL") or not HEX_RE.fullmatch(review.commit):
+    if suite not in ("TARGETED", "FULL", "GATEWAY") or not HEX_RE.fullmatch(review.commit):
         raise ValueError("REVIEW_TEST_IDENTITY_INVALID")
     from app.ai_review_sync import digest, json_bytes
     payload = {"schema": SCHEMA, "commit": review.commit, "suite": suite,
@@ -64,25 +64,46 @@ def publish_test_result(review, suite, exit_code, result):
     return payload
 
 
-def validate_test_source(review, expected_commit=None):
+def validate_test_source(review, expected_commit=None, checkout=None):
     # A detached candidate is valid; a stale pin or changed tracked source is
     # not evidence for its committed tree. Ignore test-generated untracked
     # files here; the updater independently enforces its clean-worktree gate.
     if expected_commit is not None and expected_commit != review.commit:
         raise ValueError("REVIEW_TEST_COMMIT_MISMATCH")
-    if git(review.source, "status", "--porcelain", "--untracked-files=no").strip():
+    checkout = Path(checkout or review.source).resolve()
+    if commit_at(checkout) != review.commit:
+        raise ValueError("REVIEW_TEST_COMMIT_MISMATCH")
+    if git(checkout, "status", "--porcelain", "--untracked-files=no").strip():
         raise ValueError("REVIEW_TEST_TRACKED_SOURCE_DIRTY")
 
 
-def root_review():
-    source=Path(__file__).resolve().parent
+def root_review(source=None, commit=None):
+    source=Path(source or Path(__file__).resolve().parent).resolve()
     policy=read_policy(source)
     if policy is None:raise ValueError("D_STORAGE_POLICY_REQUIRED")
     roots=active_roots(source)
-    review=Review(source.parent,source,commit_at(source))
+    review=Review(source.parent,source,commit or commit_at(source))
     if review.commit=="UNVERIFIED":raise ValueError("REVIEW_COMMIT_REQUIRED")
     review.init_dirs()
     return review, roots
+
+def verification_checkout(source, checkout, expected):
+    """Accept only the isolated checkout of this repository in D backups."""
+    source, checkout = Path(source).resolve(), Path(checkout).resolve()
+    backup = source.parent / "07. BACKUPS" / "MAIN_UPDATES"
+    if backup.resolve() != backup or not checkout.is_relative_to(backup):
+        raise ValueError("REVIEW_VERIFICATION_LOCATION_INVALID")
+    if checkout.name != "candidate" or checkout.parent.parent != backup:
+        raise ValueError("REVIEW_VERIFICATION_LOCATION_INVALID")
+    if not expected or not HEX_RE.fullmatch(expected) or commit_at(checkout) != expected:
+        raise ValueError("REVIEW_TEST_COMMIT_MISMATCH")
+    def common(p):
+        result = git(p, "rev-parse", "--git-common-dir").decode("utf-8").strip()
+        return (p / result).resolve()
+    if common(source) != common(checkout) or source == checkout:
+        raise ValueError("REVIEW_VERIFICATION_REPOSITORY_MISMATCH")
+    return checkout
+
 
 def system_health(review, roots):
     # Local read-only structural checks; a listening port is not a ready
@@ -159,17 +180,25 @@ def main():
     action=p.add_mutually_exclusive_group(required=True)
     action.add_argument("--publish",action="store_true")
     action.add_argument("--collect",action="store_true")
-    action.add_argument("--test-result",choices=("TARGETED","FULL"))
+    action.add_argument("--test-result",choices=("TARGETED","FULL","GATEWAY"))
     p.add_argument("--junit")
     p.add_argument("--exit-code",type=int)
     p.add_argument("--expected-commit")
+    p.add_argument("--workspace-source")
     a=p.parse_args()
-    review,roots=root_review()
+    checkout=None
+    if a.workspace_source:
+        if not a.test_result:raise ValueError("REVIEW_VERIFICATION_TEST_ONLY")
+        checkout=verification_checkout(a.workspace_source,Path(__file__).resolve().parent,a.expected_commit)
+        review,roots=root_review(a.workspace_source,a.expected_commit)
+    else:
+        review,roots=root_review()
     if a.test_result:
         if a.exit_code is None or not a.junit:raise ValueError("TEST_RESULT_ARGUMENTS_REQUIRED")
-        validate_test_source(review, a.expected_commit)
+        validate_test_source(review, a.expected_commit, checkout)
         path=Path(a.junit).resolve()
         if not path.is_relative_to(review.workspace/"07. BACKUPS"):raise ValueError("TEST_RESULT_PATH_INVALID")
+        if checkout is not None and path.parent != checkout.parent:raise ValueError("TEST_RESULT_PATH_INVALID")
         try:result=test_summary(path)
         except (OSError,ValueError,ET.ParseError):result={"state":"RESULT_PARSE_FAILED"}
         publish_test_result(review, a.test_result, a.exit_code, result)
@@ -190,7 +219,8 @@ def main():
              "source_published":manifest["published"],"source_excluded":manifest["excluded"],
              "development_owner":"ChatGPT","reviewer":"Gemini, read-only advisory",
              "test_evidence":{"targeted":"04. TEST_RESULTS/"+review.commit+"/TARGETED.json",
-                              "full":"04. TEST_RESULTS/"+review.commit+"/FULL.json"},
+                              "full":"04. TEST_RESULTS/"+review.commit+"/FULL.json",
+                              "gateway":"04. TEST_RESULTS/"+review.commit+"/GATEWAY.json"},
              "acceptance":"Read both commit-specific test results and matching Windows evidence; missing results are not PASS; no live acceptance inferred",
              "privacy":"Review source manifest before cloud sync; no raw diagnostic ZIP or credentials exported."})
         review.write(review.root/"05. GPT_HANDOFF"/"REVIEW_RULES.json",{

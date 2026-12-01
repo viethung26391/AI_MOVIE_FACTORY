@@ -3,9 +3,11 @@ param(
     [Parameter(Mandatory=$true)][string]$SourceRoot,
     [Parameter(Mandatory=$true)][string]$Commit,
     [switch]$ActivateDStorage,
-    [switch]$EnableAIReview
+    [switch]$EnableAIReview,
+    [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($VerifyOnly -and $ActivateDStorage) { throw 'VerifyOnly cannot activate or migrate storage.' }
 $Root = (Resolve-Path -LiteralPath $SourceRoot).Path
 $Py = Join-Path $Root '.venv\Scripts\python.exe'
 $Parent = Split-Path $Root -Parent
@@ -23,10 +25,12 @@ function Git-Run {
 }
 function Publish-ReviewTest([string]$Suite,[string]$JUnit,[int]$ExitCode) {
     if (!$ReviewEnabled) { return }
-    $ReviewScript = Join-Path $Root 'AI_REVIEW_SYNC.py'
+    $ReviewScript = Join-Path $TestRoot 'AI_REVIEW_SYNC.py'
     if (!(Test-Path -LiteralPath $ReviewScript -PathType Leaf)) { return }
     try {
-        & $Py $ReviewScript --test-result $Suite --junit $JUnit --exit-code $ExitCode --expected-commit $Commit
+        $ReviewArgs = @('--test-result',$Suite,'--junit',$JUnit,'--exit-code',$ExitCode,'--expected-commit',$Commit)
+        if ($VerifyOnly) { $ReviewArgs += @('--workspace-source',$Root) }
+        & $Py $ReviewScript @ReviewArgs
         if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
     } catch { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
 }
@@ -37,6 +41,105 @@ function Assert-Clean {
 function Assert-Ancestor([string]$Old,[string]$New) {
     & git merge-base --is-ancestor $Old $New
     if ($LASTEXITCODE -ne 0) { throw 'DIVERGED HISTORY - no overwrite or force push.' }
+}
+function Test-CompleteJUnit([string]$JUnit,[int]$Minimum) {
+    # Exit code zero alone is insufficient for an all-PASS claim.
+    & $Py -c "import sys,json; from AI_REVIEW_SYNC import test_summary; r=test_summary(sys.argv[1]); print('JUNIT COUNTS:',json.dumps({k:r.get(k) for k in ('state','tests','failures','errors','skipped')})); sys.exit(0 if r.get('state')=='PARSED' and r.get('tests',0)>=int(sys.argv[2]) and all(r.get(k)==0 for k in ('failures','errors','skipped')) else 1)" $JUnit $Minimum | Out-Host
+    return ($LASTEXITCODE -eq 0)
+}
+function Invoke-OfflineChecks {
+    param([string]$TestRoot)
+    Push-Location $TestRoot
+    try {
+        $TestHome = Join-Path $Run 'isolated-test-data'
+        $TestTemp = Join-Path $Run 'test-temp'
+        $TestProfile = Join-Path $TestHome 'profile'
+        $TestLocal = Join-Path $TestProfile 'AppData\Local'
+        $TestRoaming = Join-Path $TestProfile 'AppData\Roaming'
+        foreach ($p in @($TestTemp,$TestLocal,$TestRoaming)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+        $Failures = @()
+        $Vars = @{
+            HUNGPV_MOVIE_HOME = $TestHome
+            HUNGPV_GPT_GATEWAY_ROOT = (Join-Path $TestHome 'gpt')
+            HUNGPV_MUSE_GATEWAY_HOME = (Join-Path $TestHome 'muse')
+            HUNGPV_MUSE_KEY_SOURCE_HOME = $null
+            HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
+            HUNGPV_WORKSPACE_LAYOUT_ACTIVE = $null
+            HUNGPV_D_STORAGE_ROOT = $null
+            HUNGPV_GATEWAY_LOG_ROOT = $null
+            TEMP = $TestTemp
+            TMP = $TestTemp
+            TMPDIR = $TestTemp
+            PYTHONDONTWRITEBYTECODE = '1'
+            QT_QPA_PLATFORM = 'offscreen'
+            LOCALAPPDATA = $TestLocal
+            APPDATA = $TestRoaming
+            USERPROFILE = $TestProfile
+            HOME = $TestProfile
+            HF_HOME = (Join-Path $TestHome 'hf-cache')
+            TORCH_HOME = (Join-Path $TestHome 'torch-cache')
+            XDG_CACHE_HOME = (Join-Path $TestHome 'xdg-cache')
+            PYTHONPYCACHEPREFIX = $null
+            NO_PROXY = 'localhost,127.0.0.1'
+        }
+        $Old = @{}
+        try {
+            foreach ($k in $Vars.Keys) {
+                $Old[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
+                [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
+            }
+            Write-Host '===== PINNED SOURCE SHA256 / PYTHON SYNTAX =====' -ForegroundColor Cyan
+            & $Py (Join-Path $TestRoot 'workspace_media_audit.py') --root $TestRoot --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
+            if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
+            Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
+            $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_release_integrity.py')) { $Targeted += 'tests/test_release_integrity.py' }
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_fix01d1_chat_policy.py')) { $Targeted += 'tests/test_fix01d1_chat_policy.py' }
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
+            if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
+            $TargetXml = Join-Path $Run 'targeted-junit.xml'
+            & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
+            $TargetExit = $LASTEXITCODE
+            Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit
+            if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 60)) { $Failures += 'TARGETED_INCOMPLETE' }
+            Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
+            $FullXml = Join-Path $Run 'full-junit.xml'
+            & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
+            $FullExit = $LASTEXITCODE
+            Publish-ReviewTest 'FULL' $FullXml $FullExit
+            if ($FullExit -ne 0) { $Failures += 'FULL' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1404)) { $Failures += 'FULL_INCOMPLETE' }
+            # Run all five Gateway modules with existing environments, no installation.
+            $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
+            $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
+            if ($VerifyOnly -or ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf))) {
+                Write-Host '===== GPT2API OFFLINE REGRESSION / ALL FIVE MODULES =====' -ForegroundColor Cyan
+                $GatewayPy = Join-Path $GptRoot '.venv\Scripts\python.exe'
+                $GatewayXml = Join-Path $Run 'gateway-junit.xml'
+                $StudioPackages = Join-Path $Root '.venv\Lib\site-packages'
+                $GatewayExit = 1
+                if (Test-Path -LiteralPath $GatewayPy -PathType Leaf) {
+                    Push-Location $TestGptRoot
+                    try {
+                        & $GatewayPy -c "import sys,struct,jwt; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8"
+                        if ($LASTEXITCODE -eq 0) {
+                            & $GatewayPy -c "import sys; sys.path.append(sys.argv.pop(1)); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" $StudioPackages -q test_gateway_hf10.py test_hf16_fix01_stream.py test_fix01d1_chat_policy.py test_hf16_research_gateway.py test_hf16_v84.py --basetemp (Join-Path $Run 'pytest-gateway') --junitxml $GatewayXml
+                            $GatewayExit = $LASTEXITCODE
+                        }
+                    } finally { Pop-Location }
+                }
+                Publish-ReviewTest 'GATEWAY' $GatewayXml $GatewayExit
+                if ($GatewayExit -ne 0) { $Failures += 'GATEWAY' }
+                elseif ($VerifyOnly -and !(Test-CompleteJUnit $GatewayXml 1)) { $Failures += 'GATEWAY_INCOMPLETE' }
+            }
+            if (@(Git-Run status --porcelain --untracked-files=no).Count) { $Failures += 'TRACKED_TEST_SOURCE_DIRTY' }
+            if ($Failures.Count) { throw ('OFFLINE REGRESSION FAILED OR INCOMPLETE: ' + ($Failures -join ', ')) }
+        } finally {
+            foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
+        }
+    } finally { Pop-Location }
 }
 if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned commit required.' }
 $ReviewMarker = Join-Path $Parent '02. DATA\ai_review_enabled.json'
@@ -80,7 +183,32 @@ try {
     Assert-Ancestor $Before $Commit
     Assert-Ancestor $LocalMain $Commit
     Assert-Ancestor $RemoteMain $Commit
+    if ($VerifyOnly) {
+        & $Py -c "from pathlib import Path; import sys; root,work=map(Path,sys.argv[1:]); assert root.drive.upper()=='D:' and root.resolve()==root and work.resolve()==work and work==root.parent/'07. BACKUPS'/'MAIN_UPDATES'; print('ISOLATED D BACKUP PATH PASS')" $Root $Work
+        if ($LASTEXITCODE -ne 0) { throw 'Verification backup path invalid.' }
+    }
     New-Item -ItemType Directory -Path $Run -Force | Out-Null
+    $GatewayDiff = @(Git-Run diff --name-only $Before $Commit -- gateway_gpt2api)
+    if ($VerifyOnly) {
+        if (!(Test-Path -LiteralPath $DPolicy -PathType Leaf)) { throw 'VerifyOnly requires active D storage.' }
+        $TestRoot = Join-Path $Run 'candidate'
+        Write-Host '===== VERIFY ONLY / DETACHED WORKTREE =====' -ForegroundColor Cyan
+        Git-Run -c core.autocrlf=false worktree add --detach $TestRoot $Commit
+        Write-Host "CANDIDATE: $Commit"
+        Write-Host "REPORTS: $Run"
+        try {
+            Invoke-OfflineChecks -TestRoot $TestRoot
+            Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green
+            Write-Host 'Production database backup/rollback, real launcher and live production are separate acceptance gates.'
+        } finally {
+            if ((Git-Run rev-parse HEAD).Trim() -ne $Before) { throw 'MAIN HEAD CHANGED DURING VERIFICATION' }
+            Assert-Clean
+            Write-Host "MAIN UNCHANGED: $Before"
+            Write-Host "CANDIDATE WORKTREE RETAINED: $TestRoot"
+            Write-Host "REPORTS: $Run"
+        }
+        return
+    }
     $Ref = 'refs/hungpv/rollback/main-workspace-' + (Split-Path $Run -Leaf)
     Git-Run update-ref $Ref $Before
     Git-Run bundle create (Join-Path $Run 'source-before.bundle') --all
@@ -114,7 +242,6 @@ with ExitStack() as stack:
     if ($LASTEXITCODE -ne 0) { throw 'Close both Studio windows; database backup did not pass.' }
     Assert-Clean
     Write-Host '===== UPDATE EXISTING MAIN DIRECTORY =====' -ForegroundColor Cyan
-    $GatewayDiff = @(Git-Run diff --name-only $Before $Commit -- gateway_gpt2api)
     if ($GatewayDiff.Count) {
         Write-Host 'Gateway source changes (running service is NOT restarted):'
         $GatewayDiff | Write-Host
@@ -123,81 +250,7 @@ with ExitStack() as stack:
     try {
         Git-Run checkout --detach --no-overwrite-ignore --no-recurse-submodules $Commit
         $Switched = $true
-        $TestHome = Join-Path $Run 'isolated-test-data'
-        $TestTemp = Join-Path $Run 'test-temp'
-        New-Item -ItemType Directory -Path $TestTemp | Out-Null
-        $Vars = @{
-            HUNGPV_MOVIE_HOME = $TestHome
-            HUNGPV_GPT_GATEWAY_ROOT = (Join-Path $TestHome 'gpt')
-            HUNGPV_MUSE_GATEWAY_HOME = (Join-Path $TestHome 'muse')
-            HUNGPV_MUSE_KEY_SOURCE_HOME = $null
-            HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
-            HUNGPV_WORKSPACE_LAYOUT_ACTIVE = $null
-            HUNGPV_D_STORAGE_ROOT = $null
-            HUNGPV_GATEWAY_LOG_ROOT = $null
-            TEMP = $TestTemp
-            TMP = $TestTemp
-            TMPDIR = $TestTemp
-            PYTHONDONTWRITEBYTECODE = '1'
-            QT_QPA_PLATFORM = 'offscreen'
-        }
-        $Old = @{}
-        try {
-            foreach ($k in $Vars.Keys) {
-                $Old[$k] = [Environment]::GetEnvironmentVariable($k,'Process')
-                [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
-            }
-            Write-Host '===== PINNED SOURCE SHA256 / PYTHON SYNTAX =====' -ForegroundColor Cyan
-            & $Py (Join-Path $Root 'workspace_media_audit.py') --root $Root --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
-            if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
-            Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
-            $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
-            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_release_integrity.py')) { $Targeted += 'tests/test_release_integrity.py' }
-            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
-            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_fix01d1_chat_policy.py')) { $Targeted += 'tests/test_fix01d1_chat_policy.py' }
-            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
-            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
-            $TargetXml = Join-Path $Run 'targeted-junit.xml'
-            & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
-            $TargetExit = $LASTEXITCODE
-            Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit
-            if ($TargetExit -ne 0) { throw 'TARGETED TEST FAILED' }
-            Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
-            $FullXml = Join-Path $Run 'full-junit.xml'
-            & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
-            $FullExit = $LASTEXITCODE
-            Publish-ReviewTest 'FULL' $FullXml $FullExit
-            if ($FullExit -ne 0) { throw 'FULL REGRESSION FAILED' }
-            # The Studio test directory does not collect Gateway-local unittest
-            # modules. Reuse its existing interpreter; never install or start
-            # the production service. The offline HF10 tests use ephemeral ports.
-            $GatewayPolicyTest = Join-Path $GptRoot 'test_fix01d1_chat_policy.py'
-            if ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf)) {
-                Write-Host '===== GPT2API OFFLINE REGRESSION / CHAT ONLY =====' -ForegroundColor Cyan
-                $GatewayPy = Join-Path $GptRoot '.venv\Scripts\python.exe'
-                if (!(Test-Path -LiteralPath $GatewayPy -PathType Leaf)) { throw 'EXISTING GPT2API TEST ENVIRONMENT REQUIRED; no automatic setup.' }
-                $GatewayLocal = Join-Path $TestHome 'gateway-localappdata'
-                New-Item -ItemType Directory -Path $GatewayLocal -Force | Out-Null
-                $OldGatewayLocal = [Environment]::GetEnvironmentVariable('LOCALAPPDATA','Process')
-                $OldNoProxy = [Environment]::GetEnvironmentVariable('NO_PROXY','Process')
-                Push-Location $GptRoot
-                try {
-                    [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$GatewayLocal,'Process')
-                    [Environment]::SetEnvironmentVariable('NO_PROXY','localhost,127.0.0.1','Process')
-                    & $GatewayPy -c "import sys,struct,jwt; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8"
-                    if ($LASTEXITCODE -ne 0) { throw 'GPT2API OFFLINE TEST PREFLIGHT FAILED' }
-                    & $GatewayPy -m unittest -v test_gateway_hf10 test_hf16_fix01_stream test_fix01d1_chat_policy
-                    if ($LASTEXITCODE -ne 0) { throw 'GPT2API OFFLINE REGRESSION FAILED' }
-                    Write-Host 'GPT2API OFFLINE REGRESSION PASS; existing service unchanged.'
-                } finally {
-                    [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$OldGatewayLocal,'Process')
-                    [Environment]::SetEnvironmentVariable('NO_PROXY',$OldNoProxy,'Process')
-                    Pop-Location
-                }
-            }
-        } finally {
-            foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
-        }
+        Invoke-OfflineChecks -TestRoot $Root
         Write-Host '===== EXISTING KEY SOURCE / PATH CHECK =====' -ForegroundColor Cyan
         if (!$ActivateDStorage) {
             foreach ($h in $Heads) {
