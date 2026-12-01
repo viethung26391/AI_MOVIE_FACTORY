@@ -606,13 +606,21 @@ class Studio(QMainWindow):
         self.input_source=QComboBox()
         for title,key in [('Ý tưởng','IDEA'),('Truyện / tiểu thuyết','STORY'),('Kịch bản','SCRIPT')]:self.input_source.addItem(title,key)
         f.addRow('Nguồn nội dung',self.input_source)
-        import_doc=QPushButton('Nhập TXT / MD / DOCX / PDF văn bản')
+        import_doc=QPushButton('Nhập một hoặc nhiều tài liệu TXT / MD / DOCX / PDF')
         def load_doc():
-            from .hf16_fix01l_input import read_document
+            from .hf16_fix01l_input import read_documents
             from PySide6.QtWidgets import QFileDialog
-            path,_=QFileDialog.getOpenFileName(self,'Chọn tài liệu','','Documents (*.txt *.md *.docx *.pdf)')
-            if path:self.project_idea.setPlainText(read_document(path))
+            paths,_=QFileDialog.getOpenFileNames(self,'Chọn tài liệu (thứ tự tên chương)','','Documents (*.txt *.md *.docx *.pdf)')
+            if not paths:return
+            text=read_documents(paths)
+            if self.project_idea.toPlainText().strip() and not self.confirm('Thay nội dung đang nhập bằng tài liệu đã chọn? Dự án đã lưu không thay đổi.'):return
+            self.project_idea.setPlainText(text)
         import_doc.clicked.connect(lambda:self.safe(load_doc));f.addRow(import_doc)
+        f.addRow(label('Nhiều file được xếp theo tên chương, xem/sửa lại thứ tự trong ô nội dung. Tổng tối đa 200.000 ký tự; chưa tự chia truyện dài.'))
+        from .hf16_genres import choices
+        self.project_genre=QComboBox()
+        for title,key in choices():self.project_genre.addItem(title,key)
+        f.addRow('Thể loại nội dung',self.project_genre)
         self.project_mode=combo(MUSES);self.project_mode.setCurrentText('ANIMATED_REELS')
         self.project_style=combo(VISUAL_STYLES)
         self.project_style.setEditable(True)
@@ -628,14 +636,14 @@ class Studio(QMainWindow):
         self.project_aspect=combo(['9:16','16:9','1:1','2.39:1'])
         self.project_ep=QSpinBox();self.project_ep.setRange(1,1000);self.project_ep.setValue(1)
         self.project_dur=QSpinBox();self.project_dur.setRange(10,20000);self.project_dur.setValue(60);self.project_dur.setSuffix(' giây/tập')
-        for name,widget in [('Tên phim',self.project_title),('Ý tưởng',self.project_idea),('Chế độ sản xuất',self.project_mode),
+        for name,widget in [('Tên phim',self.project_title),('Nội dung nguồn',self.project_idea),('Sản phẩm phim / video',self.project_mode),
                             ('Phong cách',self.project_style),('Ngôn ngữ thoại',self.project_lang),('Chế độ thoại',self.dialogue_mode),('Phụ đề',self.project_sub),
                             ('Tỷ lệ khung hình',self.project_aspect),('Số tập',self.project_ep),('Thời lượng mỗi tập',self.project_dur)]:f.addRow(name,widget)
         group=QGroupBox('01  •  Ý TƯỞNG & ĐỊNH DẠNG PHIM');group.setLayout(f);v.addWidget(group)
-        self.hf12_buffer=QSpinBox();self.hf12_buffer.setRange(0,100);self.hf12_buffer.setValue(33);self.hf12_buffer.setSuffix(' %');self.hf12_duration=label('');f.addRow('Dự phòng quay nguồn (33 = 33⅓%)',self.hf12_buffer);f.addRow('Kế hoạch thời lượng',self.hf12_duration)
+        self.hf12_buffer=QSpinBox();self.hf12_buffer.setRange(0,100);self.hf12_buffer.setValue(33);self.hf12_buffer.setSuffix(' %');self.hf12_duration=label('');f.addRow('Dự phòng quay nguồn — chỉ luồng cũ',self.hf12_buffer);f.addRow('Thời lượng dự kiến',self.hf12_duration)
         def buffer_preview(*_):
             from .hf12_director import duration_plan
-            d=duration_plan(self.project_dur.value(),100/3 if self.hf12_buffer.value()==33 else self.hf12_buffer.value());self.hf12_duration.setText(f"Thành phẩm {d['target_seconds']}s · nguồn {d['source_seconds']}s · dư {d['reserve_seconds']}s")
+            d=duration_plan(self.project_dur.value(),100/3 if self.hf12_buffer.value()==33 else self.hf12_buffer.value());self.hf12_duration.setText(f"CP07 Smart: mục tiêu {d['target_seconds']}s, AI quyết định nguồn. Luồng cũ: nguồn dự kiến {d['source_seconds']}s, dư {d['reserve_seconds']}s.")
         self.project_dur.valueChanged.connect(buffer_preview);self.hf12_buffer.valueChanged.connect(buffer_preview);buffer_preview()
         self.director_options=QGroupBox('02  •  ĐẠO DIỄN NÂNG CAO (tùy chọn)');self.director_options.setCheckable(True);self.director_options.setChecked(False);df=QFormLayout(self.director_options)
         self.director_emotion=QComboBox();self.director_emotion.addItems(['AUTO','Cảm động','Hồi hộp','Kịch tính','Hài hước','Bí ẩn','Truyền cảm hứng']);df.addRow('Cảm xúc',self.director_emotion)
@@ -676,6 +684,8 @@ class Studio(QMainWindow):
         if not idea:raise ValueError('Nhập ý tưởng phim trước')
         from .hf16_fix01l_input import project_input
         idea=project_input(self.input_source.currentData(),idea)
+        from .hf16_genres import annotate
+        idea=annotate(idea,self.project_genre.currentData())
         title=self.project_title.text().strip() or 'Phim mới '+uuid.uuid4().hex[:6].upper()
         if self.director_options.isChecked():
             idea+='\n\nĐỊNH HƯỚNG ĐẠO DIỄN: '+self.director_emotion.currentText()+'; kết thúc: '+self.director_ending.currentText()+'; sáng tạo: '+self.director_freedom.currentText()+'; '+self.director_extra.toPlainText().strip()
