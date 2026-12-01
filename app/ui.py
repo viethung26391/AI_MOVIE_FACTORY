@@ -1462,10 +1462,12 @@ class Studio(QMainWindow):
         path=choose_file(self,'Chọn CSV slot Muse + HTTP proxy (chứa mật khẩu)','CSV (*.csv)')
         if not path:return
         rows=read_login_slots_csv(path,len(self.store.login_profiles()))
+        from .ui_hybrid import enabled as hybrid_enabled, login_import_preview
+        preview=login_import_preview(rows,[p['label'] for p in self.store.login_profiles()]) if hybrid_enabled() else ''
         if not self.confirm('Import '+str(len(rows))+' tài khoản Muse trước đăng nhập?\n'
                             'CSV chứa mật khẩu proxy dạng rõ. Mật khẩu sẽ chuyển sang '
                             'Windows Credential Manager; cần tự xóa CSV nguồn sau nhập.\n'
-                            'Không nhập vào ZIP ChatGPT. Tiếp tục?'):
+                            'Không nhập vào ZIP ChatGPT. Tiếp tục?'+preview):
             return
         saved=[]
         try:
@@ -1813,9 +1815,11 @@ class Studio(QMainWindow):
         account_ids=[self.proxy_accounts.item(i,0).text() for i in range(self.proxy_accounts.rowCount())
                      if self.proxy_accounts.item(i,0)]
         batch=read_proxy_csv(path,account_ids)
+        from .ui_hybrid import enabled as hybrid_enabled, proxy_import_preview
+        preview=proxy_import_preview(batch) if hybrid_enabled() else ''
         if not self.confirm('Sắp TEST và LƯU proxy cho '+str(len(batch))+' Muse từ CSV có thể chứa mật khẩu. '
                             'Chỉ tài khoản có proxy reachable mới được lưu. Không có retry mù quáng. '
-                            'Bạn phải tự bảo vệ/xóa CSV sau khi dùng; không đưa lên ChatGPT. Tiếp tục?'):
+                            'Bạn phải tự bảo vệ/xóa CSV sau khi dùng; không đưa lên ChatGPT. Tiếp tục?'+preview):
             return
         client=self.muse_client()
         def work():
