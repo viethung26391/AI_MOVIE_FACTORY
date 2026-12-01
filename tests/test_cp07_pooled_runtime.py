@@ -1,6 +1,7 @@
 """Production RuntimeEndpoints with actual DPAPI, compiler and fake HTTP."""
 import os
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 from app.cp07_pool_config import PoolConfiguration
 from app.cp07_runtime import RuntimeEndpoints
 from app.cp07_production_policy import normalize

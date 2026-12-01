@@ -1,5 +1,6 @@
 """Offline adapter bridge contract, policy isolation and media rejection."""
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 from app.cp07_endpoint_bridge import gateway_endpoint, direct_endpoint
 from app.cp07_unified_router import UnifiedTextRouter, RouteError, plan_route
 from app.ai_provider_adapters import ClaudeTextAdapter, GeminiTextAdapter, AdapterError

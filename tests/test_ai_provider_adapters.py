@@ -1,4 +1,5 @@
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 from app.ai_provider_adapters import ClaudeTextAdapter,ClaudeHttpTransport,GeminiTextAdapter,AdapterError
 
 

@@ -2,6 +2,7 @@
 import os
 from types import SimpleNamespace
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 from PySide6.QtWidgets import QApplication,QWidget,QDialog,QComboBox,QLineEdit
 from app import cp07_studio_ui as ui
 from app.storage import Store

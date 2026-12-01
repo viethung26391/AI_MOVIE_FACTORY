@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 import requests
 from app.cp07_pool_endpoint import PoolEndpoint,actual_usage
 from app.cp07_api_pool import DirectApiPool

@@ -1,5 +1,6 @@
 """Structured HTTP error policy and real SQLite lease retry; no network."""
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 import requests
 from app.cp07_api_rejection import classify,ApiRejection
 from app.cp07_api_pool import DirectApiPool

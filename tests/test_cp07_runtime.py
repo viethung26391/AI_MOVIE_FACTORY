@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 from app import hf16_rules,gpt_gateway_link as link
 from app.hf15_auto import GPTTransport
 from app.hf16_ai_router import MuseText,MULTI_MODES,production_allowlist

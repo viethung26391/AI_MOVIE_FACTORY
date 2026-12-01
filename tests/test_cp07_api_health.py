@@ -1,6 +1,7 @@
 """Real Windows DPAPI/SQLite with mocked direct HTTP; no network."""
 import os
 import pytest
+from fixture_legacy_direct import legacy_fake_direct
 import requests
 from app.cp07_api_health import check_connection
 from app.cp07_api_pool import PROBE_PROJECT
