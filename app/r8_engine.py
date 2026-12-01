@@ -125,12 +125,15 @@ class Engine:
         self.direction_gpt=direction_gpt;self.direction_cache={};self.direction_errors={};self.direction_contexts={};self.shot_ids=None if shot_ids is None else list(shot_ids);self.smart=mode=='film' and direction_gpt is not None
         if self.shot_ids is not None and not self.smart:raise ValueError('Shot scope requires HF16 direction and film mode')
         self.store=store;self.home=Path(home);self.pid=pid;self.ep=ep;self.mode=mode;self.client=client;self.model=model;self.capacity=max(1,int(capacity));self.stop=stop or threading.Event();self.notify=notify or (lambda x:None);self.allow_refs=allow_refs;self.regen_owner=regen_owner
-        self.path=checkpoint(home,pid) if mode!='export' else Path(home)/'r8'/pid/'export_run.json';old=read_json(self.path)
+        self.path=checkpoint(home,pid) if mode!='export' else Path(home)/'r8'/pid/'export_run.json'
+        from .hf16_cp07_recovery import load_resume_checkpoint
+        old=load_resume_checkpoint(self.path,pid,ep,mode,self.shot_ids) if resume else read_json(self.path)
         same=resume and old.get('project_id')==pid and old.get('episode')==ep and old.get('mode')==mode and old.get('shot_ids')==self.shot_ids
         self.refresh_ids=set(old.get('refresh_ids',[])) if same else ({sid for sid in self.shot_ids if store.shot(pid,sid)['status']=='QC_PASS'} if self.shot_ids is not None and refresh_qc else set())
         self.refresh_qc=bool(self.refresh_ids);self.refreshed_qc=set()
         self.run_id=uuid.uuid4().hex;self.last_event=None;self.state={'run_id':self.run_id,'project_id':pid,'episode':ep,'mode':mode,'status':'RUNNING','message':'Chuẩn bị','paid_submits':0,'budget':int(budget),'regen_owner':regen_owner,'errors':[],'shot_ids':self.shot_ids,'refresh_qc':self.refresh_qc,'refresh_ids':sorted(self.refresh_ids)}
-        if resume and old.get('project_id')==pid and old.get('episode')==ep and old.get('mode')==mode and old.get('shot_ids')==self.shot_ids:
+        if same:
+            self.state['resumed_from_run_id']=old['run_id']
             self.state.update({k:old[k] for k in ('paid_submits','budget','regen_owner','new_qc_ids','scoped_post_route','recovered_post_ids') if k in old});self.state['budget']=max(int(budget),int(self.state['budget']));self.regen_owner=self.state['regen_owner']
         from .hf16_cp07_recovery import pending_post, classify_route
         # Revalidate persisted CP07 routes against the current source identity before resuming.
@@ -145,14 +148,10 @@ class Engine:
                     else:self.state.setdefault('errors',[]).append(sid+' — CP07 route '+verdict['status']+': '+verdict['reason'])
                 except (KeyError,TypeError,ValueError):self.state.setdefault('errors',[]).append(sid+' — CP07 route identity unavailable; resume blocked')
             self.state['scoped_post_route']=valid_routes
-        from .hf16_cp07_recovery import pending_post
+        from .hf16_cp07_recovery import merge_pending_post
         matching=old.get('project_id')==pid and old.get('episode')==ep and old.get('mode')==mode and old.get('shot_ids')==self.shot_ids
         if matching and mode=='film':
-            recover=pending_post(old,store.shots(pid),lambda sh:dialogue_r7.sha256(sh['prompt'].encode()))
-            if recover:
-                self.state['new_qc_ids']=sorted(set(self.state.get('new_qc_ids',[]))|set(recover))
-                self.state['recovered_post_ids']=recover
-                self.state['scoped_post_route']={sid:dict(old['scoped_post_route'][sid],media_hash=store.shot(pid,sid)['media_hash']) for sid in recover}
+            merge_pending_post(self.state,old,store.shots(pid),lambda sh:dialogue_r7.sha256(sh['prompt'].encode()),validated_only=bool(resume))
         self.batch_regen=isinstance(self.regen_owner,list);self.regen_targets=set(self.regen_owner) if self.batch_regen else set()
         self.auto_draft=bool(auto_draft);self.max_attempts=max(1,min(30,int(max_attempts)));self.factory_scope=bool(factory_scope)
         self.professional=professional;self.parallel=parallel;self.asr_worker=ASRWorker() if parallel else None;self.local_attempts={};self.qc_rechecks=set();self.executor=ThreadPoolExecutor(max_workers=min(self.capacity,20),thread_name_prefix="MuseSubmit") if parallel else None;self.inflight={};self.configured_capacity=self.capacity;self.pool_checked=-1e20;self.pool_count=None;self.wait_limit=wait_limit;self.subtitle_retries=set();self.poll_at={};self.failures={};self.retry_after={};self.local_errors={};self.media_reviewed=set();self.idle_since=time.monotonic();self.initial_revision=store.project(pid)['revision'];self.state['paid_submits']=self.project_submits()

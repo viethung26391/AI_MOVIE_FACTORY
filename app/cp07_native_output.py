@@ -221,7 +221,7 @@ class NativeMuseJSON:
             return ok
         def only_id(*_):raise RouteError('NATIVE_TASK_ID_REQUIRED')
         return TextEndpoint('MUSE',connection_id,model_id,check,only_id,run_with_id=self.run,
-                            recover_with_id=self.recover)
+                            recover_with_id=self.recover,recover_result_with_id=self.recover_result)
     def request_for(self,task_id,task,context,instruction):
         return make_request(self.pid,task_id,task,context,instruction)
     def contract_for(self,task,identity):
@@ -234,7 +234,13 @@ class NativeMuseJSON:
     def recover(self,task_id,task,context,instruction):
         # Cannot create a new claim or submit a new job through recovery.
         return self.run(task_id,task,context,instruction,resume_only=True)
-    def run(self,task_id,task,context,instruction,*,clock=time.monotonic,sleep=time.sleep,resume_only=False):
+    def recover_result(self,task_id,task,context,instruction):
+        # A durable router result hash means the original task already returned
+        # a result. Only one authenticated GET of that completed job is allowed.
+        return self.run(task_id,task,context,instruction,resume_only=True,completed_only=True)
+
+    def run(self,task_id,task,context,instruction,*,clock=time.monotonic,sleep=time.sleep,resume_only=False,completed_only=False):
+        if completed_only and not resume_only:raise RouteError('NATIVE_COMPLETED_ONLY_REQUIRES_CLAIM')
         task_id=require_id(task_id)
         if self.root.resolve()!=self.root.absolute():raise RouteError('NATIVE_SCOPE')
         self.root.mkdir(parents=True,exist_ok=True)
@@ -292,6 +298,8 @@ class NativeMuseJSON:
                 r=self.client._request('GET','/v1/hf16/text/jobs/'+req['id'],timeout=15)
                 verify_identity(req,r)
                 state=r.get('state')
+                if completed_only and (state!='COMPLETED' or r.get('cleanup_pending') is not False):
+                    raise RouteError('NATIVE_COMPLETED_RESULT_UNAVAILABLE_NO_RESEND')
                 status={k:r.get(k) for k in ('id','prompt_sha256','state','stage','account_id','native_error','response_source','output_sha256',
                     'error','attempt','send_boundary','safe_retry','cleanup_pending','updated_at')}
                 observation_summary=native_review_summary(req,r)

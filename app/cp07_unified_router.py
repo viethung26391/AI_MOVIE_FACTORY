@@ -90,6 +90,8 @@ class TextEndpoint:
     recover_with_id: Callable[[str, str, dict, str], dict] | None = None
     # Actual provider admission policy, before readiness/reservation/send claim.
     blocked_reason: Callable[[dict], str | None] | None = None
+    # Exact completed-result recovery ONLY. No fresh submit or pre-send retry.
+    recover_result_with_id: Callable[[str, str, dict, str], dict] | None = None
 
 
 def commit_received(receipt,result_path,record,value,*,reconciled_from=None):
@@ -117,8 +119,8 @@ def commit_received(receipt,result_path,record,value,*,reconciled_from=None):
     return completed
 
 
-def recover_received(receipt,result_path,record,task_id,plan):
-    """Disk-only completion of an interrupted local commit, never an AI send."""
+def pending_binding(record,task_id,plan):
+    """Validate the durable pending result's original identity and policy."""
     state=record.get('state')
     checksum=record.get('pending_result_sha256')
     if (record.get('schema')!='CP07_UNIFIED_TEXT_V1'
@@ -133,6 +135,13 @@ def recover_received(receipt,result_path,record,task_id,plan):
     model=record.get('model_id')
     if not isinstance(model,str) or not 0<len(model)<=200:
         raise RouteError('PENDING_RESULT_MODEL_INVALID_NO_RESEND')
+    return checksum
+
+
+def recover_received(receipt,result_path,record,task_id,plan):
+    """Disk-only completion of an interrupted local commit, never an AI send."""
+    checksum=pending_binding(record,task_id,plan)
+    state=record['state']
     if result_path.is_symlink() or not result_path.is_file():
         raise RouteError('PENDING_RESULT_MISSING_NO_RESEND')
     try:
@@ -185,13 +194,31 @@ class UnifiedTextRouter:
         result_path = self.root / (task_id + '.result.json')
         with FileLock(str(receipt)+'.lock', timeout=0):
             if preflight is not None:preflight()
+            if receipt.is_symlink() or result_path.is_symlink():raise RouteError('TASK_RECEIPT_LINK_NO_RESEND')
             prior = link.load(receipt) if receipt.exists() else None
             if prior is not None:
                 if prior.get('identity') != identity:
                     raise RouteError('TASK_ID_PAYLOAD_MISMATCH')
                 state = prior.get('state')
                 if 'pending_result_sha256' in prior:
-                    value,completed=recover_received(receipt,result_path,prior,task_id,plan)
+                    checksum=pending_binding(prior,task_id,plan)
+                    if not result_path.exists() and not result_path.is_symlink():
+                        # A crash between durable hash and result file is
+                        # recoverable only through the exact original Native
+                        # endpoint's completed-result GET contract. Never use
+                        # the more permissive pre-send recovery callback here.
+                        ep=self.endpoints.get('MUSE') if prior.get('provider')=='MUSE' else None
+                        if (ep is None or ep.recover_result_with_id is None
+                            or ep.connection_id!=prior['connection_id']
+                            or ep.model_id!=prior['model_id']):
+                            raise RouteError('PENDING_RESULT_MISSING_NO_RESEND')
+                        if preflight is not None:preflight()
+                        value=ep.recover_result_with_id(task_id,plan['task'],context,instruction)
+                        if not isinstance(value,dict) or digest(value)!=checksum:
+                            raise RouteError('PENDING_RESULT_HASH_MISMATCH_NO_RESEND')
+                        completed=commit_received(receipt,result_path,prior,value,reconciled_from=state)
+                    else:
+                        value,completed=recover_received(receipt,result_path,prior,task_id,plan)
                     from .cp07_output_collector import publish_safe
                     publish_safe(self.root,self.project_id,task_id,completed)
                     return value

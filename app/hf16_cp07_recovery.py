@@ -1,5 +1,6 @@
 """Bounded local atomic commit recovery; no provider requests."""
-import os,time,errno
+import os,time,errno,json
+from pathlib import Path
 
 def transient_access(exc):
     return isinstance(exc,OSError) and (getattr(exc,'winerror',None) in (5,32,33) or (os.name=='nt' and exc.errno in (errno.EACCES,errno.EPERM)))
@@ -12,6 +13,54 @@ def replace_file(src,dst):
         except OSError as exc:
             if delay is None or not transient_access(exc):raise
             time.sleep(delay)
+
+def load_resume_checkpoint(path,pid,episode,mode,shot_ids):
+    """Explicit resume is never an implicit fresh production run."""
+    p=Path(path)
+    if p.is_symlink() or p.resolve()!=p.absolute() or not p.is_file():
+        raise ValueError('CHECKPOINT_MISSING_OR_UNSAFE_NO_RESUME')
+    try:
+        with p.open('r',encoding='utf-8') as f:old=json.load(f)
+    except (OSError,ValueError,UnicodeError) as ex:
+        raise ValueError('CHECKPOINT_UNREADABLE_NO_RESUME') from ex
+    if (not isinstance(old,dict) or old.get('project_id')!=pid
+        or old.get('episode')!=episode or old.get('mode')!=mode
+        or old.get('shot_ids')!=shot_ids or not isinstance(old.get('run_id'),str)
+        or not old['run_id']):
+        raise ValueError('CHECKPOINT_SCOPE_MISMATCH_NO_RESUME')
+    for field in ('scoped_post_route',):
+        if field in old and not isinstance(old[field],dict):
+            raise ValueError('CHECKPOINT_INVALID_NO_RESUME')
+    for field in ('new_qc_ids','recovered_post_ids','refresh_ids'):
+        if field in old and (not isinstance(old[field],list)
+            or any(not isinstance(x,str) for x in old[field])):
+            raise ValueError('CHECKPOINT_INVALID_NO_RESUME')
+    for field in ('budget','paid_submits'):
+        if field in old and (type(old[field]) is not int or old[field]<0):
+            raise ValueError('CHECKPOINT_INVALID_NO_RESUME')
+    return old
+
+
+def merge_pending_post(state,old,shots,prompt_hash_for,*,validated_only=False):
+    """Restore pending post work without erasing independent completed routes.
+
+    On explicit resume, only routes already validated against current source
+    identity may be selected. Never turn an invalid route into a new request.
+    Existing historical non-resume path is retained for compatible old runs.
+    """
+    routes=state.setdefault('scoped_post_route',{})
+    pending=pending_post(old,shots,prompt_hash_for)
+    if validated_only:
+        pending=[sid for sid in pending if sid in routes]
+    if not pending:
+        return []
+    by_id={sh['id']:sh for sh in shots}
+    state['new_qc_ids']=sorted(set(state.get('new_qc_ids',[]))|set(pending))
+    state['recovered_post_ids']=pending
+    for sid in pending:
+        routes[sid]=dict(old['scoped_post_route'][sid],media_hash=by_id[sid]['media_hash'])
+    return pending
+
 
 def pending_post(old,shots,prompt_hash_for=None):
     last=old.get('last_qc') or {};result=[]
@@ -31,7 +80,7 @@ def ready_prefix(shots,errors,pending):
     return result
 
 
-RECOVERABLE_ROUTE_STATES={'REQUESTED','EDITOR_RUNNING','EDITOR_RESULT_WRITTEN','SMART_POST_NOTE','SMART_POST_EDL_READY'}
+RECOVERABLE_ROUTE_STATES={'REQUESTED','LOCAL_RETRY_REQUIRED','EDITOR_RUNNING','EDITOR_RESULT_WRITTEN','SMART_POST_NOTE','SMART_POST_EDL_READY'}
 COMPLETED_ROUTE_STATES={'EDITOR_RESULT_WRITTEN','SMART_POST_NOTE','SMART_POST_EDL_READY'}
 
 
