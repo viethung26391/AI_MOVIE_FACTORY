@@ -745,7 +745,8 @@ class Engine:
             except Exception as ex:warnings.append('Phụ đề '+lang+': '+clean_progress_detail(ex)[:200])
         return subs,warnings
     def render_episode(self,ep,scenes):
-        p=self.store.project(self.pid);root=self.home/'media'/self.pid/'episodes';root.mkdir(parents=True,exist_ok=True)
+        from .workspace_paths import episode_output_folder
+        p=self.store.project(self.pid);root=episode_output_folder(self.home,self.pid);root.mkdir(parents=True,exist_ok=True)
         dest=root/(ep+'_R8_'+uuid.uuid4().hex[:12]+'.mp4');sig=episode_signature(self.store,self.pid,ep)
         self.activity('RENDER_EPISODE',ep)
         durations=[];self.local_retry(ep,lambda:concat_scenes([s['scene_video'] for s in scenes],dest,p['aspect'],progress=self.progress('RENDER_EPISODE',ep),clip_durations=durations))
