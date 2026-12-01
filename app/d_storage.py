@@ -171,6 +171,8 @@ def check_output(path):
     """For native media and explicit export targets."""
     if _GUARD is not None:
         _GUARD.check(path)
+    elif os.environ.get("HUNGPV_D_STORAGE_ROOT") and os.environ.get("HUNGPV_WORKSPACE_LAYOUT_ACTIVE") == "1":
+        require_inside(path, os.environ["HUNGPV_D_STORAGE_ROOT"])
     return path
 
 def configure_d_storage(source_root, policy, *, install_guard=True):
