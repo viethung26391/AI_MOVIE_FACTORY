@@ -484,7 +484,14 @@ class Creative(QWidget):
             if st.r8.busy() or st.workers or st.gpt_panel.inflight:raise ValueError('Đang có tác vụ khác')
             if not self.idea.toPlainText().strip():raise ValueError('Nhập ý tưởng phim')
             from .hf16_genres import annotate
-            st.project_title.setText(self.name.text());st.project_idea.setPlainText(annotate(self.idea.toPlainText(),self.genre.currentData()));st.director_options.setChecked(bool(self.extra.toPlainText().strip()));st.director_emotion.setCurrentIndex(0);st.director_ending.setCurrentIndex(0);st.director_freedom.setCurrentIndex(0);st.director_extra.setPlainText(self.extra.toPlainText())
+            source=getattr(self,'hybrid_source',None)
+            if source is not None:
+                idx=st.input_source.findData(source.currentData())
+                if idx<0:raise ValueError('Nguồn chưa được engine hỗ trợ')
+                st.input_source.setCurrentIndex(idx)
+            content=self.idea.toPlainText()
+            if source is None or source.currentData()=='IDEA':content=annotate(content,self.genre.currentData())
+            st.project_title.setText(self.name.text());st.project_idea.setPlainText(content);st.director_options.setChecked(bool(self.extra.toPlainText().strip()));st.director_emotion.setCurrentIndex(0);st.director_ending.setCurrentIndex(0);st.director_freedom.setCurrentIndex(0);st.director_extra.setPlainText(self.extra.toPlainText())
             for attr,cb in self.fields.items():
                 src=getattr(st,attr)
                 if src.isEditable():src.setCurrentText(cb.currentText())
@@ -498,7 +505,7 @@ class Shell(QWidget):
         nav=QFrame();nav.setObjectName('hf13Nav');nav.setFixedWidth(222);n=QVBoxLayout(nav);n.setContentsMargins(14,18,14,14);n.setSpacing(6);n.addWidget(label('◈  MOVIE FACTORY','hf13Title'));n.addWidget(label('V1 / CP07 MEGA06 FIX02C','hf13Muted'));n.addSpacing(12);h.addWidget(nav)
         area=QWidget();a=QVBoxLayout(area);a.setContentsMargins(0,0,0,0);h.addWidget(area,1);bar=QHBoxLayout();a.addLayout(bar);self.current=label('Chưa chọn dự án','hf13Section');bar.addWidget(self.current,1);self.mode_button=button(bar,'AI DỰ ÁN',lambda:st.safe(self.choose_ai),True);self.stop_button=button(bar,'Dừng sản xuất',lambda:st.safe(st.r8.pause));button(bar,'Cài đặt',lambda:self.go(10));self.stack=QStackedWidget();a.addWidget(self.stack,1)
         dash,v=scroll_page();heading(v,'Production Command Center','STUDIO OVERVIEW  /  Dự án · Tiến độ · AI engines');r=QHBoxLayout();v.addLayout(r);self.metrics=[]
-        for s in ('DỰ ÁN','SCENE HIỆN TẠI','SHOT ĐẠT QC','VIDEO ĐÃ TẢI'):
+        for s in ('TỔNG DỰ ÁN','SCENE · DỰ ÁN CHỌN','QC · DỰ ÁN CHỌN','VIDEO · DỰ ÁN CHỌN'):
             x=panel(r,s);w=label('—','hf13Metric');x.addWidget(w);self.metrics.append(w)
         r=QHBoxLayout();v.addLayout(r);x=panel(r,'DỰ ÁN ĐANG LÀM');self.hero=QLabel('Chưa có ảnh dự án');self.hero.setObjectName('mediaPreview');self.hero.setMinimumHeight(170);self.hero.setAlignment(Qt.AlignCenter);x.addWidget(self.hero);self.project=label('Chưa chọn','hf13Title');x.addWidget(self.project);self.detail=label('');x.addWidget(self.detail);self.progress=QProgressBar();x.addWidget(self.progress);button(x,'Mở sản xuất',lambda:self.go(2),True)
         x=panel(r,'LIVE SYSTEM');self.health=label('Chờ trạng thái Gateway');x.addWidget(self.health);self.pipeline=label('Chưa có dữ liệu');x.addWidget(self.pipeline);button(x,'Live Monitor',lambda:self.go(11));x.addStretch()
@@ -545,6 +552,8 @@ class Shell(QWidget):
             b=button(n,s,lambda _,t=t:self.go(t));b.setIcon(self.style().standardIcon(ic));b.setCheckable(True);b.setObjectName('hf13NavButton');self.buttons.append((b,t))
         n.addStretch();self.nav_status=label('GPT / Muse · Chờ kiểm tra','hf13Muted');n.addWidget(self.nav_status);n.addWidget(self.multi_ai.summary);n.addWidget(self.gateway_live.summary);n.addWidget(self.direct_live.summary);self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(2500);tabs.currentChanged.connect(self.tab_changed);self.go(-1)
         self.restyle_existing()
+        from .ui_hybrid import enabled as hybrid_enabled, install as install_hybrid
+        if hybrid_enabled():install_hybrid(self)
     def restyle_existing(self):
         ws=self.st.r8;ws.owners.setViewMode(QListWidget.IconMode);ws.owners.setResizeMode(QListWidget.Adjust);ws.owners.setMovement(QListWidget.Static);ws.owners.setIconSize(QSize(112,100));ws.owners.setGridSize(QSize(165,145));ws.owners.setWordWrap(True)
         ws.jobs_live.setMaximumHeight(76);ws.canvas.setMinimumHeight(320)
@@ -639,6 +648,7 @@ class Shell(QWidget):
             self.signature=key;self.library.clear()
             for x in projects:
                 item=QListWidgetItem(thumb(self.poster_path(x['id']),QSize(180,100)),x['title']+'\n'+str(x['target_sec'])+'s · '+x['aspect']);item.setData(Qt.UserRole,x['id']);self.library.addItem(item)
+            if hasattr(self,'hybrid_filter_projects'):self.hybrid_filter_projects()
             poster=self.poster_path(pid) if p else '';self.hero.clear()
             if poster:self.hero.setPixmap(thumb(poster,QSize(420,180)).pixmap(420,180))
             else:self.hero.setText('Chưa có ảnh Master được duyệt')
