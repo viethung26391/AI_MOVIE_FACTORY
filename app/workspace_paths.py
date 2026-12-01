@@ -43,11 +43,14 @@ def read_layout(source_root):
     if not same_path(d["source_root"], source_root):
         raise ValueError("WORKSPACE_SOURCE_MISMATCH")
     root = Path(source_root).absolute().parent
-    for name in ("ORIGINAL", "LIVE_FILM"):
+    from .d_storage import read_policy
+    strict = read_policy(source_root)
+    names = ("LIVE_FILM",) if strict is not None else ("ORIGINAL", "LIVE_FILM")
+    for name in names:
         item = d["profiles"].get(name)
         if item is None:
-            if name == "ORIGINAL":
-                raise ValueError("ORIGINAL_WORKSPACE_REQUIRED")
+            if name == "ORIGINAL" or strict is not None:
+                raise ValueError("ACTIVE_WORKSPACE_REQUIRED")
             continue
         if not same_path(item["legacy"], root / "02. DATA" / name):
             raise ValueError("WORKSPACE_DATA_ALIAS_MISMATCH")
@@ -67,6 +70,19 @@ def configure_launch(source_root):
         return
     d = read_layout(source_root)
     if d is None:
+        return
+    from .d_storage import read_policy, configure_d_storage
+    strict = read_policy(source_root)
+    if strict is not None:
+        # Existing gateway homes remain authoritative. Do not accept a stale
+        # Control Center path override to a different gateway/account store.
+        for key, name in (("HUNGPV_GPT_GATEWAY_ROOT", "gpt_source"),
+                          ("HUNGPV_MUSE_GATEWAY_HOME", "muse_home"),
+                          ("HUNGPV_MUSE_KEY_SOURCE_HOME", "muse_home")):
+            os.environ[key] = d[name]
+        if not same_path(strict["muse_home"], d["muse_home"]):
+            raise ValueError("D_STORAGE_GATEWAY_HOME_MISMATCH")
+        configure_d_storage(source_root, strict)
         return
     home = os.environ.get("HUNGPV_MOVIE_HOME")
     if home and not any(same_path(home, item["legacy"]) for item in d["profiles"].values()):
@@ -101,9 +117,14 @@ def _routed_output(home, pid, kind):
         if legacy.is_junction() and not same_path(legacy, target):
             raise ValueError("FILM_OUTPUT_ALIAS_MISMATCH")
         # Never move a preexisting directory while production is running.
+        from .d_storage import check_output
+        check_output(legacy)
         return legacy
     if target.is_symlink() or target.is_junction() or target.parent.is_symlink() or target.parent.is_junction():
         raise ValueError("UNEXPECTED_OUTPUT_REPARSE")
+    from .d_storage import check_output
+    check_output(target)
+    check_output(legacy)
     target.mkdir(parents=True, exist_ok=True)
     if any(target.iterdir()):
         raise ValueError("UNBOUND_FILM_OUTPUT_REVIEW_REQUIRED")
