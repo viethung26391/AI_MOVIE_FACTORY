@@ -140,3 +140,53 @@ def scope_sheets(store,pid,plan,scenes,sheets):
         covered.update(x['slot_id'] for x in full)
         required.update(x['slot_id'] for x in required_sheets(store,pid,plan,sc,ss))
     return [s for s in sheets if s['slot_id'] not in covered or s['slot_id'] in required]
+
+
+def targeted_required_ids(result,slots,shot=None):
+    """Narrow supplemental requirements only using a verified AI plan.
+    Explicit dependencies and required rows without targets stay conservative.
+    The full scene gate and full plan remain unchanged.
+    """
+    if result is None:return None
+    image_ids={s['slot_id'] for s in slots if s['owner_type'] in ('storyboard','keyframe')}
+    explicit=set()
+    for s in slots:
+        spec=json.loads(s['spec'])
+        for k in ('reference_asset_keys','depends_on_asset_keys','required_locked_asset_keys'):
+            explicit.update(spec.get(k,[]))
+    if shot is not None:
+        spec=json.loads(shot.get('production_json') or '{}')
+        for k in ('native_reference_slots','native_required_slots'):explicit.update(spec.get(k,[]))
+    return {r['sheet_id'] for r in result['sheets'] if r['sheet_id'] in explicit or
+            (r['required'] and (not r['image_slots'] or image_ids.intersection(r['image_slots'])))}
+
+def targeted_slots(store,pid,plan,scene,slots,shot=None):
+    from . import pro_master
+    ids=targeted_required_ids(decision(store,pid,plan,scene),slots,shot)
+    if ids is None:return slots
+    return [s for s in slots if not pro_master.is_sheet(s) or s['slot_id'] in ids]
+
+def targeted_sheets(store,pid,plan,scene,slots,shot=None):
+    # Resolve full list against exact receipt; absent/tampered receipt = full.
+    full=required_sheets(store,pid,plan,scene,slots)
+    ids=targeted_required_ids(decision(store,pid,plan,scene),slots,shot)
+    return full if ids is None else [s for s in full if s['slot_id'] in ids]
+
+def image_ready(store,pid,plan,scene,slot):
+    """Independent image eligibility, not QC or approval. Never waive an
+    explicit dependency or a required supplemental reference for this image.
+    """
+    from . import native,asset_reuse
+    d=decision(store,pid,plan,scene)
+    if d is None or not store.gates(scene)['A']:return False
+    try:
+        _,_,scope=plan.scope(scene['episode_id'],scene['id'])
+        for root in scope:
+            if asset_reuse.is_master(root):native.resolve(store,pid,root['slot_id'])
+        spec=json.loads(slot['spec'])
+        for sid in set(spec.get('reference_asset_keys',[])+spec.get('depends_on_asset_keys',[])+spec.get('required_locked_asset_keys',[])):
+            native.resolve(store,pid,sid)
+        ids=targeted_required_ids(d,[slot])
+        for sid in ids:native.resolve(store,pid,sid)
+        return True
+    except (ValueError,RuntimeError,OSError,KeyError,TypeError):return False
