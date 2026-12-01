@@ -135,8 +135,12 @@ def recover_received(receipt,result_path,record,task_id,plan):
         raise RouteError('PENDING_RESULT_MODEL_INVALID_NO_RESEND')
     if result_path.is_symlink() or not result_path.is_file():
         raise RouteError('PENDING_RESULT_MISSING_NO_RESEND')
-    value=link.load(result_path)
-    if not isinstance(value,dict) or digest(value)!=checksum:
+    try:
+        value=link.load(result_path)
+        valid=isinstance(value,dict) and digest(value)==checksum
+    except (OSError,ValueError,TypeError,UnicodeError):
+        valid=False
+    if not valid:
         raise RouteError('PENDING_RESULT_HASH_MISMATCH_NO_RESEND')
     completed=dict(record,state='COMPLETED',result_sha256=checksum,reconciled_from=state)
     completed.pop('pending_result_sha256')

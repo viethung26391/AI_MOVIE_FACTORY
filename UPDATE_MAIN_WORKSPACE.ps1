@@ -104,20 +104,20 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
-            $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py')
+            $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py','tests/test_cp07_unified_router.py','tests/test_cp07_screenplay_collaboration.py')
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit)) { $Failures += 'REVIEW_TARGETED' }
             if ($TargetExit -ne 0) { $Failures += 'TARGETED' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 116)) { $Failures += 'TARGETED_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $TargetXml 183)) { $Failures += 'TARGETED_INCOMPLETE' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
             $FullXml = Join-Path $Run 'full-junit.xml'
             & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1439)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif ($VerifyOnly -and !(Test-CompleteJUnit $FullXml 1470)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'

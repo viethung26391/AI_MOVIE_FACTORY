@@ -189,7 +189,7 @@ def test_local_result_commit_interruption_recovers_without_endpoint(tmp_path,mon
     assert calls==[provider]
 
 
-@pytest.mark.parametrize('damage',['missing','hash','plan','refusal'])
+@pytest.mark.parametrize('damage',['missing','hash','invalid_json','plan','refusal'])
 def test_interrupted_local_commit_bad_evidence_never_resends(tmp_path,monkeypatch,damage):
     from app import gpt_gateway_link as link
     calls=[]
@@ -205,6 +205,7 @@ def test_interrupted_local_commit_bad_evidence_never_resends(tmp_path,monkeypatc
     rec=link.load(r.root/'R1.json')
     if damage=='missing':p.unlink()
     elif damage=='hash':link.save(p,{'different':True})
+    elif damage=='invalid_json':p.write_text('{broken',encoding='utf-8')
     elif damage=='plan':
         rec['plan']['task']='SCREENPLAY_PACKAGE'
         link.save(r.root/'R1.json',rec)
