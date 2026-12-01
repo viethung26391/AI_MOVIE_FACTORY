@@ -827,7 +827,7 @@ class Engine:
             dispatch=dispatch_view(scenes,shots,slots,(j for group in p.jobs.values() for j in group))
             self.state['scene_dispatch']={k:v for k,v in dispatch.items() if k!='slot_scene'}
             # Only scheduling order changes; scope/continuity/render order stays original.
-        direction_progress=False;direction_deferred=False;direction_wait=False;direction_waits=[]
+        direction_deferred=False;direction_wait=False;direction_waits=[]
         if self.smart:
             from .hf16_shot_scope import shot_slots
             from .hf16_direction import context_for
@@ -865,9 +865,7 @@ class Engine:
                         raise
                     except Exception as ex:
                         self.direction_errors[key]=clean_progress_detail(ex)[:400]
-                        if dispatch is not None and new_direction:direction_progress=True
                         raise
-                    if dispatch is not None and new_direction:direction_progress=True
                 except Exception as ex:
                     eligible.discard(t);direction_errors.append(t+' · '+clean_progress_detail(ex)[:400])
             # Only image dependencies of eligible Shots. Shared storyboard and masters remain allowed.
@@ -881,7 +879,10 @@ class Engine:
             self.state['scope_qc']=sum(sh['status']=='QC_PASS' for sh in shots)
             if not eligible:
                 moved,waiting,errors=self.collect({s['id'] for s in shots}|{s['slot_id'] for s in original_slots})
-                if moved or (direction_progress and direction_deferred):return 'WORK',[]
+                # PASS_LIMIT means another uncached direction was runnable at
+                # observation time. Advance one bounded turn without sleeping;
+                # actual pre-send waits alone still use the normal wait path.
+                if moved or direction_deferred:return 'WORK',[]
                 return ('WAIT' if waiting or direction_wait else 'BLOCKED'),direction_errors+errors
 
         # Restore prior approved Masters, with actual backup, on worker connection.
@@ -1127,7 +1128,7 @@ class Engine:
         # With scene scheduling, try ready video/QC first; if none can
         # progress, spend available capacity on missing scene-local images.
         if dispatch is not None and process_images():return 'WORK',[]
-        if direction_progress and direction_deferred:return 'WORK',[]
+        if direction_deferred:return 'WORK',[]
         if self.shot_ids is not None:
             fresh=[self.store.shot(self.pid,x) for x in self.shot_ids]
             if not blocked_scenes and not waiting and all(x['status']=='QC_PASS' and x['id'] not in self.local_errors and not self.pending(x['id']) for x in fresh):

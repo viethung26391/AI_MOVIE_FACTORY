@@ -176,7 +176,8 @@ def test_deferred_direction_consumes_turn_and_independent_scene_continues(tmp_pa
         return e.direction_cache[key]
     monkeypatch.setattr(e,'direction',direction)
     try:
-        assert e.step()[0]=='WAIT'
+        # A's existing pre-send wait must not put runnable B to sleep.
+        assert e.step()[0]=='WORK'
         assert calls==[first['id']]
         assert {x['reason'] for x in e.state['direction_waits']}=={'DIRECTION_PRE_SEND_WAIT','DIRECTION_PASS_LIMIT'}
         assert e.step()[0]=='WORK'
@@ -198,5 +199,37 @@ def test_strict_pool_never_displays_legacy_eligibility_on_invalid_observation(tm
         assert e.scene_pool is None and e.pool_view is None and e.capacity==0
         assert e.state['pool_view'] is None
         assert not e.can_submit(db.shots(pid)[0]['id'])[0]
+        assert not cl.calls
+    finally:e.recovery_executor.shutdown();db.close()
+
+
+def test_all_direction_scenes_wait_without_busy_loop(tmp_path,monkeypatch):
+    from app import hf16_direction
+    db,pid=make(tmp_path,'none');cl=PoolMuse();cl.n_accounts=3
+    first=db.shots(pid)[0]
+    scene=db.add_scene(pid,'S01E02','Independent scene','Story',10)
+    second=db.add_shot(pid,scene,'Independent shot',10)
+    monkeypatch.setattr(r.dialogue_r7,'strict',lambda sh:True)
+    monkeypatch.setattr(hf16_direction,'context_for',lambda store,pid,sh:{'input_sha256':sh['id']})
+    monkeypatch.setattr(r.asset_reuse,'sync',lambda *args:True)
+    e=r.Engine(db,tmp_path,pid,'','film',cl,capacity=10,autonomous=True,
+               strict_scene_pool=True,direction_gpt=object())
+    calls=[]
+    def direction(sh):
+        calls.append(sh['id'])
+        e.resource_wait=True
+        raise r.autonomous_engine.Deferred('Existing logical direction waiting before send')
+    monkeypatch.setattr(e,'direction',direction)
+    # Deterministic, per-scene cooldown for the test; no clock or provider calls.
+    monkeypatch.setattr(e.direction_turns,'defer',
+                        lambda sid,now:e.direction_turns.not_before.__setitem__(sid,float('inf')))
+    try:
+        assert e.step()[0]=='WORK'
+        assert calls==[first['id']]
+        assert e.step()[0]=='WAIT'
+        assert calls==[first['id'],second]
+        assert e.step()[0]=='WAIT'
+        assert calls==[first['id'],second]
+        assert {x['reason'] for x in e.state['direction_waits']}=={'DIRECTION_PRE_SEND_WAIT'}
         assert not cl.calls
     finally:e.recovery_executor.shutdown();db.close()
