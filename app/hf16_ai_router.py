@@ -23,6 +23,7 @@ TASK_CAPABILITIES={
     'FACT_AUDIT':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'RESEARCH_PLAN':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'FACT_CHECK':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'MASTER_REFERENCE_PLAN':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SHOT_DIRECTION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'DIRECTION_FIX':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     # Text planning/advice, not a claim of media inspection or final artistic EDL.

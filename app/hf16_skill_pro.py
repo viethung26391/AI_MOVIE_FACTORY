@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,re,io,zipfile
 from . import gpt_gateway_link as link
 ROOT=Path(__file__).resolve().parents[1]/'workflows'/'SKILL_LIBRARY_V84'
-ALIASES={'SCRIPT_DOCTOR':'SCRIPT_CRITIC','REVIEW_SHOTS':'REVIEW_SHOT','REPAIR_SHOT':'REVIEW_SHOT','PICTURE_REVIEW':'REVIEW_SHOT','FINAL_REVIEW':'REVIEW_SHOT','MIX_GAIN':'EDIT_DECISION','MASTER_CHARACTER':'MASTER_QC','MASTER_WORLD':'MASTER_QC','STORYBOARD':'SHOT_BREAKDOWN'}
+ALIASES={'MASTER_REFERENCE_PLAN':'MASTER_QC','SCRIPT_DOCTOR':'SCRIPT_CRITIC','REVIEW_SHOTS':'REVIEW_SHOT','REPAIR_SHOT':'REVIEW_SHOT','PICTURE_REVIEW':'REVIEW_SHOT','FINAL_REVIEW':'REVIEW_SHOT','MIX_GAIN':'EDIT_DECISION','MASTER_CHARACTER':'MASTER_QC','MASTER_WORLD':'MASTER_QC','STORYBOARD':'SHOT_BREAKDOWN'}
 ROLES={'SCREENPLAY':{'screenplay','crew','dialogue','hook','reels','animation','movie','long'},'SCRIPT_CRITIC':{'screenplay','dialogue','hook','crew'},'SHOT_DIRECTION':{'directing','camera','continuity','prompt','animation'},'DIRECTION_FIX':{'directing','continuity','prompt'},'REVIEW_SHOT':{'directing','continuity','camera','production'},'EDIT_DECISION':{'editing','audio','continuity'},'MUSIC_SPOTTING':{'audio','editing'},'MASTER_QC':{'character','environment','animation'},'KEYFRAME_QC':{'character','environment','storyboard'},'SHOT_BREAKDOWN':{'screenplay','storyboard','scene','directing'},'REVIEW':{'production','continuity'},'FACT_AUDIT':{'research'},'FACT_CHECK':{'research'},'RESEARCH_PLAN':{'research'}}
 HEADINGS={'SCREENPLAY':1,'SCRIPT_CRITIC':2,'SHOT_BREAKDOWN':3,'SHOT_DIRECTION':4,'DIRECTION_FIX':5,'MASTER_QC':6,'KEYFRAME_QC':6,'REVIEW_SHOT':8,'EDIT_DECISION':9,'MUSIC_SPOTTING':10}
 def _read(name):

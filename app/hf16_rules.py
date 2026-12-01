@@ -20,7 +20,7 @@ def pack(root=ROOT):
 def route(task):
     from .hf16_p323 import task_name
     task=task_name(task)
-    base={'SCRIPT_DOCTOR':'SCREENPLAY','MASTER_QC':'REVIEW','KEYFRAME_QC':'REVIEW','SHOT_BREAKDOWN':'SHOT_DIRECTION','SCREENPLAY_PACKAGE':'SCREENPLAY','SCENE_CONSULTATION':'SCREENPLAY','PACKAGE_MASTER_PLAN':'SCREENPLAY','PACKAGE_SCENE_DIRECTION':'SHOT_DIRECTION','PACKAGE_DOCUMENTS':'SCREENPLAY'}.get(task,task)
+    base={'SCRIPT_DOCTOR':'SCREENPLAY','MASTER_QC':'REVIEW','KEYFRAME_QC':'REVIEW','SHOT_BREAKDOWN':'SHOT_DIRECTION','SCREENPLAY_PACKAGE':'SCREENPLAY','SCENE_CONSULTATION':'SCREENPLAY','PACKAGE_MASTER_PLAN':'SCREENPLAY','MASTER_REFERENCE_PLAN':'SHOT_DIRECTION','PACKAGE_SCENE_DIRECTION':'SHOT_DIRECTION','PACKAGE_DOCUMENTS':'SCREENPLAY'}.get(task,task)
     data,m=pack(RESEARCH_ROOT if base in ('SCREENPLAY','RESEARCH_PLAN','FACT_CHECK','FACT_AUDIT') else ROOT); selected=[c for c in data['rules'] if base in c['tasks'] or '*' in c['tasks']]
     if not selected or not any(base in c['tasks'] for c in selected):raise ValueError('HF16 unrouted task: '+task)
     bundle={'version':data['version'],'pack_sha256':m['rule_pack_sha256'],'task':task,'rules':[{'id':c['id'],'instruction':c['instruction'],'enforcement':c['enforcement'],'source_ids':c.get('source_ids',[]),'evidence':c.get('evidence','INTERNAL_REQUIREMENT')} for c in selected]}
