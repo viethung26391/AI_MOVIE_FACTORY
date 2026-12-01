@@ -337,6 +337,7 @@ def migrate(root):
     tx.data["db_before"] = before
     tx.flush()
     profiles = {}
+    atomic_json(manifest, {"schema": SCHEMA, "state": "MIGRATING"})
     try:
         # Original C: home includes the live account anchor. Leave DB and
         # auth there, map its namespace without moving any gateway process.
@@ -353,9 +354,13 @@ def migrate(root):
             if r8.is_dir() and not reparse(r8):
                 for p in sorted(r8.iterdir()):
                     if p.is_dir() and not reparse(p) and (p / "films").is_dir():
-                        tx.relocate(p / "films", out / p.name, allow_retained=True)
+                        tx.relocate(p / "films", out / p.name / "records", allow_retained=True)
             elif exists(r8):
                 tx.retain(r8, "R8_REPARSE_REVIEW_REQUIRED")
+            # Separate final episode derivatives from raw media without changing their old paths.
+            for p in sorted(media.iterdir()):
+                if p.is_dir() and not reparse(p) and (p / "episodes").is_dir():
+                    tx.relocate(home / "media" / p.name / "episodes", out / p.name / "episodes", allow_retained=True)
             # Existing diagnostics have resolved containment checks. Map
             # them rather than breaking evidence verification.
             diag = home / "diagnostics"
@@ -406,6 +411,10 @@ def migrate(root):
             raise
     except Exception:
         tx.rollback()
+        if tx.data["state"] == "ROLLED_BACK" and manifest.is_file():
+            os.rename(manifest, manifest.with_name("workspace_layout_failed_" + tx.stamp + ".json"))
+        else:
+            atomic_json(manifest, {"schema": SCHEMA, "state": "MANUAL_REVIEW"})
         raise
     # Commit the verified directory layout before optional worktree cleanup.
     tx.data["state"] = "READY"
