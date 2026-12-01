@@ -32,6 +32,8 @@ from .proxy_sync import find_login_slot, resolve_pool_proxy
 from .proxy_status import reconcile_account
 from .progress import project_milestones, remote_percent, units_percent, STATE_LABELS
 
+from .workspace_paths import episode_output_folder
+
 APP_HOME=Path(os.environ.get('HUNGPV_MOVIE_HOME') or (Path.home()/'Documents'/'HungPV_AI_Movie_Studio_R1'))
 
 def _backup_on_first_r4_open(home):
@@ -2400,7 +2402,7 @@ class Studio(QMainWindow):
         scenes=[x for x in self.store.scenes(pid) if x['episode_id']==ep]
         if not scenes:raise ValueError('Tập chưa có Scene')
         if any(not self.store.gates(s)['C'] for s in scenes):raise ValueError('Có Scene chưa được bạn duyệt Gate C')
-        dest=APP_HOME/'media'/pid/'episodes'/(ep+'_MASTER_'+uuid.uuid4().hex[:10]+'.mp4')
+        dest=episode_output_folder(APP_HOME,pid)/(ep+'_MASTER_'+uuid.uuid4().hex[:10]+'.mp4')
         if not self.confirm(f'Ghép {len(scenes)} Scene đã được duyệt C thành {ep} Master?'):return
         aspect=self.store.project(pid)['aspect']
         self.tracked_worker('FFMPEG_EPISODE','Dựng tập '+ep,ep,
@@ -2416,7 +2418,7 @@ class Studio(QMainWindow):
         if any(not self.store.gates(s)['C'] for s in scenes):raise ValueError('Cần duyệt mọi Scene Gate C trước khi xuất subtitle')
         if any(dialogue_r7.strict(sh) for sc in scenes for sh in self.store.shots(self.pid,sc['id'])):
             from .postproduction import episode_subtitles
-            dest=APP_HOME/'media'/self.pid/'episodes'/(ep+'_'+lang+'_'+uuid.uuid4().hex[:8]+'_DRAFT.srt')
+            dest=episode_output_folder(APP_HOME,self.pid)/(ep+'_'+lang+'_'+uuid.uuid4().hex[:8]+'_DRAFT.srt')
             pid=self.pid
             if not self.confirm('Xuất phụ đề NHÁP dựa trên ASR và timing render chuẩn? Cần nghe/xem lại trước phát hành.'):return
             def work(report):
@@ -2432,7 +2434,7 @@ class Studio(QMainWindow):
                 if isinstance(sub.get('end_ms'),int):sub['end_ms']+=offset_ms
                 all_dialogues.append(sub)
             offset_ms+=round(probe_media(s['scene_video'])['duration_seconds']*1000)
-        dest=APP_HOME/'media'/self.pid/'episodes'/(ep+'_'+lang+'.srt')
+        dest=episode_output_folder(APP_HOME,self.pid)/(ep+'_'+lang+'.srt')
         export_subtitles(all_dialogues,dest,lang)
         self.info('Đã xuất sub '+str(dest)+'; phải kiểm tra đồng bộ với final audio.')
     def make_settings(self):
