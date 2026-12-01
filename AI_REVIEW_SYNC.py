@@ -79,6 +79,10 @@ def main():
         key=digest(json_bytes(payload))[:20]
         review.write(review.root/"04. TEST_RESULTS"/(a.test_result+"_"+key+".json"),payload)
         print("AI_REVIEW_TEST_RESULT_WRITTEN",a.test_result)
+        if a.exit_code != 0:
+            # Preserve the exact failed candidate source without changing CURRENT.
+            manifest=publish_source(review)
+            print("AI_REVIEW_FAILED_CANDIDATE_SOURCE:",manifest["published"])
         return
     if a.publish:
         if git(review.source,"branch","--show-current").strip()!=b"main" or git(review.source,"status","--porcelain","--untracked-files=normal").strip():
