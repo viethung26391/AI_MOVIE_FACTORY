@@ -22,6 +22,8 @@ def observe(accounts,health):
         aid=h.get('account_id')
         if not isinstance(aid,str) or not ID.fullmatch(aid) or aid in by or h.get('state') not in STATES or type(h.get('busy')) is not bool:return None
         by[aid]=h
+    # Busy is an observation of an existing lease, NOT of new eligibility.
+    # A disabled, exhausted or cooling account may still be finishing work.
     rows=[];seen=set();free={k:0 for k in KINDS};busy=0;total=0
     for a in accounts:
         if not isinstance(a,dict):return None
@@ -29,6 +31,8 @@ def observe(accounts,health):
         if not isinstance(aid,str) or not ID.fullmatch(aid) or aid in seen:return None
         seen.add(aid)
         h=by.get(aid)
+        busy_observed=h is not None and (h['busy'] or h['state']==BUSY)
+        busy+=int(busy_observed)
         reason='UNVERIFIED';eligible=[]
         if a.get('enabled') is False:reason='DISABLED'
         elif a.get('ok') is False or a.get('cookie_count')==0 or a.get('status') in ('disabled','expired','invalid','error','exhausted','cooldown'):reason='ACCOUNT_UNAVAILABLE'
@@ -36,6 +40,7 @@ def observe(accounts,health):
         elif h is not None:
             reason=h['state']
             if reason in (READY,BUSY):
+                if busy_observed:reason=BUSY
                 media=h.get('media_health',{})
                 if not isinstance(media,dict):return None
                 for kind in KINDS:
@@ -45,12 +50,13 @@ def observe(accounts,health):
                         eligible.append(kind)
                 if eligible:
                     total+=1
-                    if h['busy'] or reason==BUSY:
-                        reason=BUSY;busy+=1
-                    else:
+                    if not busy_observed:
                         for kind in eligible:free[kind]+=1
         rows.append({'account_id':aid,'state':reason,'eligible_kinds':eligible,
-                     'free_observed':reason==READY and bool(eligible)})
+                     'busy_observed':busy_observed,'free_observed':reason==READY and bool(eligible)})
+    # Account and health endpoints are separate reads. If health refers to an
+    # account no longer present, the combined observation is not coherent.
+    if set(by)-seen:return None
     return {'schema':'CP07_SCENE_POOL_OBSERVATION_V1','accounts':rows,'free':free,
             'ready_or_busy_total':total,'busy':busy,'total':len(rows),
             'authority':'OBSERVATION_ONLY_GATEWAY_OWNS_LEASES'}
@@ -122,3 +128,33 @@ def refresh_debit(inflight):
     releases this temporary debit; no account-specific claim is made.
     """
     return len(inflight)
+
+
+class DirectionTurns:
+    """Local ordering of existing direction calls, not provider admission.
+
+    A pass may attempt at most one uncached direction, including a pre-send
+    Deferred outcome. Cached directions may still be verified/reused. A scene
+    deferred before send gets a short wait, and other scenes receive turns
+    before it repeats. Never grant a retry, alter a claim or change a provider.
+    """
+    def __init__(self):
+        self.sequence=0;self.last={};self.not_before={};self.taken=False
+
+    def begin(self,shots,view):
+        self.taken=False
+        rank={s['scene_id']:i for i,s in enumerate(view['scenes'])}
+        # Stable sorting retains within-scene shot order and original scope.
+        return sorted(shots,key=lambda sh:(self.last.get(sh['scene_id'],0),rank[sh['scene_id']]))
+
+    def turn(self,scene_id,cached,now):
+        if cached:return None
+        if now<self.not_before.get(scene_id,0):return 'DIRECTION_PRE_SEND_WAIT'
+        if self.taken:return 'DIRECTION_PASS_LIMIT'
+        self.taken=True;self.sequence+=1;self.last[scene_id]=self.sequence
+        return None
+
+    def defer(self,scene_id,now):
+        # Called only for the existing explicit Deferred signal, not UNKNOWN,
+        # a refusal, a transport error, or a failed/invalid creative response.
+        self.not_before[scene_id]=now+5

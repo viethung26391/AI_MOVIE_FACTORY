@@ -108,6 +108,8 @@ class Engine:
         self.production_runtime=production_runtime
         if type(strict_scene_pool) is not bool or (strict_scene_pool and not autonomous):raise ValueError('SCENE_POOL_REQUIRES_AUTONOMOUS')
         self.strict_scene_pool=strict_scene_pool;self.scene_pool=None;self.scene_pool_admissions=0
+        from .cp07_scene_pool import DirectionTurns
+        self.direction_turns=DirectionTurns()
         runtime_health=getattr(production_runtime,'muse_health',None)
         if strict_scene_pool and runtime_health is not None:
             if shared_muse_health is not None and shared_muse_health is not runtime_health:raise ValueError('SHARED_MUSE_HEALTH_CONFLICT')
@@ -367,6 +369,9 @@ class Engine:
                     if self.strict_scene_pool:
                         from .cp07_scene_pool import observe
                         self.scene_pool=observe(accounts,health)
+                        from .cp07_shared_muse_health import legacy_view
+                        # Admission and display derive from one conservative view.
+                        self.pool_view=legacy_view(self.scene_pool)
                         from .cp07_scene_pool import refresh_debit
                         self.scene_pool_admissions=refresh_debit(self.inflight)
             except Exception:
@@ -822,18 +827,18 @@ class Engine:
             dispatch=dispatch_view(scenes,shots,slots,(j for group in p.jobs.values() for j in group))
             self.state['scene_dispatch']={k:v for k,v in dispatch.items() if k!='slot_scene'}
             # Only scheduling order changes; scope/continuity/render order stays original.
-        direction_progress=False;direction_deferred=False
+        direction_progress=False;direction_deferred=False;direction_wait=False;direction_waits=[]
         if self.smart:
             from .hf16_shot_scope import shot_slots
             from .hf16_direction import context_for
-            # One new resolved/terminal direction per scheduler pass. Allow
+            # One uncached direction attempt per scheduler pass, including
+            # an explicit pre-send wait. Allow
             # existing verified directions, reconciliation and media work to
             # progress between new calls, rather than planning a whole series
             # synchronously before the first media submission.
             direction_shots=shots
             if dispatch is not None:
-                rank={s['scene_id']:i for i,s in enumerate(dispatch['scenes'])}
-                direction_shots=sorted(shots,key=lambda sh:rank[sh['scene_id']])
+                direction_shots=self.direction_turns.begin(shots,dispatch)
             for sh in direction_shots:
                 t=sh['id']
                 if self.check_stop():return 'WAIT',[]
@@ -843,10 +848,21 @@ class Engine:
                     ctx=context_for(self.store,self.pid,sh);key=ctx['input_sha256']
                     if key in self.direction_errors:raise ValueError(self.direction_errors[key])
                     new_direction=key not in self.direction_cache
-                    if dispatch is not None and new_direction and direction_progress:
-                        eligible.discard(t);direction_deferred=True;continue
+                    if dispatch is not None:
+                        reason=self.direction_turns.turn(sh['scene_id'],not new_direction,time.monotonic())
+                        if reason:
+                            eligible.discard(t)
+                            direction_waits.append({'shot_id':t,'scene_id':sh['scene_id'],'reason':reason})
+                            if reason=='DIRECTION_PASS_LIMIT':direction_deferred=True
+                            else:direction_wait=True
+                            continue
                     try:self.direction(sh)
-                    except autonomous_engine.Deferred:raise
+                    except autonomous_engine.Deferred:
+                        if dispatch is not None:
+                            if new_direction:self.direction_turns.defer(sh['scene_id'],time.monotonic())
+                            direction_wait=True
+                            direction_waits.append({'shot_id':t,'scene_id':sh['scene_id'],'reason':'DIRECTION_PRE_SEND_WAIT'})
+                        raise
                     except Exception as ex:
                         self.direction_errors[key]=clean_progress_detail(ex)[:400]
                         if dispatch is not None and new_direction:direction_progress=True
@@ -860,12 +876,13 @@ class Engine:
             slots=[s for s in slots if s['slot_id'] in needed and (s['owner_type']!='keyframe' or s['owner_id'] in eligible)]
             self.state['direction_ready']=sorted(eligible.intersection(self.direction_contexts))
             self.state['direction_errors']=direction_errors
+            if dispatch is not None:self.state['direction_waits']=direction_waits
             self.state['scope_total']=len(shots)
             self.state['scope_qc']=sum(sh['status']=='QC_PASS' for sh in shots)
             if not eligible:
                 moved,waiting,errors=self.collect({s['id'] for s in shots}|{s['slot_id'] for s in original_slots})
                 if moved or (direction_progress and direction_deferred):return 'WORK',[]
-                return ('WAIT' if waiting else 'BLOCKED'),direction_errors+errors
+                return ('WAIT' if waiting or direction_wait else 'BLOCKED'),direction_errors+errors
 
         # Restore prior approved Masters, with actual backup, on worker connection.
         if asset_reuse.sync(self.store,self.pid):return 'WORK',[]
@@ -884,6 +901,7 @@ class Engine:
         targets={s['slot_id'] for s in (allmasters+sheets if self.mode=='master' else slots+allmasters)}|{s['owner_id'] for s in allmasters}
         if self.mode=='film':targets|={s['id'] for s in shots}|{s['slot_id'] for s in original_slots}
         moved,waiting,errors=self.collect(targets)
+        waiting=waiting or direction_wait
         if moved:return 'WORK',[]
         if self.production_runtime is not None:
             from .hf16_legacy_recovery import refusal_recorded
