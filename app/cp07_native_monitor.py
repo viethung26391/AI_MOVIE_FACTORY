@@ -58,6 +58,10 @@ def one(folder,router):
         row[key]=s.get(key) if type(s.get(key)) is bool else None
     row['error_recorded']=bool(s.get('error'))
     row['native_error_recorded']=bool(s.get('native_error'))
+    # Exact known codes only; do not export arbitrary exception strings.
+    if s.get('error')=='ValueError':row['error_code']='ValueError'
+    if s.get('native_error')=='ARTIFACT_EXPECTED_FILE_NOT_FOUND':
+        row['native_error_code']='ARTIFACT_EXPECTED_FILE_NOT_FOUND'
     src=s.get('response_source')
     row['response_source']=src if src in ('BROWSER_DOWNLOAD','DIRECT_LINK','CHAT_JSON','CHAT_REFUSAL','CHAT_REVIEW') else None
     row['output_hash_recorded']=isinstance(s.get('output_sha256'),str) and bool(HEX.fullmatch(s['output_sha256']))
@@ -65,6 +69,8 @@ def one(folder,router):
         row['recovery_status']='GET_ONLY_NO_RESEND'
         if row['send_boundary'] is True and row['safe_retry'] is False:
             row['recovery_status']='POST_SEND_UNRESOLVED_NO_RESEND'
+            if row.get('native_error_code')=='ARTIFACT_EXPECTED_FILE_NOT_FOUND':
+                row['recovery_action']='CHECK_EXISTING_RESULT_OR_GATEWAY_RECEIVER'
     # Only bounded operational metadata; no prompt, raw error or credential.
     attempt=s.get('attempt')
     if type(attempt) is int and 1<=attempt<=3:row['attempt']=attempt

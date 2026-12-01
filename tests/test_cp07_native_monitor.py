@@ -100,3 +100,20 @@ def test_missing_boundary_not_assumed_pre_send(tmp_path):
     row=rows(tmp_path,'P')[0]
     assert row['recovery_status']=='GET_ONLY_NO_RESEND'
     assert row['send_boundary'] is None and row['safe_retry'] is None
+
+
+def test_known_missing_artifact_diagnostic_visible_without_new_request(tmp_path):
+    folder,q=fixture(tmp_path,state='UNKNOWN')
+    p=folder/'status.json';status=link.load(p)
+    status.update(stage='NATIVE_ARTIFACT_RECEIVE',send_boundary=True,safe_retry=False,
+                  cleanup_pending=False,response_source=None,error='ValueError',
+                  native_error='ARTIFACT_EXPECTED_FILE_NOT_FOUND')
+    link.save(p,status);before=p.read_bytes()
+    row=rows(tmp_path,'P')[0]
+    assert row['error_code']=='ValueError'
+    assert row['native_error_code']=='ARTIFACT_EXPECTED_FILE_NOT_FOUND'
+    assert row['recovery_action']=='CHECK_EXISTING_RESULT_OR_GATEWAY_RECEIVER'
+    table,_=text_monitor_rows(tmp_path,'P',[])
+    assert 'Không tìm thấy file kết quả' in table[0]['status']
+    assert 'không gửi lại' in table[0]['status']
+    assert p.read_bytes()==before

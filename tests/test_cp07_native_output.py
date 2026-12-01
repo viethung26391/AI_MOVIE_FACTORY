@@ -74,3 +74,41 @@ def test_inline_json_source(tmp_path):
     c.raw=b'{"kind":"CLARIFICATION"}'
     with pytest.raises(RouteError,match='INLINE_NOT_RESULT'):
         n.verify_result(c.req,c._request('GET','result'))
+
+
+class InlineCapableClient(Client):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.inline=True
+
+    def _request(self,method,path,**kw):
+        out=super()._request(method,path,**kw)
+        if path.endswith('capabilities'):
+            out['inline_json_receipt_v1']=self.inline
+        return out
+
+
+def test_inline_capability_prefers_direct_json_and_preserves_existing_claim(tmp_path):
+    c=InlineCapableClient(source='CHAT_JSON')
+    a=n.NativeMuseJSON(c,tmp_path,'P')
+    assert a.run('T','SCENE_CONSULTATION',{},'schema')=={'ok':True}
+    prompt=c.req['prompt']
+    assert 'OUTPUT DELIVERY: Return exactly one complete JSON object directly in chat' in prompt
+    assert 'If direct JSON delivery is unavailable, attach the actual downloadable JSON file' in prompt
+    assert c.req['output_contract']['marker'] in prompt
+    assert link.sha(prompt.encode())==c.req['prompt_sha256']
+    claim=(a.root/'T'/'request.json').read_bytes()
+    c.inline=False
+    assert a.recover('T','SCENE_CONSULTATION',{},'schema')=={'ok':True}
+    assert (a.root/'T'/'request.json').read_bytes()==claim
+    assert sum(m=='POST' for m,p in c.calls)==1
+
+
+def test_nonadvertised_inline_keeps_attachment_contract(tmp_path):
+    c=InlineCapableClient()
+    c.inline=False
+    a=n.NativeMuseJSON(c,tmp_path,'P')
+    assert a.run('T','SCENE_CONSULTATION',{},'schema')=={'ok':True}
+    assert 'OUTPUT DELIVERY: Attach the actual downloadable JSON file' in c.req['prompt']
+    assert 'If direct JSON delivery is unavailable' not in c.req['prompt']
+    assert sum(m=='POST' for m,p in c.calls)==1

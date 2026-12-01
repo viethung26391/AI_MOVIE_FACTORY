@@ -229,8 +229,17 @@ class NativeMuseJSON:
                 identity,req=self.request_for(task_id,task,context,instruction)
                 caps=self.capabilities()
                 if caps.get('inline_json_receipt_v1') is True and req['output_contract']['format']=='JSON_OBJECT':
-                    # Preserve existing claims and output contract. Delivery transport only.
-                    prompt=req['prompt']+' If an attachment is unavailable, return exactly one complete JSON object directly in chat, without Markdown or prose.'
+                    # Only for a newly claimed JSON job with advertised support.
+                    # Replace the contradictory attachment-first delivery instruction,
+                    # not the task/schema/marker or historical persisted request.
+                    contract=req['output_contract']
+                    old=('Attach the actual downloadable JSON file named '+contract['filename']+
+                         '. The file must contain exactly the one JSON object required by the instructions above.')
+                    new=('Return exactly one complete JSON object directly in chat, without Markdown fences or prose. '
+                         'If direct JSON delivery is unavailable, attach the actual downloadable JSON file named '+
+                         contract['filename']+'. Either delivery must contain exactly the requested JSON object.')
+                    if req['prompt'].count(old)!=1:raise RouteError('NATIVE_DELIVERY_INSTRUCTION_INVALID')
+                    prompt=req['prompt'].replace(old,new,1)
                     req=dict(req,prompt=prompt,prompt_sha256=link.sha(prompt.encode()))
                     req['id']=digest({'version':VERSION,'identity':identity,'prompt_sha256':req['prompt_sha256']})
                 from .cp07_conversation_integration import verified_policy,decorate
