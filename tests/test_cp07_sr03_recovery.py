@@ -111,3 +111,31 @@ def test_acceptance_get_only_guard():
     with pytest.raises(RouteError,match='GET_ONLY'):c._request('GET','/v1/hf16/text/jobs/other')
     assert c._request('GET','/v1/hf16/text/jobs/'+JOB)=={'ok':True}
     assert c.calls==1
+
+
+@pytest.mark.parametrize('point',['BEFORE_RESULT','AFTER_RESULT'])
+def test_real_child_exit_harness_before_deployment(tmp_path,point):
+    import subprocess,sys
+    from pathlib import Path
+    from app import cp07_sr03_acceptance as s
+    from app.cp07_unified_router import plan_route
+    case=tmp_path/'run_fixture'/point
+    case.mkdir(parents=True)
+    receipt,result,_=s.paths(case)
+    record={'schema':'CP07_UNIFIED_TEXT_V1','identity':s.identity(),
+            'task_id':s.PROBE_TASK,'plan':plan_route(s.MODE,s.TASK),
+            'state':'SEND_CLAIMED','provider':'MUSE','connection_id':'SR01_LOCAL',
+            'model_id':'muse-spark','decisions':[]}
+    link.save(receipt,record)
+    link.save(case/'seed.json',{'schema':s.SCHEMA,'point':point,'value':s.EXPECTED})
+    child=subprocess.run([sys.executable,'-B','-m','app.cp07_sr03_acceptance',
+                          '--crash-worker',str(case),'--crash-at',point],
+                         cwd=str(Path(s.__file__).resolve().parents[1]),timeout=45)
+    assert child.returncode==s.CASES[point]
+    prior=link.load(receipt)
+    assert prior['state']=='SEND_CLAIMED' and prior['pending_result_sha256']==digest(s.EXPECTED)
+    assert result.is_file()==(point=='AFTER_RESULT')
+    if point=='AFTER_RESULT':
+        router=UnifiedTextRouter(case,s.PROBE_PID,{})
+        assert router.run(s.PROBE_TASK,s.TASK,s.PROBE_CONTEXT,s.PROBE_PROMPT,mode=s.MODE)==s.EXPECTED
+        assert link.load(receipt)['state']=='COMPLETED'
