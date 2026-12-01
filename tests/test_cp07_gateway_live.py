@@ -92,3 +92,44 @@ def test_native_claim_is_observed_by_exact_id(tmp_path):
     assert account_rows(snap,[])[0]['task'].startswith('SCREENPLAY')
     claim=link.load(folder/'request.json');claim['request']['prompt']='changed';link.save(folder/'request.json',claim)
     assert known_jobs(tmp_path,['P'])[0]==[]
+
+
+def test_settings_muse_check_updates_shared_readout_without_ready_claim(monkeypatch):
+    monkeypatch.setenv('QT_QPA_PLATFORM','offscreen')
+    pytest.importorskip('PySide6')
+    from types import SimpleNamespace
+    from app.ui import Studio
+    messages=[];labels=[];calls=[]
+    client=SimpleNamespace(admin_key='fixture',
+        health=lambda:calls.append('models') or {'gateway_models':{'data':[{}, {}, {}]}},
+        accounts=lambda:calls.append('accounts') or {'accounts':[{} for _ in range(10)]})
+    st=SimpleNamespace(muse_client=lambda:client,info=messages.append,error=messages.append,
+        gateway_control=SimpleNamespace(muse_status=SimpleNamespace(setText=labels.append)))
+    st.tracked_worker=lambda category,label,item,work,done,fail:done(work(None))
+    Studio.do_verify_muse(st)
+    assert calls==['models','accounts']
+    assert 'Model: 3' in labels[-1] and 'Tài khoản đã đọc: 10' in labels[-1]
+    assert 'Chưa xác minh phiên / tạo media' in labels[-1]
+    assert 'chứng minh có video thật' in messages[-1] and not st._muse_verify_inflight
+    st.tracked_worker=lambda category,label,item,work,done,fail:fail('fixture failure')
+    Studio.do_verify_muse(st)
+    assert 'thất bại' in labels[-1] and not st._muse_verify_inflight
+
+
+def test_settings_muse_check_unknown_counts_and_duplicate_inflight(monkeypatch):
+    monkeypatch.setenv('QT_QPA_PLATFORM','offscreen')
+    pytest.importorskip('PySide6')
+    from types import SimpleNamespace
+    from app.ui import Studio
+    labels=[];pending=[]
+    client=SimpleNamespace(admin_key='fixture',health=lambda:{'gateway_models':{}},accounts=lambda:{})
+    st=SimpleNamespace(muse_client=lambda:client,info=lambda msg:None,error=lambda msg:None,
+        gateway_control=SimpleNamespace(muse_status=SimpleNamespace(setText=labels.append)))
+    st.tracked_worker=lambda *args:pending.append(args)
+    Studio.do_verify_muse(st)
+    Studio.do_verify_muse(st)
+    assert len(pending)==1 and st._muse_verify_inflight
+    work,done=pending[0][3:5]
+    done(work(None))
+    assert 'Model: unknown' in labels[-1] and 'Tài khoản đã đọc: unknown' in labels[-1]
+    assert not st._muse_verify_inflight

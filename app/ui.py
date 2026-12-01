@@ -1927,21 +1927,44 @@ class Studio(QMainWindow):
         QDesktopServices.openUrl(QUrl(_local_base(self.muse_url.text()) + '/admin'))
 
     def do_verify_muse(self):
+        # A local GET observation is not a live upstream session/media test.
+        # Keep the shared System/Overview/Live Monitor readout in sync with
+        # this explicit check; never mark every registered account ready.
+        if getattr(self,'_muse_verify_inflight',False):return
         client=self.muse_client()
+        status=getattr(getattr(self,'gateway_control',None),'muse_status',None)
+        self._muse_verify_inflight=True
+        if status is not None:status.setText('Muse2API: đang kiểm tra cục bộ…')
         def work():
             health=client.health()
-            models=health.get('gateway_models') or {}
+            models=health.get('gateway_models')
             data={'local_gateway_responds':True,
-                  'models_reported':len(models.get('data',[])) if isinstance(models,dict) else 'unknown'}
+                  'models_reported':len(models['data']) if isinstance(models,dict) and isinstance(models.get('data'),list) else 'unknown'}
             if client.admin_key:
-                # Never display raw admin/status response; it may include account metadata.
                 accounts=client.accounts()
-                if isinstance(accounts,list):data['account_count']=len(accounts)
-                elif isinstance(accounts,dict):data['account_count']=len(accounts.get('accounts',[]))
+                rows=accounts if isinstance(accounts,list) else accounts.get('accounts') if isinstance(accounts,dict) else None
+                data['account_count']=len(rows) if isinstance(rows,list) else 'unknown'
             return data
         def finished(data):
+            self._muse_verify_inflight=False
+            if status is not None:
+                from datetime import datetime
+                status.setText('Muse2API: phản hồi cục bộ lúc '+datetime.now().strftime('%H:%M:%S')+
+                    ' · Model: '+str(data.get('models_reported','unknown'))+
+                    ' · Tài khoản đã đọc: '+str(data.get('account_count','unknown'))+
+                    ' · Chưa xác minh phiên / tạo media')
             self.info('Muse2API kiểm tra cục bộ (không chứng minh có video thật):\n'+json.dumps(data,ensure_ascii=False,indent=2)[:4900])
-        self.run_worker(work,finished)
+        def failed(err):
+            self._muse_verify_inflight=False
+            if status is not None:status.setText('Muse2API: lần kiểm tra cục bộ thất bại · chưa xác minh')
+            self.error(err)
+        try:
+            self.tracked_worker('MUSE_GATEWAY','Kiểm tra Muse2API gateway','do_verify_muse',
+                                lambda report:work(),finished,failed)
+        except BaseException:
+            self._muse_verify_inflight=False
+            if status is not None:status.setText('Muse2API: chưa thực hiện được kiểm tra cục bộ')
+            raise
 
     def native_dialog(self):
         from PySide6.QtWidgets import QDialog
