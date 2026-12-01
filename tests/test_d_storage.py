@@ -233,3 +233,56 @@ def test_unmanaged_routes_preserve_existing_paths(tmp_path,monkeypatch):
     monkeypatch.delenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE",raising=False)
     assert w.media_directory(tmp_path,"MOV_1","shots")==tmp_path/"media"/"MOV_1"/"shots"
     assert w.runtime_directory() is None
+
+
+def test_canonical_root_cannot_alias_another_managed_folder(tmp_path):
+    root, source, active = fixture_workspace(tmp_path)
+    outputs = root / "04. OUTPUTS" / "LIVE_FILM"
+    outputs.rmdir()
+    other = root / "wrong_output"
+    other.mkdir()
+    link_dir(outputs, other)
+    with pytest.raises(PermissionError, match="CANONICAL_ROOT_REPARSE"):
+        d.active_roots(source)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="real Windows junction required")
+def test_strict_output_physical_write_and_legacy_read(tmp_path, monkeypatch):
+    root, source, active = fixture_workspace(tmp_path)
+    out = root / "04. OUTPUTS" / "LIVE_FILM"
+    monkeypatch.setenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE", "1")
+    monkeypatch.setattr(w, "managed_root", lambda: root)
+    monkeypatch.setattr(w, "read_layout", lambda _: {"profiles": {
+        "LIVE_FILM": {"legacy": str(active), "outputs": str(out)}}})
+    for kind, route, alias in (
+        ("records", w.output_folder, active / "r8" / "MOV_1" / "films"),
+        ("episodes", w.episode_output_folder, active / "media" / "MOV_1" / "episodes"),
+    ):
+        dest = route(active, "MOV_1")
+        assert dest == out / "MOV_1" / kind
+        assert alias.is_junction() and w.same_path(alias, dest)
+        (dest / "old.txt").write_text("fixture", encoding="utf-8")
+        assert (alias / "old.txt").read_text(encoding="utf-8") == "fixture"
+        assert route(active, "MOV_1") == dest
+    old = active / "r8" / "MOV_2" / "films"
+    old.mkdir(parents=True)
+    (old / "old.txt").write_text("historic", encoding="utf-8")
+    assert w.output_folder(active, "MOV_2") == old
+    assert not (out / "MOV_2").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="real Windows junction required")
+def test_strict_output_rejects_wrong_internal_alias(tmp_path, monkeypatch):
+    root, source, active = fixture_workspace(tmp_path)
+    out = root / "04. OUTPUTS" / "LIVE_FILM"
+    monkeypatch.setenv("HUNGPV_WORKSPACE_LAYOUT_ACTIVE", "1")
+    monkeypatch.setattr(w, "managed_root", lambda: root)
+    monkeypatch.setattr(w, "read_layout", lambda _: {"profiles": {
+        "LIVE_FILM": {"legacy": str(active), "outputs": str(out)}}})
+    wrong = root / "wrong"
+    wrong.mkdir()
+    (out / "MOV_1").mkdir()
+    link_dir(out / "MOV_1" / "records", wrong)
+    with pytest.raises(PermissionError, match="OUTPUT_REPARSE"):
+        w.output_folder(active, "MOV_1")
+    assert not list(wrong.iterdir())

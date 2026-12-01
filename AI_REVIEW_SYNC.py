@@ -44,6 +44,26 @@ def test_summary(path):
         failed.append(entry)
     return {"state":"PARSED",**sums,"failed_tests":failed[:100]}
 
+def publish_test_result(review, suite, exit_code, result):
+    """Keep each suite pinned to its own observed source commit.
+
+    LATEST_TESTS.json remains the last event for older review readers; never
+    use it alone to infer that both suites passed the same candidate.
+    """
+    if suite not in ("TARGETED", "FULL") or not HEX_RE.fullmatch(review.commit):
+        raise ValueError("REVIEW_TEST_IDENTITY_INVALID")
+    from app.ai_review_sync import digest, json_bytes
+    payload = {"schema": SCHEMA, "commit": review.commit, "suite": suite,
+               "exit_code": exit_code, **result}
+    key = digest(json_bytes(payload))[:20]
+    folder = review.root / "04. TEST_RESULTS"
+    review.write(folder / (suite + "_" + key + ".json"), payload)
+    review.write(folder / review.commit / (suite + ".json"), payload)
+    review.write(folder / ("LATEST_" + suite + ".json"), payload)
+    review.write(folder / "LATEST_TESTS.json", payload)
+    return payload
+
+
 def root_review():
     source=Path(__file__).resolve().parent
     policy=read_policy(source)
@@ -140,11 +160,7 @@ def main():
         if not path.is_relative_to(review.workspace/"07. BACKUPS"):raise ValueError("TEST_RESULT_PATH_INVALID")
         try:result=test_summary(path)
         except (OSError,ValueError,ET.ParseError):result={"state":"RESULT_PARSE_FAILED"}
-        from app.ai_review_sync import digest,json_bytes
-        payload={"schema":SCHEMA,"commit":review.commit,"suite":a.test_result,"exit_code":a.exit_code,**result}
-        key=digest(json_bytes(payload))[:20]
-        review.write(review.root/"04. TEST_RESULTS"/(a.test_result+"_"+key+".json"),payload)
-        review.write(review.root/"04. TEST_RESULTS"/"LATEST_TESTS.json",payload)
+        publish_test_result(review, a.test_result, a.exit_code, result)
         print("AI_REVIEW_TEST_RESULT_WRITTEN",a.test_result)
         if a.exit_code != 0:
             # Preserve the exact failed candidate source without changing CURRENT.
@@ -159,7 +175,9 @@ def main():
             {"schema":SCHEMA,"commit":review.commit,"created_at":now(),"source_manifest":"SOURCE_MANIFEST_"+review.commit+".json",
              "source_published":manifest["published"],"source_excluded":manifest["excluded"],
              "development_owner":"ChatGPT","reviewer":"Gemini, read-only advisory",
-             "acceptance":"Read TEST_RESULTS and matching Windows evidence; no live acceptance inferred",
+             "test_evidence":{"targeted":"04. TEST_RESULTS/"+review.commit+"/TARGETED.json",
+                              "full":"04. TEST_RESULTS/"+review.commit+"/FULL.json"},
+             "acceptance":"Read both commit-specific test results and matching Windows evidence; missing results are not PASS; no live acceptance inferred",
              "privacy":"Review source manifest before cloud sync; no raw diagnostic ZIP or credentials exported."})
         review.write(review.root/"05. GPT_HANDOFF"/"REVIEW_RULES.json",{
              "schema":SCHEMA,"role":"Independent review only. ChatGPT is sole implementation owner.",

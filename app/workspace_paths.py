@@ -114,15 +114,38 @@ def _routed_output(home, pid, kind):
     if d is None:
         raise ValueError("WORKSPACE_LAYOUT_MISSING")
     item = next((v for v in d["profiles"].values() if same_path(home, v["legacy"])), None)
+    strict_root = managed_root()
     if item is None:
+        if strict_root is not None:
+            raise PermissionError("D_STORAGE_ACTIVE_HOME_REQUIRED")
         return legacy
     target = Path(item["outputs"]) / pid / kind
+    if strict_root is not None:
+        from .d_storage import physical_path, require_inside
+        if physical_path(home) != strict_root / "02. DATA" / "LIVE_FILM":
+            raise PermissionError("D_STORAGE_ACTIVE_HOME_REQUIRED")
+        canonical = strict_root / "04. OUTPUTS" / "LIVE_FILM"
+        if Path(item["outputs"]).absolute() != canonical or require_inside(canonical, strict_root) != canonical:
+            raise PermissionError("D_STORAGE_OUTPUT_ROOT_INVALID")
+        if require_inside(target, canonical) != target:
+            raise PermissionError("D_STORAGE_OUTPUT_REPARSE")
+        expected_parent = (strict_root / "02. DATA" / "LIVE_FILM" / "r8" / pid
+                           if kind == "records" else strict_root / "03. MEDIA" / "LIVE_FILM" / pid)
+        if physical_path(legacy.parent) != expected_parent:
+            raise PermissionError("D_STORAGE_OUTPUT_PARENT_REPARSE")
+        if legacy.is_symlink() or (os.path.lexists(legacy) and not legacy.is_dir()):
+            raise PermissionError("D_STORAGE_OUTPUT_ALIAS_INVALID")
     if os.path.lexists(legacy):
         if legacy.is_junction() and not same_path(legacy, target):
             raise ValueError("FILM_OUTPUT_ALIAS_MISMATCH")
         # Never move a preexisting directory while production is running.
         from .d_storage import check_output
         check_output(legacy)
+        # Verified compatibility junction: write new records at the physical
+        # destination. Retain existing ordinary legacy folders without moving
+        # or splitting their records; they still need a controlled migration.
+        if strict_root is not None and legacy.is_junction():
+            return target
         return legacy
     if target.is_symlink() or target.is_junction() or target.parent.is_symlink() or target.parent.is_junction():
         raise ValueError("UNEXPECTED_OUTPUT_REPARSE")
@@ -133,7 +156,7 @@ def _routed_output(home, pid, kind):
     if any(target.iterdir()):
         raise ValueError("UNBOUND_FILM_OUTPUT_REVIEW_REQUIRED")
     make_junction(legacy, target)
-    return legacy
+    return target if strict_root is not None else legacy
 
 def output_folder(home, pid):
     return _routed_output(home, pid, "records")

@@ -80,7 +80,8 @@ def active_roots(source_root):
              "gateway_logs": root / "08. LOGS" / "GATEWAYS",
              "exports": root / "04. OUTPUTS" / "EXPORTS"}
     for p in roots.values():
-        require_inside(p, root)
+        if require_inside(p, root) != p:
+            raise PermissionError("D_STORAGE_CANONICAL_ROOT_REPARSE: " + str(p))
         if not p.is_dir():
             raise FileNotFoundError("D_STORAGE_ROOT_MISSING: " + str(p))
     for key, name in (("media","media"),("backups","backups"),("logs","diagnostics")):

@@ -138,3 +138,25 @@ def test_missing_database_and_disabled_isolation(tmp_path,monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM","offscreen")
     monkeypatch.setenv("HUNGPV_D_STORAGE_ROOT",str(ctx.workspace))
     assert r.enabled_review(ctx.source) is None
+
+
+def test_suite_evidence_is_commit_specific_and_preserves_last_event(tmp_path):
+    from AI_REVIEW_SYNC import publish_test_result
+    ctx = context(tmp_path)
+    folder = ctx.root / "04. TEST_RESULTS"
+    passed = {"state": "PARSED", "tests": 2, "failures": 0, "errors": 0, "skipped": 0}
+    failed = {**passed, "failures": 1}
+    publish_test_result(ctx, "TARGETED", 0, passed)
+    publish_test_result(ctx, "FULL", 1, failed)
+    def read(path):
+        return json.loads(path.read_text(encoding="utf-8"))
+    assert read(folder / COMMIT / "TARGETED.json")["exit_code"] == 0
+    assert read(folder / COMMIT / "FULL.json")["exit_code"] == 1
+    assert read(folder / "LATEST_TESTS.json")["suite"] == "FULL"
+    second = "b" * 40
+    ctx.commit = second
+    publish_test_result(ctx, "TARGETED", 0, passed)
+    assert not (folder / second / "FULL.json").exists()
+    assert read(folder / "LATEST_FULL.json")["commit"] == COMMIT
+    assert read(folder / "LATEST_TARGETED.json")["commit"] == second
+    assert read(folder / COMMIT / "FULL.json")["exit_code"] == 1
