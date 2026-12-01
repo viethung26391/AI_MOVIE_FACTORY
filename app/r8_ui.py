@@ -336,14 +336,18 @@ class Workspace(QObject):
         from .hf12_local import ready as local_ready
         from .hf16_fix01j import settings as p1_settings
         p1cfg=p1_settings(self.home,pid)
-        from .cp07_studio_candidate import owner_path,authorize_production
-        runtime=None
+        from .cp07_studio_candidate import owner_path,authorize_production,verify_production_inputs
+        runtime=None;local_plan=None;qc_changes={}
         if owner_path(self.home,pid).exists():
             runtime=st.gpt_panel.cp07_sessions.get(pid)
             if runtime is None:
                 from .cp07_mega05_fix02b import restore_runtime
                 runtime=restore_runtime(st.gpt_panel,pid)
-            runtime=authorize_production(st.store,pid,runtime,mode)
+            runtime=verify_production_inputs(st.store,pid,runtime,mode)
+            if mode=='film':
+                from .cp07_system_preflight import qc_patch
+                qc_changes=qc_patch(p1cfg)
+            else:authorize_production(st.store,pid,runtime,mode)
         if runtime is None and mode=='film' and shot_ids is None and not regen and not (p1cfg['enabled'] and p1cfg['auto_muse_qc'] and p1cfg['unattended']) and local_ready(st.store,pid,ep):
             self.local_assemble(ep);return
         if runtime is None:
@@ -356,16 +360,22 @@ class Workspace(QObject):
         p=Plan(st.store,pid);sc,sh,slots=scope(p,ep,shot_ids)
         if not sc or not sh or not slots:raise ValueError('Chưa nhập và áp dụng kịch bản V7')
         if mode=='film':
-            if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):raise ValueError('Cần FFmpeg và FFprobe trong PATH trước khi sản xuất phim')
-            missing=[p.owners[s['owner_id']]['name'] for s in slots if asset_reuse.is_master(s) and p.owners[s['owner_id']]['status']!='APPROVED']
+            if runtime is not None:
+                from .cp07_system_preflight import inspect_local
+                local_plan=inspect_local(Path(__file__).resolve().parents[1],st.r7_model.text(),p1cfg)
+            else:
+                if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):raise ValueError('Cần FFmpeg và FFprobe trong PATH trước khi sản xuất phim')
+                if not Path(st.r7_model.text().strip()).joinpath('model.bin').is_file():raise ValueError('Cần cài model Audio QC local trong Cài đặt để tự kiểm tra thoại')
             # Engine blocks only affected scenes; independent work can proceed.
-            if not Path(st.r7_model.text().strip()).joinpath('model.bin').is_file():raise ValueError('Cần cài model Audio QC local trong Cài đặt để tự kiểm tra thoại')
         old=eng.read_json(eng.checkpoint(self.home,pid));_,all_sh,all_slots=p.scope('');base_slots=[s for s in all_slots if not pro_master.is_sheet(s)];budget=max(1,3*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
         auto=shot_ids is None and self.auto_enabled(pid) and pro_master.gpt_ready(st.store,pid);draft_sheets=mode=='master' and pro_master.gpt_ready(st.store,pid)
         attempts=self.quality_attempts.value()
         if auto and mode=='film' and not getattr(runtime,'studio_intelligence',False) and not pro_master.all_ready(st.store,pid):raise ValueError('Cần duyệt toàn bộ Master đúng phiên bản trước khi làm phim')
         budget=max(budget,attempts*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
-        if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Lệnh này cho phép gửi ảnh tham chiếu và (với sản xuất phim) video của đúng dự án tới Muse để tạo media/QC. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả."):return
+        if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Lệnh này cho phép gửi ảnh tham chiếu và (với sản xuất phim) video của đúng dự án tới Muse để tạo media/QC. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả." + ("\nTool sẽ tự bật QC Muse và Unattended bắt buộc của CP07; giữ nguyên các cài đặt khác." if qc_changes else "")):return
+        # Resume/automatic continuation already carries production authorization.
+        # A new explicit start uses the confirmation above. Do not write settings
+        # until the worker holds the existing production lock and checks readiness.
         import os
         if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS')!='1' and st.muse_url.text().strip().rstrip('/') in ('http://127.0.0.1:18610','http://localhost:18610') and st.gateway_manager.installed() and not st.gateway_manager.port_busy():
             try:st.gateway_manager.start()
@@ -375,19 +385,30 @@ class Workspace(QObject):
         self.active_pid=pid;self.auto_phase=mode if auto else ''
         if auto:self.set_auto(pid,'running_'+mode)
         client=runtime.muse_transport.client.fork() if runtime is not None else MuseClient(st.muse_token.text().strip(),st.muse_url.text().strip(),admin_key=st.muse_admin_token.text().strip())
-        model=st.r7_model.text().strip();allow=(mode=='film') if runtime is not None else st.muse_video_ref_experiment.isChecked();cap=min(10,st.gateway_concurrency.value(),muse_pool.gateway_limit(st.gateway_manager.directory) or st.gateway_concurrency.value());db=st.store.path;self.stop=threading.Event();stop=self.stop;home=self.home
+        model=local_plan['model'] if local_plan is not None else st.r7_model.text().strip();allow=(mode=='film') if runtime is not None else st.muse_video_ref_experiment.isChecked();cap=min(10,st.gateway_concurrency.value(),muse_pool.gateway_limit(st.gateway_manager.directory) or st.gateway_concurrency.value());db=st.store.path;self.stop=threading.Event();stop=self.stop;home=self.home
         self.snapshot={'status':'RUNNING','message':'Đã nhận lệnh · chuẩn bị kiểm tra Muse','mode':mode,'episode':ep,'project_id':pid,'shot_ids':shot_ids};self.master_msg.setText(self.snapshot['message'])
         def work(notify):
             from filelock import FileLock
             with FileLock(str(home/'r8_production.lock'),timeout=0):
                 local=Store(db,recover_progress=False)
                 try:
+                    local_report=None
+                    if local_plan is not None:
+                        from .cp07_system_preflight import verify_local,enable_authorized_qc
+                        local_report=verify_local(local_plan)
                     if runtime is not None:
                         from .cp07_mega05_fix02 import preflight
                         report=preflight(client,cap)
                         notify({'message':'Muse: đã kiểm tra Gateway/pool; Gateway xác thực phiên thật khi cấp lease','muse_preflight':report})
+                        if local_plan is not None:
+                            verify_production_inputs(local,pid,runtime,mode)
+                            if stop.is_set():return {'status':'PAUSED','project_id':pid,'message':'Đã dừng trước sản xuất'}
+                            local_report['qc_settings_enabled']=enable_authorized_qc(home,pid,p1cfg)
+                            notify({'message':'SMART PREFLIGHT · FFmpeg/FFprobe và model local sẵn sàng kiểm thử QC','system_preflight':local_report})
+                        authorize_production(local,pid,runtime,mode)
                     engine=eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc,production_runtime=runtime)
                     if runtime is not None:engine.state['muse_preflight']=report
+                    if local_report is not None:engine.state['system_preflight']=local_report
                     return engine.run()
                 finally:
                     local.close();client.session.close()

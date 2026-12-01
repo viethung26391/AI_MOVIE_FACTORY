@@ -65,3 +65,20 @@ def test_changed_runtime_refused(tmp_path,candidate):
     db,pid,rt,rec=candidate;prop=apply(db,pid,rec);approve(db,pid,prop)
     other=runtime(tmp_path,pid,Muse(tmp_path,pid),'M2')
     with pytest.raises(RouteError,match='CONNECTION_OR_POLICY_CHANGED'):authorize_production(db,pid,other,'master')
+
+
+def test_readonly_admission_keeps_strict_engine_qc_gate(tmp_path,candidate):
+    from app.cp07_studio_candidate import verify_production_inputs
+    from app.cp07_system_preflight import enable_authorized_qc
+    db,pid,rt,rec=candidate
+    prop=apply(db,pid,rec)
+    with pytest.raises(RouteError,match='SCRIPT_APPROVAL_REQUIRED'):
+        verify_production_inputs(db,pid,rt,'film')
+    approve(db,pid,prop)
+    cfg=j.settings(tmp_path,pid)
+    assert verify_production_inputs(db,pid,rt,'film') is rt
+    assert j.settings(tmp_path,pid)==cfg
+    with pytest.raises(RouteError,match='SCRIPT_FIRST_REQUIRED'):
+        authorize_production(db,pid,rt,'film')
+    enable_authorized_qc(tmp_path,pid,cfg)
+    assert authorize_production(db,pid,rt,'film') is rt

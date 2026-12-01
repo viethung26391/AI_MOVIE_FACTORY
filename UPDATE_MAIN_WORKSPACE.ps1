@@ -150,6 +150,7 @@ with ExitStack() as stack:
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
             $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
             if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
+            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE

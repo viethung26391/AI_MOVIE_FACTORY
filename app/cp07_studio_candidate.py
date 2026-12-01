@@ -245,10 +245,9 @@ def bound_runtime(home,pid,runtime):
     return runtime
 
 
-def authorize_production(store,pid,runtime,mode):
-    """Existing candidate, exact imported package, approved script, CP06 film path."""
+def verify_production_inputs(store,pid,runtime,mode):
+    """Read-only project binding and import checks, not permission to dispatch."""
     from .hf14_policy import script_approval
-    from .hf16_fix01j import settings
     home=store.path.parent
     bound_runtime(home,pid,runtime)
     owner,rec=verified_draft(home,pid)
@@ -257,8 +256,15 @@ def authorize_production(store,pid,runtime,mode):
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
     if not script_approval(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
+    return runtime
+
+
+def authorize_production(store,pid,runtime,mode):
+    """Strict engine admission; local preflight never bypasses QC."""
+    from .hf16_fix01j import settings
+    verify_production_inputs(store,pid,runtime,mode)
     if mode=='film':
-        cfg=settings(home,pid)
+        cfg=settings(store.path.parent,pid)
         if not (cfg['enabled'] and cfg['auto_muse_qc'] and cfg['unattended']):
             raise RouteError('CP07_SCRIPT_FIRST_REQUIRED · Bật FIX01J QC Muse và Unattended trong Cài đặt.')
     return runtime

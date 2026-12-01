@@ -2488,7 +2488,8 @@ class Studio(QMainWindow):
         probe=QPushButton('TEST MUSE THAM VẤN (POOL · TEXT/JSON)');probe.clicked.connect(lambda:self.safe(self.fix01_muse_probe));v.addWidget(probe)
         sessions=QPushButton('TEST PHIÊN MUSE ĐÃ GÁN ACCOUNT (không render)');sessions.clicked.connect(lambda:self.safe(self.fix01_muse_sessions));v.addWidget(sessions)
         jcfg=QPushButton('FIX01J · MODEL / SAI LỆCH THOẠI / NHỊP PHIM');jcfg.clicked.connect(lambda:self.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(self)));v.addWidget(jcfg)
-        self.r7_model=QLineEdit(str(Path(__file__).resolve().parents[1]/'models'/'faster-whisper-small'))
+        from .cp07_system_preflight import default_model
+        self.r7_model=QLineEdit(default_model(Path(__file__).resolve().parents[1]))
         v.addWidget(label('Model nhận dạng thoại local (chạy INSTALL_AUDIO_QC_WINDOWS.bat lần đầu, không gửi video ra ngoài)'));v.addWidget(self.r7_model)
         self.r7_auto_audio=QCheckBox('Tự phân tích thoại sau khi tải video (1 worker CPU, cần model local)');self.r7_auto_audio.setChecked(False);v.addWidget(self.r7_auto_audio)
         model_btn=QPushButton('CHỌN THƯ MỤC MODEL');model_btn.clicked.connect(lambda:self.safe(self.r7_choose_model));v.addWidget(model_btn)
