@@ -177,12 +177,13 @@ def remove_verified_link(link, target):
     os.rmdir(link)
 
 class Transaction:
-    def __init__(self, journal, prior_copies=None):
+    def __init__(self, journal, prior_copies=None, retain_cross_volume=False):
         self.prior_copies = dict(prior_copies or {})
+        self.retain_cross_volume = retain_cross_volume
         self.journal = Path(journal)
         self.stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
         self.data = {"schema": 1, "state": "IN_PROGRESS", "stamp": self.stamp,
-                     "operations": [], "retained": [], "worktrees": []}
+                     "operations": [], "retained": [], "worktrees": [], "optional_links": []}
         self.flush()
     def flush(self):
         atomic_json(self.journal, self.data)
@@ -207,9 +208,29 @@ class Transaction:
         except Exception:
             if exists(link) and link.is_junction() and same_path(link, target):
                 remove_verified_link(link, target)
-            op["state"] = "FAILED"
+            op["state"] = "MANUAL_REVIEW" if exists(link) else "FAILED"
             self.flush()
             raise
+    def optional_alias(self, link, target):
+        """Convenience aliases are not production dependencies."""
+        link, target = Path(link), Path(target)
+        item = {"link": str(link), "target": str(target)}
+        if not target.is_dir():
+            item["state"] = "NOT_PRESENT"
+        else:
+            try:
+                self.alias(link, target)
+                item["state"] = "LINKED"
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                # If creation partially succeeded or an unexpected path exists,
+                # do not pretend the path is safe. Never remove an unknown entry.
+                item["state"] = "UNAVAILABLE_RETAINED"
+                item["reason"] = type(exc).__name__
+                if isinstance(exc, subprocess.CalledProcessError):
+                    item["exit_code"] = exc.returncode
+                print("OPTIONAL_LINK_UNAVAILABLE:", link, item["reason"], flush=True)
+        self.data["optional_links"].append(item)
+        self.flush()
     def relocate(self, src, dst, *, allow_retained=False):
         src, dst = Path(src), Path(dst)
         if exists(dst):
@@ -234,6 +255,10 @@ class Transaction:
             self.retain(src, "REPARSE_OR_EFS: retained physical location")
             return
         same_volume = on_same_volume(src, dst.parent)
+        if not same_volume and self.retain_cross_volume and allow_retained:
+            self.alias(dst, src)
+            self.retain(src, "CROSS_VOLUME_RETAINED_BY_OPERATOR; ACL verification previously failed")
+            return
         backup = src.with_name(src.name + "_PRE_LAYOUT_" + self.stamp) if not same_volume else None
         if backup and exists(backup):
             raise FileExistsError("BACKUP_EXISTS")
@@ -442,7 +467,7 @@ def verify_rolled_back(previous):
             raise ValueError("UNKNOWN_PREVIOUS_OPERATION")
     return copies
 
-def migrate(root):
+def migrate(root, *, retain_cross_volume=False):
     root = Path(root).resolve()
     parent = root.parent
     if os.name != "nt":
@@ -488,7 +513,7 @@ def migrate(root):
     if previous is not None:
         # Keep the previous journal until all preflight checks have passed.
         os.rename(journal, journal.with_name("previous_" + uuid.uuid4().hex + ".json"))
-    tx = Transaction(journal, prior_copies=prior_copies)
+    tx = Transaction(journal, prior_copies=prior_copies, retain_cross_volume=retain_cross_volume)
     tx.data["source_head"] = git(root, "rev-parse", "HEAD")
     tx.data["db_before"] = before
     tx.flush()
@@ -549,8 +574,15 @@ def migrate(root):
             "06. RUNTIME/MODELS": root / "models",
         }
         for name, target in links.items():
-            if target.is_dir():
+            # The launcher uses the existing physical source/home, not these
+            # convenience links. Keep auth-state directories private in place.
+            if name in ("05. GATEWAYS/GPT2API_SOURCE", "05. GATEWAYS/MUSE2API", "06. RUNTIME/STUDIO_PYTHON"):
                 tx.alias(parent / name, target)
+            elif name.startswith("05. GATEWAYS/"):
+                tx.data["optional_links"].append({"link": str(parent / name), "target": str(target), "state": "PRIVATE_STATE_RETAINED"})
+                tx.flush()
+            else:
+                tx.optional_alias(parent / name, target)
         after = {name: db_check(home) for name, home in homes.items()}
         if before != after:
             raise ValueError("DATABASE_CONTENT_OR_COUNT_CHANGED")
@@ -558,7 +590,7 @@ def migrate(root):
         d = {"schema": SCHEMA, "state": "READY", "source_root": str(root),
              "profiles": profiles, "gpt_source": str(root / "gateway_gpt2api"),
              "muse_home": str(original), "ffmpeg": shutil.which("ffmpeg"),
-             "retained": tx.data["retained"], "journal": str(journal)}
+             "retained": tx.data["retained"], "optional_links": tx.data["optional_links"], "journal": str(journal)}
         atomic_json(manifest, d)
         try:
             read_layout(root)
@@ -595,10 +627,11 @@ def migrate(root):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--apply", action="store_true")
+    p.add_argument("--retain-cross-volume", action="store_true", help="Keep cross-volume originals authoritative; map verified junctions instead of copying.")
     a = p.parse_args()
     if not a.apply:
         raise SystemExit("Explicit --apply required; close all Studio windows first.")
-    migrate(Path(__file__).resolve().parent)
+    migrate(Path(__file__).resolve().parent, retain_cross_volume=a.retain_cross_volume)
 
 if __name__ == "__main__":
     main()
