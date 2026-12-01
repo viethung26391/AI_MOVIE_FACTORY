@@ -182,3 +182,24 @@ def install(shell):
     configure_settings(shell)
     configure_approval_bars(shell)
     configure_source(shell.creative)
+
+
+def _preview_value(value):
+    return ' '.join(str(value).split())[:160]
+
+
+def login_import_preview(rows, existing_labels):
+    """Local confirmation only; never serialize credentials or the raw CSV."""
+    existing = {str(x).strip().casefold() for x in existing_labels}
+    lines = ['\n\nXEM TRƯỚC · slot mới (không ghi đè):']
+    for name, server, _username, _secret in rows:
+        collision = ' · trùng tên hiển thị hiện có' if name.strip().casefold() in existing else ''
+        lines.append(_preview_value(name) + ' → ' + _preview_value(server) + collision)
+    return '\n'.join(lines)
+
+
+def proxy_import_preview(rows):
+    lines = ['\n\nXEM TRƯỚC · gán theo đúng Account ID:']
+    for aid, proxy in rows:
+        lines.append(_preview_value(aid) + ' → ' + _preview_value(proxy['server']))
+    return '\n'.join(lines)
