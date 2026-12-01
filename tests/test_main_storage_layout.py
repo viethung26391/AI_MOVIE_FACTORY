@@ -118,3 +118,84 @@ def test_new_project_routes_outputs_without_rewriting_paths(tmp_path, monkeypatc
     (p / "film.mp4").write_bytes(b"film")
     assert (out / "MOV_1" / "episodes" / "film.mp4").read_bytes() == b"film"
     assert w.episode_output_folder(home, "MOV_1") == p
+
+
+def test_prior_rollback_requires_restored_paths(tmp_path):
+    src = tmp_path / "old"
+    src.mkdir()
+    dst = tmp_path / "new"
+    stamp = "20261201_120000_12345678"
+    retained = dst.with_name(dst.name + "_RETAINED_" + stamp)
+    retained.mkdir()
+    journal = {"state": "ROLLED_BACK", "stamp": stamp, "operations": [
+        {"kind": "move", "state": "ROLLED_BACK", "src": str(src),
+         "dst": str(dst), "backup": str(tmp_path / "backup")}
+    ]}
+    assert m.verify_rolled_back(journal) == {(str(src), str(dst)): retained}
+    dst.mkdir()
+    with pytest.raises(ValueError, match="PREVIOUS_MOVE_PATH"):
+        m.verify_rolled_back(journal)
+
+def test_prior_rollback_incomplete_is_rejected():
+    with pytest.raises(ValueError, match="EXISTING_MIGRATION_JOURNAL"):
+        m.verify_rolled_back({"state": "MANUAL_REVIEW"})
+
+def test_reuse_exact_retained_copy(tmp_path, monkeypatch):
+    src = tmp_path / "old"
+    src.mkdir()
+    (src / "image.png").write_bytes(b"same")
+    retained = tmp_path / "retained"
+    retained.mkdir()
+    (retained / "image.png").write_bytes(b"same")
+    dst = tmp_path / "canonical"
+    calls = []
+    monkeypatch.setattr(m, "acl_copy_and_verify",
+                        lambda a, b, **kwargs: calls.append((a,b)))
+    m.cross_copy(src, dst, m.snapshot(src), retained)
+    assert calls == [(src, retained)]
+    assert not retained.exists()
+    assert (dst / "image.png").read_bytes() == b"same"
+    assert (src / "image.png").read_bytes() == b"same"
+
+@pytest.mark.skipif(os.name != "nt", reason="real Windows directory junction")
+def test_acl_failure_retains_original_and_completes_namespace(tmp_path, monkeypatch):
+    src = tmp_path / "old"
+    src.mkdir()
+    (src / "image.png").write_bytes(b"same")
+    dst = tmp_path / "canonical"
+    monkeypatch.setattr(m, "on_same_volume", lambda *_: False)
+    def failed_copy(*args, **kwargs):
+        dst.mkdir()
+        (dst / "partial.png").write_bytes(b"partial")
+        raise m.CrossVolumeCopyError("ROOT_ACL_VERIFY_FAILED_1")
+    monkeypatch.setattr(m, "cross_copy", failed_copy)
+    tx = m.Transaction(tmp_path / "journal.json")
+    tx.relocate(src, dst, allow_retained=True)
+    assert dst.is_junction()
+    assert w.same_path(src, dst)
+    assert (dst / "image.png").read_bytes() == b"same"
+    assert (src / "image.png").read_bytes() == b"same"
+    assert any("CROSS_VOLUME_COPY_RETAINED" in item["reason"]
+               for item in tx.data["retained"])
+    assert tx.data["operations"][0]["state"] == "ROLLED_BACK"
+    tx.rollback()
+    assert src.is_dir() and not src.is_junction()
+    assert not dst.exists()
+    assert (src / "image.png").read_bytes() == b"same"
+
+@pytest.mark.skipif(os.name != "nt", reason="real Windows directory junction")
+def test_acl_failure_does_not_allow_unverified_changed_source(tmp_path, monkeypatch):
+    src = tmp_path / "old"
+    src.mkdir()
+    (src / "image.png").write_bytes(b"before")
+    dst = tmp_path / "canonical"
+    monkeypatch.setattr(m, "on_same_volume", lambda *_: False)
+    def failed_copy(*args, **kwargs):
+        (src / "image.png").write_bytes(b"changed")
+        raise m.CrossVolumeCopyError("ROOT_ACL_VERIFY_FAILED_1")
+    monkeypatch.setattr(m, "cross_copy", failed_copy)
+    tx = m.Transaction(tmp_path / "journal.json")
+    with pytest.raises(m.CrossVolumeCopyError):
+        tx.relocate(src, dst, allow_retained=True)
+    assert not dst.exists()
+    assert (src / "image.png").read_bytes() == b"changed"
