@@ -32,7 +32,10 @@ from .proxy_sync import find_login_slot, resolve_pool_proxy
 from .proxy_status import reconcile_account
 from .progress import project_milestones, remote_percent, units_percent, STATE_LABELS
 
-from .workspace_paths import episode_output_folder
+from .workspace_paths import episode_output_folder, configure_launch
+from .d_storage import check_output
+if __name__ == '__main__':
+    configure_launch(Path(__file__).resolve().parents[1])
 
 APP_HOME=Path(os.environ.get('HUNGPV_MOVIE_HOME') or (Path.home()/'Documents'/'HungPV_AI_Movie_Studio_R1'))
 
@@ -187,7 +190,7 @@ class LoginWorker(QThread):
 class Studio(QMainWindow):
     def __init__(self,legacy_workspace=False):
         super().__init__()
-        self.setWindowTitle('AI MOVIE FACTORY V1 — R8 HF16 / CINEMA INTELLIGENCE PRO (FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01)')
+        self.setWindowTitle('AI MOVIE FACTORY V1 — R8 HF16 / CINEMA INTELLIGENCE PRO (FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01D)')
         self.legacy_workspace=legacy_workspace;self.r8=None
         self.resize(1340,850)
         APP_HOME.mkdir(parents=True,exist_ok=True)
@@ -248,7 +251,7 @@ class Studio(QMainWindow):
         if self.r8:self.r8.refresh(True)
         self.global_tasks=QLabel('LIVE TASKS · Chưa có tác vụ');self.global_tasks.setTextFormat(Qt.TextFormat.PlainText);self.global_tasks.setWordWrap(True);self.global_tasks.setMaximumWidth(430);self.global_tasks.setMaximumHeight(22);self.statusBar().addPermanentWidget(self.global_tasks,1)
         self.global_tasks_toggle=QPushButton('LIVE ▾');self.global_tasks_toggle.setCheckable(True);self.global_tasks_toggle.setChecked(False);self.global_tasks.hide();self.global_tasks_toggle.toggled.connect(self.global_tasks.setVisible);self.statusBar().addPermanentWidget(self.global_tasks_toggle)
-        self.statusBar().showMessage('R8 HF16 FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01 • Python 3.12 • ZIP 7.0 / Workflow V8.6')
+        self.statusBar().showMessage('R8 HF16 FIX02 P3.2.6 GENRE01 FIX01L UNIFIED CINEMA CP07 MEGA08 FIX01D • Python 3.12 • ZIP 7.0 / Workflow V8.6')
         self.auto_timer=QTimer(self)
         self.auto_timer.timeout.connect(self.auto_collect_tick)
         self.auto_timer.timeout.connect(lambda:self.safe(self.r7_auto_tick))
@@ -569,7 +572,12 @@ class Studio(QMainWindow):
         if not self.pid:raise ValueError('Hãy tạo/chọn dự án ở Tab 01')
         return self.pid
     def choose_path(self,suggested,filter='ZIP (*.zip)'):
-        path,_=QFileDialog.getSaveFileName(self,'Lưu file',str(APP_HOME/suggested),filter)
+        root = Path(os.environ['HUNGPV_D_STORAGE_ROOT']) if os.environ.get('HUNGPV_D_STORAGE_ROOT') else None
+        dest = (root/'04. OUTPUTS'/'EXPORTS') if root else APP_HOME
+        if root and filter.startswith('SQLite'):dest = root/'07. BACKUPS'/'LIVE_FILM'
+        if root and ('Diagnostic' in suggested or 'Log' in suggested):dest = root/'08. LOGS'/'LIVE_FILM'
+        path,_=QFileDialog.getSaveFileName(self,'Lưu file',str(dest/suggested),filter)
+        if path:check_output(path)
         return path
     def make_projects(self):
         w=QWidget();v=QVBoxLayout(w)
@@ -2445,7 +2453,7 @@ class Studio(QMainWindow):
         self.theme_button.setObjectName('studioThemeToggle')
         self.theme_button.clicked.connect(lambda _=False:self.safe(lambda:apply_theme(self,'light' if self.property('studioTheme')=='dark' else 'dark')))
         v.addWidget(self.theme_button)
-        v.addWidget(label('SQLite và thư viện media lưu dưới HUNGPV_MOVIE_HOME hoặc Documents/HungPV_AI_Movie_Studio_R1. '
+        v.addWidget(label('Workspace D-first: SQLite, media, output, temp và log của Studio theo kho đang hoạt động. '
                           'Muse2API lưu cookie/proxy password trong data riêng trên máy; không đưa vào ZIP hoặc log.'))
         self.setting_home=label('DATA: '+str(APP_HOME));v.addWidget(self.setting_home)
         backup=QPushButton('SAO LƯU SQLITE AN TOÀN');backup.clicked.connect(lambda:self.safe(self.do_backup))
