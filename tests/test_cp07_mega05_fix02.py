@@ -42,3 +42,11 @@ def test_contract_failure_no_admission():
 def test_refusal_latch(tmp_path,job):
     assert refusal_recorded(job)
     assert not permit(tmp_path,'P',job)
+
+@pytest.mark.parametrize('raw',['null','[]','"text"','{bad json'])
+def test_refusal_latch_malformed_receipt(raw):
+    assert refusal_recorded({'error':'REFUSED','response_json':raw})
+    assert not refusal_recorded({'error':'PROXY_ERROR','response_json':raw})
+
+def test_refusal_latch_missing_receipt():
+    assert refusal_recorded({'error':'REFUSED'})

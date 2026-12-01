@@ -55,7 +55,7 @@ def sheet_prompt(role,prompt,source=None):
       'pro_character_expression':'OUTPUT FORMAT IS MANDATORY: one 2-row by 3-column contact sheet, exactly SIX separate head-and-shoulders panels. Top row neutral, happy, sad; bottom row angry, afraid, surprised. Each panel must visibly differ in expression; same character, crop and neutral background. Do not return one portrait or a cinematic scene.',
       'pro_character_turnaround':'OUTPUT FORMAT: exactly five separated full-body views, front, left, right, rear, three-quarter. No duplicate angles; keep patch and accessories on the correct anatomical side.',
       'pro_environment_views':'OUTPUT FORMAT: exactly four separate panels of the same location with spatially distinct viewpoints; preserve fixed landmarks.',
-      'pro_environment_layout':'OUTPUT FORMAT: readable elevated isometric cutaway spatial reference showing the spatial relationship of the location's existing fixed landmarks and relative positions. Not an eye-level beauty shot.'}
+      'pro_environment_layout':'OUTPUT FORMAT: readable elevated isometric cutaway spatial reference showing the spatial relationships between existing fixed landmarks of the referenced location. Not an eye-level beauty shot.'}
     return prompt+('\n\n'+rules[role] if role in rules else '')
 
 def draft_versions(home,pid,episode):

@@ -31,7 +31,9 @@ def pre_send(job,response):
     return False
 
 def response_for(job):
-    try:return json.loads(job['response_json'] or '{}')
+    try:
+        value=json.loads(job.get('response_json') or '{}')
+        return value if isinstance(value,dict) else {}
     except (ValueError,TypeError):return {}
 
 def refusal_recorded(job):
