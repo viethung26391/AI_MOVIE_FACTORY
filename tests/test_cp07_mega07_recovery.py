@@ -60,3 +60,52 @@ def test_explicit_dependencies_never_waived():
     assert targeted_required_ids(plan(),[image('I1',['B'])],{'production_json':json.dumps({'native_required_slots':['D']})})=={'A','B','C','D'}
 def test_no_plan_no_relaxation():
     assert targeted_required_ids(None,[image('I1')]) is None
+
+
+def test_engine_exact_presend_replacement_and_no_duplicate(tmp_path):
+    from app import r8_engine as engine
+    from test_hf16_fix01h import fixture
+    from test_hf16_fix01g import Remote
+    from test_hf16_fix01f import AI
+    db,pid,sid,jid,resp=fixture(tmp_path)
+    _,sample=receipt()
+    raw=resp['gateway_raw']
+    raw.update(error='MuseGenerationError',media_recovery=sample['gateway_raw']['media_recovery'])
+    db.update_job(jid,'failed',raw=resp,error='MuseGenerationError')
+    class Client(Remote):
+        def job(self,*args):return resp
+    try:
+        c=Client(False)
+        e=engine.Engine(db,tmp_path,pid,'','film',c,direction_gpt=AI(),shot_ids=[sid],allow_refs=True)
+        e.shot_gate={'fixture':True}
+        assert e.can_submit(sid)[0]
+        with pytest.raises(ValueError,match='nguồn'):
+            e.submit(sid,'video','different',[],'9:16',10)
+        assert not c.calls
+        e.submit(sid,'video','fixture',[],'9:16',10)
+        assert len(c.calls)==1 and len(db.jobs(pid))==2
+        assert not e.can_submit(sid)[0]
+    finally:db.close()
+
+def test_engine_fresh_get_prevents_replacement_of_revived_job(tmp_path):
+    from app import r8_engine as engine
+    from test_hf16_fix01h import fixture
+    from test_hf16_fix01g import Remote
+    from test_hf16_fix01f import AI
+    db,pid,sid,jid,resp=fixture(tmp_path)
+    _,sample=receipt()
+    raw=resp['gateway_raw']
+    raw.update(error='MuseGenerationError',media_recovery=sample['gateway_raw']['media_recovery'])
+    db.update_job(jid,'failed',raw=resp,error='MuseGenerationError')
+    class Client(Remote):
+        def job(self,*args):return {'jobid':resp['jobid'],'status':'started','result':{}}
+    try:
+        c=Client(False)
+        e=engine.Engine(db,tmp_path,pid,'','film',c,direction_gpt=AI(),shot_ids=[sid],allow_refs=True)
+        e.shot_gate={'fixture':True}
+        assert e.can_submit(sid)[0]
+        with pytest.raises(ValueError,match='hoạt động lại'):
+            e.submit(sid,'video','fixture',[],'9:16',10)
+        assert not c.calls and len(db.jobs(pid))==1
+        assert db.one('SELECT status FROM muse_jobs WHERE id=?',(jid,))['status']=='started'
+    finally:db.close()
