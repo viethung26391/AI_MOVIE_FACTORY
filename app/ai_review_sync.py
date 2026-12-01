@@ -215,6 +215,7 @@ class Review:
         if not db_path.is_relative_to(self.workspace) or not db_path.is_file():
             raise ValueError("REVIEW_DATABASE_PATH_INVALID")
         counts={}
+        digest_rows=[]
         new=0
         with closing(sqlite3.connect(db_path.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
             db.row_factory=sqlite3.Row
@@ -237,12 +238,20 @@ class Review:
                 rows=db.execute(sql,(*args,LIMIT)).fetchall()
                 counts[table]=len(rows)
                 for row in rows:
-                    new+=int(self.incident(kind,projection(row)))
+                    projected=projection(row)
+                    new+=int(self.incident(kind,projected))
+                    # Rebuild from fixed read-only projections, never consume a
+                    # Drive-supplied report or include raw error strings.
+                    digest_rows.append({"kind":kind,**projected})
         # No continually rewritten timestamps; repeated scans are idempotent.
         self.write(self.root/"08. CURRENT_STATUS"/"REPORT_COVERAGE.json",
                    {"schema":SCHEMA,"observed_commit":self.commit,"recent_failure_rows":counts,
                     "per_table_limit":LIMIT,"scope":"Studio persisted failure states and R8 selected error events; not raw gateway logs, transient unpersisted states or all QC evidence",
                     "origin_commit_limitation":"Historical ledger rows do not establish event-time commit."})
+        lines=['OBSERVED COMMIT '+self.commit,'RECENT PERSISTED FAILURES; legacy event-time commit not recorded.','Counts may include different ledgers for the same incident.','']
+        for row in digest_rows:
+            lines.append(' | '.join(str(row.get(k) or '-') for k in ('kind','project_id','job_id','work_id','provider','state','stage','category','created_at','time')))
+        self.write_bytes(self.root/'03. ERROR_REPORTS'/'INCIDENTS_DIGEST.txt',('\n'.join(lines)+'\n').encode('utf-8'))
         return new
 
 def enabled_review(source):

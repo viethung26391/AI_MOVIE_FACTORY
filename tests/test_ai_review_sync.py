@@ -65,6 +65,8 @@ def test_projection_never_exports_raw_credentials(tmp_path):
     assert "HTTP_503_UNAVAILABLE_CAUSE_UNKNOWN" in combined
     assert "REVIEW_REQUIRED" in combined and "NOT_RECORDED_BY_LEGACY_LEDGER" in combined
     assert "SC001_SH001" in combined
+    summary=(ctx.root/'03. ERROR_REPORTS'/'INCIDENTS_DIGEST.txt').read_text(encoding='utf-8')
+    assert 'MUSE_JOB' in summary and 'PRIVATE_SECRET' not in summary and 'private@example.org' not in summary
 
 def test_path_escape_rejected(tmp_path):
     ctx=context(tmp_path)
