@@ -296,7 +296,8 @@ class GatewayManager:
             except (ManagerError, OSError, subprocess.SubprocessError) as exc:
                 raise ManagerError('Gateway không dùng Python 3.12 x64. Đóng Studio, dừng gateway rồi chạy MIGRATE_MUSE2API_PY312_WINDOWS.bat.') from exc
         # No shell, no privilege elevation. Auto-start disabled by default.
-        logdir=self.data_home/'gateway'/'logs';logdir.mkdir(parents=True,exist_ok=True)
+        logdir=Path(os.environ['HUNGPV_GATEWAY_LOG_ROOT']) if os.environ.get('HUNGPV_GATEWAY_LOG_ROOT') else self.data_home/'gateway'/'logs'
+        logdir.mkdir(parents=True,exist_ok=True)
         stdout=open(logdir/'muse2api_stdout.log','ab')
         env=os.environ.copy()
         env['MUSE2API_HOST']='127.0.0.1'
