@@ -91,6 +91,11 @@ function Invoke-OfflineChecks {
             Write-Host '===== PINNED SOURCE SHA256 / PYTHON SYNTAX =====' -ForegroundColor Cyan
             & $Py (Join-Path $TestRoot 'workspace_media_audit.py') --root $TestRoot --ref $Commit --sha256-report (Join-Path $Run 'SHA256SUMS_COMMITTED_SOURCE.txt')
             if ($LASTEXITCODE -ne 0) { throw 'PINNED SOURCE INTEGRITY FAILED' }
+            if ($VerifyOnly) {
+                Write-Host '===== ACTUAL D STORAGE ROOTS / READ ONLY =====' -ForegroundColor Cyan
+                & $Py -c "import sys; from pathlib import Path; from app.d_storage import read_policy,active_roots; s=Path(sys.argv[1]); assert read_policy(s) is not None; r=active_roots(s); print('ACTUAL D ROOTS PASS:',len(r)); print('DIAGNOSTICS BINDING VERIFIED')" $Root
+                if ($LASTEXITCODE -ne 0) { $Failures += 'ACTUAL_D_STORAGE_ROOTS' }
+            }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
             $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py','tests/test_r8_hf03_reliability.py')
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_release_integrity.py')) { $Targeted += 'tests/test_release_integrity.py' }
