@@ -59,3 +59,32 @@ EXPORTS/
 # Encrypted Windows API vaults and temporary atomic-write files
 *.dpapi
 **/.managed-*
+
+# Additional production media formats and mixed-case extensions.
+# Tracked source assets are NOT removed by ignore rules. Review before untracking.
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[mM][kK][vV]
+*.[aA][vV][iI]
+*.[wW][eE][bB][mM]
+*.[mM]4[vV]
+*.[pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[wW][eE][bB][pP]
+*.[gG][iI][fF]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[aA][vV][iI][fF]
+*.[hH][eE][iI][cC]
+*.[wW][aA][vV]
+*.[mM][pP]3
+*.[mM]4[aA]
+*.[fF][lL][aA][cC]
+*.[oO][gG][gG]
+*.[aA][aA][cC]
+*.[oO][pP][uU][sS]
+
+# Local workspace reports, not a release source artifact
+WORKSPACE_MEDIA_AUDIT_LOCAL.json
