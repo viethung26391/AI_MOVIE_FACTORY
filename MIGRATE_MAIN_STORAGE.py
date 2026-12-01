@@ -157,7 +157,10 @@ class Transaction:
             raise FileExistsError("LAYOUT_DESTINATION_EXISTS: " + str(dst))
         dst.parent.mkdir(parents=True, exist_ok=True)
         if not exists(src):
+            op = self.record({"kind": "mkdir", "path": str(dst), "state": "INTENT"})
             dst.mkdir()
+            op["state"] = "DONE"
+            self.flush()
             self.alias(src, dst)
             return
         if not src.is_dir():
@@ -200,6 +203,13 @@ class Transaction:
             self.flush()
             raise
     def undo(self, op):
+        if op["kind"] == "mkdir":
+            path = Path(op["path"])
+            if exists(path):
+                if reparse(path) or any(path.iterdir()):
+                    raise ValueError("ROLLBACK_DIRECTORY_NOT_EMPTY_OR_REPARSE")
+                path.rmdir()
+            return
         if op["kind"] == "alias":
             link, target = Path(op["link"]), Path(op["target"])
             if exists(link):
@@ -299,7 +309,7 @@ def old_source_references(homes, old):
                         return True
     return False
 
-def archive_test(root, parent, tx, homes, referenced):
+def archive_test(root, parent, tx, referenced):
     worktree = parent / "CP07_GPT_FIX01_TEST_02"
     if not exists(worktree):
         return
@@ -326,7 +336,7 @@ def archive_test(root, parent, tx, homes, referenced):
     except Exception as e:
         # No force, no rm -rf, no deletion of ignored files or unverified worktrees.
         tx.data["worktrees"].append({"source": str(worktree), "action": "REVIEW_REQUIRED",
-                                    "reason": type(e).__name__})
+                                    "reason": str(e) if isinstance(e, ValueError) else type(e).__name__})
     tx.flush()
 
 def migrate(root):
@@ -460,7 +470,7 @@ def migrate(root):
     # Commit the verified directory layout before optional worktree cleanup.
     tx.data["state"] = "READY"
     tx.flush()
-    archive_test(root, parent, tx, homes.values(), referenced)
+    archive_test(root, parent, tx, referenced)
     report = parent / "08. LOGS" / ("workspace_migration_" + tx.stamp + ".json")
     atomic_json(report, tx.data)
     print("WORKSPACE_LAYOUT_READY")
