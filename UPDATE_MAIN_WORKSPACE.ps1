@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$SourceRoot,
     [Parameter(Mandatory=$true)][string]$Commit,
-    [switch]$ActivateDStorage
+    [switch]$ActivateDStorage,
+    [switch]$EnableAIReview
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -20,6 +21,15 @@ function Git-Run {
     & git @args
     if ($LASTEXITCODE -ne 0) { throw ('GIT FAILED: ' + ($args -join ' ')) }
 }
+function Publish-ReviewTest([string]$Suite,[string]$JUnit,[int]$ExitCode) {
+    if (!$ReviewEnabled) { return }
+    $ReviewScript = Join-Path $Root 'AI_REVIEW_SYNC.py'
+    if (!(Test-Path -LiteralPath $ReviewScript -PathType Leaf)) { return }
+    try {
+        & $Py $ReviewScript --test-result $Suite --junit $JUnit --exit-code $ExitCode
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
+    } catch { Write-Warning 'AI REVIEW test projection unavailable; local JUnit retained.' }
+}
 function Assert-Clean {
     $d = @(Git-Run status --porcelain --untracked-files=normal)
     if ($d.Count) { $d | Write-Host; throw 'DIRTY SOURCE - no overwrite; review local changes.' }
@@ -29,6 +39,8 @@ function Assert-Ancestor([string]$Old,[string]$New) {
     if ($LASTEXITCODE -ne 0) { throw 'DIVERGED HISTORY - no overwrite or force push.' }
 }
 if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned commit required.' }
+$ReviewMarker = Join-Path $Parent '02. DATA\ai_review_enabled.json'
+$ReviewEnabled = $EnableAIReview -or (Test-Path -LiteralPath $ReviewMarker -PathType Leaf)
 $DPolicy = Join-Path $Parent '02. DATA\d_drive_policy.json'
 if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
     $P = Get-Content -LiteralPath $DPolicy -Raw | ConvertFrom-Json
@@ -136,11 +148,19 @@ with ExitStack() as stack:
                 [Environment]::SetEnvironmentVariable($k,$Vars[$k],'Process')
             }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
-            & $Py -m pytest -q tests/test_cp07_mega07_recovery.py tests/test_workspace_media_audit.py tests/test_main_storage_layout.py tests/test_d_storage.py --basetemp (Join-Path $Run 'pytest-targeted')
-            if ($LASTEXITCODE -ne 0) { throw 'TARGETED TEST FAILED' }
+            $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py')
+            if (Test-Path -LiteralPath (Join-Path $Root 'tests/test_ai_review_sync.py')) { $Targeted += 'tests/test_ai_review_sync.py' }
+            $TargetXml = Join-Path $Run 'targeted-junit.xml'
+            & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
+            $TargetExit = $LASTEXITCODE
+            Publish-ReviewTest 'TARGETED' $TargetXml $TargetExit
+            if ($TargetExit -ne 0) { throw 'TARGETED TEST FAILED' }
             Write-Host '===== FULL REGRESSION =====' -ForegroundColor Cyan
-            & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full')
-            if ($LASTEXITCODE -ne 0) { throw 'FULL REGRESSION FAILED' }
+            $FullXml = Join-Path $Run 'full-junit.xml'
+            & $Py -m pytest -q tests --basetemp (Join-Path $Run 'pytest-full') --junitxml $FullXml
+            $FullExit = $LASTEXITCODE
+            Publish-ReviewTest 'FULL' $FullXml $FullExit
+            if ($FullExit -ne 0) { throw 'FULL REGRESSION FAILED' }
         } finally {
             foreach ($k in $Old.Keys) { [Environment]::SetEnvironmentVariable($k,$Old[$k],'Process') }
         }
@@ -193,6 +213,17 @@ with ExitStack() as stack:
         Assert-Clean
     }
     Git-Run push origin refs/heads/main:refs/heads/main
+    if ($ReviewEnabled) {
+        Write-Host '===== AI REVIEW SOURCE / REPORT PUBLICATION =====' -ForegroundColor Cyan
+        try {
+            $PrevReviewBytecode = $env:PYTHONDONTWRITEBYTECODE
+            try {
+                $env:PYTHONDONTWRITEBYTECODE = '1'
+                & $Py (Join-Path $Root 'AI_REVIEW_SYNC.py') --publish
+                if ($LASTEXITCODE -ne 0) { Write-Warning 'AI REVIEW publication incomplete; source update remains accepted.' }
+            } finally { $env:PYTHONDONTWRITEBYTECODE = $PrevReviewBytecode }
+        } catch { Write-Warning 'AI REVIEW publication incomplete; source update remains accepted.' }
+    }
     Write-Host '===== MAIN WORKSPACE TRANSITION PASS =====' -ForegroundColor Green
     Write-Host "MAIN: $Commit"
     Write-Host "BACKUP AND LOCAL AUDIT: $Run"
