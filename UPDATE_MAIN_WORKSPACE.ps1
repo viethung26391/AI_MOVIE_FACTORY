@@ -104,7 +104,7 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp07_system_preflight.py')) { $Targeted += 'tests/test_cp07_system_preflight.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
-            $Targeted += @('tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py')
+            $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py')
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE
@@ -162,10 +162,10 @@ $ReviewMarker = Join-Path $Parent '02. DATA\ai_review_enabled.json'
 $ReviewEnabled = $EnableAIReview -or (Test-Path -LiteralPath $ReviewMarker -PathType Leaf)
 $DPolicy = Join-Path $Parent '02. DATA\d_drive_policy.json'
 if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
-    $P = Get-Content -LiteralPath $DPolicy -Raw | ConvertFrom-Json
-    if ($P.state -ne 'READY') { throw 'D STORAGE POLICY NOT READY' }
+    $DStoragePolicy = Get-Content -LiteralPath $DPolicy -Raw | ConvertFrom-Json
+    if ($DStoragePolicy.state -ne 'READY') { throw 'D STORAGE POLICY NOT READY' }
     $Heads = @((Join-Path $Parent '02. DATA\LIVE_FILM'))
-    if ($P.active_home -ne $Heads[0]) { throw 'D STORAGE HOME MISMATCH' }
+    if ($DStoragePolicy.active_home -ne $Heads[0]) { throw 'D STORAGE HOME MISMATCH' }
 } elseif ($ActivateDStorage) {
     # Old C project data is optional for this cutover. Back up the existing
     # active D database; the separate archive step may skip unavailable old data.
@@ -174,8 +174,8 @@ if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
     $Heads = @($MuseHome)
     if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
 }
-foreach ($p in @($Py,(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
-    if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Existing required file not found: $p" }
+foreach ($RequiredFile in @($Py,(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
+    if (!(Test-Path -LiteralPath $RequiredFile -PathType Leaf)) { throw "Existing required file not found: $RequiredFile" }
 }
 foreach ($h in $Heads) {
     if (!(Test-Path -LiteralPath (Join-Path $h 'studio.db') -PathType Leaf)) { throw 'Existing active database missing' }
@@ -200,13 +200,28 @@ try {
     Assert-Ancestor $LocalMain $Commit
     Assert-Ancestor $RemoteMain $Commit
     if ($VerifyOnly) {
+        if (!(Test-Path -LiteralPath $DPolicy -PathType Leaf)) { throw 'VerifyOnly requires active D storage.' }
+        # PowerShell variable names are case-insensitive. Keep the D policy
+        # separate from loop variables and validate the configured source before
+        # creating the detached worktree. Never guess a receiver installation.
+        $ReceiverMuseHome = [string]$DStoragePolicy.muse_home
+        if ([string]::IsNullOrWhiteSpace($ReceiverMuseHome) -or -not [System.IO.Path]::IsPathRooted($ReceiverMuseHome)) {
+            throw 'MUSE RECEIVER HOME MISSING OR INVALID IN D STORAGE POLICY'
+        }
+        $ReceiverSource = Join-Path -Path $ReceiverMuseHome -ChildPath 'gateway\muse2api'
+        if (!(Test-Path -LiteralPath $ReceiverSource -PathType Container)) { throw 'MUSE RECEIVER SOURCE DIRECTORY NOT FOUND' }
+        foreach ($ReceiverModule in @('hf16_native_artifacts.py','hf16_text_jobs.py')) {
+            if (!(Test-Path -LiteralPath (Join-Path $ReceiverSource $ReceiverModule) -PathType Leaf)) {
+                throw "MUSE RECEIVER SOURCE FILE NOT FOUND: $ReceiverModule"
+            }
+        }
+        Write-Host 'MUSE RECEIVER SOURCE PATH PREFLIGHT PASS (READ ONLY)'
         & $Py -c "from pathlib import Path; import sys; root,work=map(Path,sys.argv[1:]); assert root.drive.upper()=='D:' and root.resolve()==root and work.resolve()==work and work==root.parent/'07. BACKUPS'/'MAIN_UPDATES'; print('ISOLATED D BACKUP PATH PASS')" $Root $Work
         if ($LASTEXITCODE -ne 0) { throw 'Verification backup path invalid.' }
     }
     New-Item -ItemType Directory -Path $Run -Force | Out-Null
     $GatewayDiff = @(Git-Run diff --name-only $Before $Commit -- gateway_gpt2api)
     if ($VerifyOnly) {
-        if (!(Test-Path -LiteralPath $DPolicy -PathType Leaf)) { throw 'VerifyOnly requires active D storage.' }
         $TestRoot = Join-Path $Run 'candidate'
         Write-Host '===== VERIFY ONLY / DETACHED WORKTREE =====' -ForegroundColor Cyan
         Git-Run -c core.autocrlf=false worktree add --detach $TestRoot $Commit
@@ -214,7 +229,6 @@ try {
         Write-Host "REPORTS: $Run"
         try {
             Write-Host '===== MUSE RECEIVER EXACT SOURCE / ISOLATED FIXTURE TEST =====' -ForegroundColor Cyan
-            $ReceiverSource = Join-Path $P.muse_home 'gateway\muse2api'
             $ReceiverStage = Join-Path $Run 'muse-receiver-candidate'
             & $Py -B (Join-Path $TestRoot 'STAGE_MUSE_RECEIVER.py') $ReceiverSource $ReceiverStage
             if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER SOURCE STAGING FAILED' }
