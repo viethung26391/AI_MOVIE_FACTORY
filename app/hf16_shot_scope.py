@@ -125,6 +125,15 @@ def verify_video_evidence(store,pid,sh):
         from .cp07_master_reference_plan import decision
         d=decision(store,pid,Plan(store,pid),store.scene(pid,sh['scene_id']))
         if d is None or digest(d)!=gate['master_reference_plan_sha256']:raise ValueError('Master reference plan changed; keep video, no resend')
+    from .cp07_studio_candidate import owner_path,read_owner
+    from .cp07_ufs_prop_master import enabled,resolve_refs,append_refs
+    home=store.path.parent;owner=read_owner(home,pid) if owner_path(home,pid).is_file() else {}
+    if enabled(owner):
+        props=resolve_refs(store,pid,owner,ctx,obj)
+        if gate.get('prop_refs')!=[{'slot_id':sid,'asset_id':a['asset_id'],'sha256':a['sha256']} for sid,a in props]:
+            raise ValueError('UFS prop reference receipt changed; keep video, no resend')
+        refs=append_refs(refs,[a for _,a in props])
+    elif 'prop_refs' in gate:raise ValueError('UFS prop owner missing; keep video, no resend')
     actual=[{'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs]
     if gate['shot_id']!=sh['id'] or gate['input_sha256']!=ctx['input_sha256'] or gate['direction_sha256']!=digest(obj) or gate['refs']!=actual or gate.get('assets')!=gate_assets(store,pid,Plan(store,pid),sh,gate.get('professional',False),targeted=targeted):
         raise ValueError('Video Shot có Direction/reference đã thay đổi; giữ file, cần đối soát, không tự gửi lại')

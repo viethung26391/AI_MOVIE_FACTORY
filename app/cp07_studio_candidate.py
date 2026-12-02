@@ -94,6 +94,10 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_prop_master_version' in rec:
+        from .cp07_ufs_prop_master import VERSION
+        if rec['ufs_prop_master_version']!=VERSION or 'ufs_auto_version' not in rec or 'ufs_recipe_plan' not in rec:
+            raise RouteError('UFS_PROP_MASTER_OWNER_INVALID')
     if 'ufs_prop_registry_version' in rec:
         from .cp07_ufs_props import VERSION
         if rec['ufs_prop_registry_version']!=VERSION or 'ufs_serial_continuity_version' not in rec:
@@ -262,7 +266,10 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
                 recipe_plan=compile_research_recipe(recipe_bundle,recipe_id,
                     author_input_snapshot(store.project(pid),note,runtime.policy),recipe_inputs)
-                if auto_az:body['ufs_auto_version']=AUTO_VERSION
+                if auto_az:
+                    body['ufs_auto_version']=AUTO_VERSION
+                    from .cp07_ufs_prop_master import VERSION as PROP_MASTER_VERSION
+                    body['ufs_prop_master_version']=PROP_MASTER_VERSION
                 if recipe_plan['catalog_selection']['state']=='AI_PROPOSAL_REQUIRED':
                     if first is None:
                         # A late Skill selection must have the same durable input

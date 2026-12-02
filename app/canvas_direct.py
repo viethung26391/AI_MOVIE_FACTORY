@@ -23,7 +23,7 @@ def navigation(scenes):
 def action(code,label,target='',reason='',**extra):
     return dict(code=code,label=label,target=target,reason=reason,**extra)
 
-ROLE_LABELS={'master':'Master','first_keyframe':'khung hình đầu','last_keyframe':'khung hình cuối','storyboard':'Storyboard','keyframe':'khung hình','character_sheet':'hồ sơ nhân vật','environment_sheet':'hồ sơ bối cảnh','reference':'tham chiếu'}
+ROLE_LABELS={'ufs_prop_master':'Master đạo cụ','master':'Master','first_keyframe':'khung hình đầu','last_keyframe':'khung hình cuối','storyboard':'Storyboard','keyframe':'khung hình','character_sheet':'hồ sơ nhân vật','environment_sheet':'hồ sơ bối cảnh','reference':'tham chiếu'}
 def role_label(role):
     from .pro_master import LABELS
     return LABELS.get(role,ROLE_LABELS.get(role,role))
@@ -69,6 +69,7 @@ class Plan:
             if not exists(a.get('local_path')):
                 o=self.owners.get(parent['owner_id'],{}) if parent else {};name2=o.get('name') or (parent['role']+' · '+parent['owner_id'] if parent else dep)
                 return action('blocked','Chờ ảnh tham chiếu',sid,'Cần ảnh đã khóa: '+name2)
+        if s['owner_type']=='prop':return action('blocked','AUTO Master đạo cụ',sid,'Tiếp tục sản xuất phim để dùng đúng hàng đợi và kiểm định Muse')
         if not spec.get('prompt'):return action('blocked','Thiếu prompt',sid,'Cần bổ sung kế hoạch ảnh')
         return action('image',('Tạo lại ảnh ' if self.jobs.get(sid) else 'Tạo ảnh ')+role_label(name),sid,retry=bool(self.jobs.get(sid)))
     def owned(self,typ,t):return [s for s in self.slots if s['owner_type']==typ and s['owner_id']==t]

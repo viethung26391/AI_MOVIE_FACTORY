@@ -31,13 +31,20 @@ def review_candidate(store,pid,slot,asset,muse,stop):
     parents=json.loads(attempt['inputs'])
     for parent,old in parents.items():
         if native.resolve(store,pid,parent)['asset_id']!=old:raise RouteError('UFS_MASTER_REVIEW_PARENT_CHANGED')
-    o=owner(store,pid,slot['owner_type'],slot['owner_id'])
-    if not o:raise RouteError('UFS_MASTER_REVIEW_OWNER')
     spec=json.loads(slot['spec'])
-    ctx={'project_id':pid,'slot_id':sid,'candidate_sha256':asset['sha256'],
-         'role':slot['role'],'name':o['name'],'description':o['description'],
-         'prompt':spec.get('prompt',''),'negative_prompt':spec.get('negative_prompt',''),
-         'parent_asset_ids':parents}
+    if slot['owner_type']=='prop':
+        from .cp07_ufs_prop_master import context,read_slot
+        from .cp07_studio_candidate import read_owner
+        if parents or read_slot(store,pid,read_owner(store.path.parent,pid),spec['ufs_prop'])!=slot:
+            raise RouteError('UFS_PROP_MASTER_REVIEW_SCOPE')
+        ctx=context(slot,asset)
+    else:
+        o=owner(store,pid,slot['owner_type'],slot['owner_id'])
+        if not o:raise RouteError('UFS_MASTER_REVIEW_OWNER')
+        ctx={'project_id':pid,'slot_id':sid,'candidate_sha256':asset['sha256'],
+             'role':slot['role'],'name':o['name'],'description':o['description'],
+             'prompt':spec.get('prompt',''),'negative_prompt':spec.get('negative_prompt',''),
+             'parent_asset_ids':parents}
     identity=digest({'schema':VERSION,'context':ctx})
     root=store.path.parent/'hf16'/require_id(pid)/'ufs_master_review'/sid/aid
     p=root/'review.json'
@@ -73,7 +80,7 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         if not attachment.exists():link.atomic(attachment,raw)
     prompt=('Review actual attached image or labeled comparison. First panel is CANDIDATE; '
             'other panels are locked references, if present. Evaluate usefulness as the named Master or sheet, '
-            'identity, wardrobe, landmarks, composition and required view variety. Do not invent unseen detail. '
+            'identity, wardrobe, landmarks, composition and required view variety. For a physical prop, check exact authored shape, materials, color, markings and clean reference composition; not a character sheet. Do not invent unseen detail. '
             'Return JSON only: candidate_sha256 (echo supplied candidate ID), decision USE, REPAIR or UNCERTAIN, '
             'reason. USE only if suitable for its actual role; REPAIR for concrete significant defect; UNCERTAIN '
             'if evidence insufficient. Do not claim human approval.\n'+json.dumps(ctx,sort_keys=True,ensure_ascii=False,separators=(',',':')))

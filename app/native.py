@@ -359,6 +359,9 @@ def resolve(store,pid,sid,seen=None):
     s=get_slot(store,pid,sid); require(s and s['selected_asset_id'],'Slot chưa có ảnh đã chọn: '+str(sid))
     a=verify_asset(store,pid,store.asset(pid,s['selected_asset_id']),master=s['role']=='master' and s['owner_type'] in ('character','environment'))
     require(a['owner_type']==s['owner_type'] and a['owner_id']==s['owner_id'],'Ảnh sai owner')
+    if s['owner_type']=='prop':
+        from .cp07_ufs_prop_master import assert_review
+        assert_review(store,pid,s,a)
     # Check parent reference versions that generated this candidate; never silently rebind.
     attempt=store.one('SELECT * FROM native_attempts WHERE slot_id=? AND asset_id=?',(sid,a['asset_id']))
     if attempt:
@@ -372,6 +375,7 @@ def prepare(store,pid,sid):
     if s and is_master(s) and not s['selected_asset_id']:
         sync(store,pid,s['owner_type'],s['owner_id']);s=get_slot(store,pid,sid)
     require(s and not s['selected_asset_id'],'Slot đã duyệt hoặc không tồn tại')
+    require(s['owner_type']!='prop','Master đạo cụ thuộc AUTO đã khóa; tiếp tục từ Sản xuất phim')
     block=master_block(store,pid,s);require(not block,block)
     spec=json.loads(s['spec']);require(spec.get('prompt'),'Slot không có producer')
     active=store.one("SELECT j.id FROM native_attempts a JOIN muse_jobs j ON j.id=a.job_id WHERE a.slot_id=? AND LOWER(j.status) NOT IN ('failed','error','cancelled','downloaded')",(sid,));require(not active,'Slot còn job chưa giải quyết')
@@ -392,6 +396,9 @@ def select_candidate(store,pid,sid,aid):
         require(im.width>=64 and im.height>=64,'Ảnh quá nhỏ');im.verify()
     attempt=store.one('SELECT * FROM native_attempts WHERE project_id=? AND slot_id=? AND asset_id=?',(pid,sid,aid));require(attempt,'Ảnh không phải candidate của slot')
     for parent,old in json.loads(attempt['inputs']).items(): require(resolve(store,pid,parent)['asset_id']==old,'Reference thay đổi trong khi tạo')
+    if s['owner_type']=='prop':
+        from .cp07_ufs_prop_master import assert_review
+        assert_review(store,pid,s,a)
     # Never replace an established Master via a second request's candidate.
     from .asset_reuse import is_master,owner
     if is_master(s):

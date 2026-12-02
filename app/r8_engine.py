@@ -130,11 +130,15 @@ class Engine:
         self.store=store;self.home=Path(home);self.pid=pid;self.ep=ep;self.mode=mode;self.client=client;self.model=model;self.capacity=max(1,int(capacity));self.stop=stop or threading.Event();self.notify=notify or (lambda x:None);self.allow_refs=allow_refs;self.regen_owner=regen_owner
         from .cp07_ufs_auto import auto_master_enabled
         self.ufs_auto=bool(production_runtime is not None and mode in ('master','film') and autonomous and auto_master_enabled(store,pid))
+        self.prop_master_enabled=False
         self.serial_owner=None;self.serial_ids=[];self.serial_completed={};self.serial_ep=None
         if production_runtime is not None and mode=='film':
             from .cp07_studio_candidate import read_owner
             from .cp07_ufs_serial import enabled,episode_ids,completed_prefix,next_episode
             owner=read_owner(home,pid)
+            from .cp07_ufs_prop_master import enabled as prop_enabled
+            self.prop_master_enabled=prop_enabled(owner)
+            if self.prop_master_enabled and not self.ufs_auto:raise ValueError('UFS_PROP_MASTER_REQUIRES_AUTO')
             if enabled(owner):
                 self.serial_owner=owner;self.serial_ids=episode_ids(store.scenes(pid))
                 self.serial_completed=completed_prefix(store,home,pid,owner,self.serial_ids)
@@ -627,6 +631,13 @@ class Engine:
         if self.direction_gpt is not None and s['owner_type']=='keyframe':
             sh=self.store.shot(self.pid,s['owner_id']);direction=self.direction(sh)
             obj=direction[0];tail=s['role']=='last_keyframe';states={k:{part:seg[-1 if tail else 0]['v'] for part,seg in tracks.items()} for k,tracks in obj['actors'].items()}
+            if self.prop_master_enabled:
+                from .cp07_ufs_prop_master import ensure_for_shot,prompt_binding
+                props=ensure_for_shot(self,self.direction_contexts[sh['id']],obj,[refs[x] for x in keys])
+                if props is None:return
+                for sid,a in props:
+                    if a['asset_id'] not in [refs[x]['asset_id'] for x in keys]:keys.append(sid);refs[sid]=a
+                prompt+=prompt_binding(props)+'\nHF16 STATIC PROP STATE: '+json.dumps({p['id']:p['tracks'][-1 if tail else 0]['v'] for p in obj['props']},ensure_ascii=False)
             prompt+='\nHF16 STATIC FRAME STATE (authoritative for pose, preserve approved references): '+json.dumps(states,ensure_ascii=False)
         if extra:prompt+='\nAdditional multi-view reference sheets are identity/layout guidance only. Render ONE clean cinematic frame (or the requested storyboard), not a copy of the reference grid.'
         from .film_skill_recipe import media_prompt_for_project
@@ -636,7 +647,7 @@ class Engine:
     def _video(self,sh):
         refs=native.shot_assets(self.store,self.pid,sh)
         if refs is None:raise ValueError('Cần gói sản xuất native schema 3.0')
-        planned=self.direction(sh)
+        planned=self.direction(sh);prop_refs=[]
         if self.smart:
             from .hf16_shot_scope import verify_shot_gate,continuity_ready,gate_assets
             from .hf16_direction import context_for
@@ -647,15 +658,24 @@ class Engine:
             d=decision(self.store,self.pid,plan,self.store.scene(self.pid,sh['scene_id'])) if self.professional else None
             targeted=bool(self.autonomous and getattr(self.production_runtime,'studio_intelligence',False) and d is not None)
             refs=verify_shot_gate(self.store,self.pid,plan,sh,self.professional,targeted=targeted)
+            if self.prop_master_enabled:
+                from .cp07_ufs_prop_master import ensure_for_shot,append_refs
+                prop_refs=ensure_for_shot(self,ctx,planned[0],refs)
+                if prop_refs is None:return
+                refs=append_refs(refs,[a for _,a in prop_refs])
             from .hf16_rules import digest
             self.shot_gate={'shot_id':sh['id'],'input_sha256':ctx['input_sha256'],'direction_sha256':digest(planned[0]),'refs':[{ 'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs], 'state':'SHOT_TECHNICAL_GATE_NOT_SCENE_APPROVAL','professional':self.professional,'assets':gate_assets(self.store,self.pid,plan,sh,self.professional,targeted=targeted)}
             if d is not None:self.shot_gate['master_reference_plan_sha256']=digest(d)
             if targeted:self.shot_gate['reference_scope']='AI_IMAGE_TARGETS_V1'
+            if self.prop_master_enabled:self.shot_gate['prop_refs']=[{'slot_id':sid,'asset_id':a['asset_id'],'sha256':a['sha256']} for sid,a in prop_refs]
         prompt=dialogue_r7.prompt_for(sh)
         if planned:prompt+='\n\nHF16 detailed plan takes precedence over generic motion descriptions while preserving approved story and dialogue:\n'+planned[1]
         from .hf16_fix01l import voice_targets
         voices=voice_targets(self.store,self.pid,sh) if dialogue_r7.locked(sh) else {}
         if voices:prompt+='\n\nLOCKED VOICE DESIGN TARGETS (artistic guidance, not a guarantee of exact Hz; preserve identity and natural emotion): '+json.dumps(voices,ensure_ascii=False)
+        if prop_refs:
+            from .cp07_ufs_prop_master import prompt_binding
+            prompt+=prompt_binding(prop_refs)
         prompt+='\n\nSTRICT REFERENCE BINDING: '+', '.join(a['asset_id'] for a in refs)
         if sh['status']=='QC_FAIL' and sh['qc_note'].startswith('R8 kỹ thuật tự động'):
             prompt+='\nTECHNICAL RETRY: Match the full locked dialogue once, with clear foreground speech and natural pace. No missing words, no extra speech; preserve the reference images, intended action and requested clip duration.'
@@ -936,7 +956,8 @@ class Engine:
             self.state['scope_total']=len(shots)
             self.state['scope_qc']=sum(sh['status']=='QC_PASS' for sh in shots)
             if not eligible:
-                moved,waiting,errors=self.collect({s['id'] for s in shots}|{s['slot_id'] for s in original_slots})
+                extra_targets={s['slot_id'] for s in p.slots if s['owner_type']=='prop'} if self.prop_master_enabled else set()
+                moved,waiting,errors=self.collect({s['id'] for s in shots}|{s['slot_id'] for s in original_slots}|extra_targets)
                 # PASS_LIMIT means another uncached direction was runnable at
                 # observation time. Advance one bounded turn without sleeping;
                 # actual pre-send waits alone still use the normal wait path.
@@ -959,6 +980,7 @@ class Engine:
         allmasters=[s for s in p.slots if asset_reuse.is_master(s) and any(s['owner_type']==x['owner_type'] and s['owner_id']==x['owner_id'] for x in master_slots)]
         targets={s['slot_id'] for s in (allmasters+sheets if self.mode=='master' else slots+allmasters)}|{s['owner_id'] for s in allmasters}
         if self.mode=='film':targets|={s['id'] for s in shots}|{s['slot_id'] for s in original_slots}
+        if self.prop_master_enabled:targets.update(s['slot_id'] for s in p.slots if s['owner_type']=='prop')
         moved,waiting,errors=self.collect(targets)
         waiting=waiting or direction_wait
         if moved:return 'WORK',[]

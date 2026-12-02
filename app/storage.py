@@ -238,7 +238,13 @@ class Store:
         return self.one('SELECT * FROM asset_library WHERE project_id=? AND asset_id=?',(pid,assetid))
 
     def register_media_asset(self,pid,kind,owner_id,path,role='muse_download'):
-        if kind not in ('character','environment','storyboard','keyframe'):
+        if kind=='prop':
+            from .cp07_ufs_prop_master import ROLE,read_slot
+            from .cp07_studio_candidate import read_owner
+            slot=self.one('SELECT * FROM native_slots WHERE project_id=? AND owner_type=? AND owner_id=? AND role=?',(pid,kind,owner_id,ROLE))
+            if not slot or role!=ROLE:raise ValueError('UFS_PROP_MASTER_SLOT_REQUIRED')
+            read_slot(self,pid,read_owner(self.path.parent,pid),json.loads(slot['spec'])['ufs_prop'])
+        elif kind not in ('character','environment','storyboard','keyframe'):
             raise ValueError('Sai loại ảnh')
         src=Path(path)
         if not src.is_file() or src.suffix.lower() not in ('.png','.jpg','.jpeg','.webp'):
@@ -256,6 +262,7 @@ class Store:
     def approve_gallery_asset(self,pid,asset_id):
         asset=self.asset(pid,asset_id)
         if not asset:raise ValueError('Không tìm thấy ảnh')
+        if asset['owner_type']=='prop':raise ValueError('UFS_PROP_MASTER_REVIEW_REQUIRED · Khóa qua slot AUTO có kiểm định')
         if not Path(asset['local_path']).is_file():raise ValueError('Ảnh không còn tồn tại')
         if asset['owner_type'] in ('character','environment'):
             table={'character':'characters','environment':'environments'}[asset['owner_type']]

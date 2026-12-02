@@ -34,7 +34,7 @@ class Workspace(QObject):
     def __init__(self,st,home,canvas):
         super().__init__(st);self.st=st;self.home=Path(home);self.canvas=canvas;self.runner=None;self.stop=None;self.snapshot={};self.last_key=None;self.last_gallery=None;self.last_preview=None;self.data_token=None;self.review_only=False;self.auto_queue={};self.active_pid='';self.auto_phase='';self.batch_ids=[]
         self.master=QWidget();mv=QVBoxLayout(self.master);text(mv,'01 · Tạo và duyệt hình ảnh nhân vật / bối cảnh. Ảnh gốc và bộ nhiều góc được dùng lại xuyên suốt phim. HF05: tự tạo trọn bộ nháp từ Prompt GPT, duyệt ảnh gốc rồi các bảng cùng phiên bản. Gói cũ giữ quy trình cũ.').setObjectName('workspaceTitle')
-        self.master_scope=QComboBox();mv.addWidget(self.master_scope)
+        self.master_scope=QComboBox();mv.addWidget(self.master_scope);button(mv,'Kho Master đạo cụ / ảnh native',lambda:self.st.safe(self.st.native_dialog))
         self.create_master=button(mv,'TẠO MASTER CÒN THIẾU',lambda:self.start('master',self.master_scope.currentData() or ''),True)
         split=QSplitter();mv.addWidget(split,1);self.owners=QListWidget();split.addWidget(self.owners)
         right=QWidget();rv=QVBoxLayout(right);split.addWidget(right);split.setSizes([330,650]);self.owner_title=text(rv,'Chọn nhân vật hoặc bối cảnh')
@@ -109,8 +109,8 @@ class Workspace(QObject):
         self.production_msg.setText(msg);self.master_msg.setText(msg if state.get('mode')=='master' else 'Chọn ảnh để duyệt. Tool sẽ chỉ tạo ảnh còn thiếu.')
         scenes=st.store.scenes(pid) if pid else [];ep=self.scope.currentData() or '';ids={s['id'] for s in scenes if not ep or s['episode_id']==ep};shots=[s for s in st.store.shots(pid) if s['scene_id'] in ids];done=sum(s['status']=='QC_PASS' for s in shots)
         if pid:
-            rows=native.rows(st.store,pid);jobs=st.store.jobs(pid);im=sum(j['kind']=='image' and j['status'].lower()=='downloaded' for j in jobs);vi=sum(j['kind']=='video' and j['status'].lower()=='downloaded' for j in jobs)
-            self.activity_label.setText(self.activity_label.text()+f' | Slot ảnh đã chọn {sum(bool(x["selected_asset_id"]) for x in rows)}/{len(rows)} · Ảnh đã tải {im} · Video phiên bản đã tải {vi} · Scene Gate C {sum(bool(st.store.gates(x)["C"]) for x in scenes)}/{len(scenes)}')
+            rows=native.rows(st.store,pid);props=[s for s in rows if s['owner_type']=='prop'];jobs=st.store.jobs(pid);im=sum(j['kind']=='image' and j['status'].lower()=='downloaded' for j in jobs);vi=sum(j['kind']=='video' and j['status'].lower()=='downloaded' for j in jobs)
+            self.activity_label.setText(self.activity_label.text()+f' | Slot ảnh đã chọn {sum(bool(x["selected_asset_id"]) for x in rows)}/{len(rows)} · Master đạo cụ đã khóa {sum(bool(x["selected_asset_id"]) for x in props)}/{len(props)} · Ảnh đã tải {im} · Video phiên bản đã tải {vi} · Scene Gate C {sum(bool(st.store.gates(x)["C"]) for x in scenes)}/{len(scenes)}')
         self.batch_btn.setEnabled(not active);self.approve_all.setEnabled(bool(pid and not active));self.regen_batch.setEnabled(bool(pid and not active))
         if state.get('shot_ids') is not None:
             shots=[x for x in st.store.shots(pid) if x['id'] in state['shot_ids']];done=sum(x['status']=='QC_PASS' for x in shots)
