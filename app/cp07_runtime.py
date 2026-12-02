@@ -178,8 +178,14 @@ class RuntimeEndpoints:
         if not self.studio_intelligence:return self.direction()
         from .cp07_series_direction import SeriesDirection
         if Path(store.path).resolve().parent!=self.home:raise RouteError('STUDIO_INTELLIGENCE_DB_SCOPE')
+        serial_sha=None
+        from .cp07_studio_candidate import owner_path,read_owner
+        if owner_path(self.home,self.pid).is_file():
+            owner=read_owner(self.home,self.pid)
+            from .cp07_ufs_episode_context import VERSION
+            if owner.get('ufs_serial_continuity_version')==VERSION:serial_sha=owner['sha256']
         return self.direction(series=SeriesDirection(self.home,store.path,self.pid,
-            automatic_partition=True,allow_completed_progress_reuse=True))
+            automatic_partition=True,allow_completed_progress_reuse=True,serial_owner_sha=serial_sha))
     def doctor(self):
         from .cp07_script_doctor_bridge import ScriptDoctorEndpoint
         return ScriptDoctorEndpoint(self.home,self.pid,self.endpoints,**self.args())

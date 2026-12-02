@@ -113,6 +113,7 @@ def verify_pending_history(home,pid,intent):
 
 def resolve(home,pid,runtime,plan,config,notify):
     path=intent_path(home,pid)
+    if path.resolve()!=path.absolute() or path.is_symlink():raise RouteError('UFS_AUTO_INTENT_SCOPE')
     body={'schema':SCHEMA,'project_id':pid,'context':request_context(plan),'config':config}
     record=dict(body,sha256=digest(body))
     if path.exists() or path.is_symlink():
@@ -140,6 +141,12 @@ def verify_owner(home,pid,owner):
         or any(intent['config'].get(k)!=owner[k] for k in ('policy','connections','auto_fact_repair','legacy'))
         or intent['config'].get('ufs_auto_version')!=owner.get('ufs_auto_version')):
         raise RouteError('UFS_AUTO_OWNER_SCOPE')
+    from .cp07_native_output import VERSION as NATIVE_VERSION
+    from .cp07_creative_workflow import VERSION as CREATIVE_VERSION
+    flags={'studio_intelligence':owner.get('studio_intelligence',False),
+           'native_screenplay':owner.get('native_output_version')==NATIVE_VERSION,
+           'creative_markdown':owner.get('creative_output_version')==CREATIVE_VERSION}
+    if intent['config'].get('runtime_flags')!=flags:raise RouteError('UFS_AUTO_RUNTIME_FLAGS_CHANGED')
     rec=checked_receipt(home,pid,intent)
     path=router_root(home,pid)/(TASK+'.result.json')
     if (not rec or rec.get('state')!='COMPLETED' or path.is_symlink() or not path.is_file()

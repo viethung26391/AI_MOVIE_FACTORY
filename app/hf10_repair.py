@@ -55,7 +55,15 @@ def preflight(store,pid,path):
     from .contracts import ContractError
     rows=[]
     try:
-        inspect_production_zip(path,audit=lambda m,p,r:rows.extend(audit_plan(store,pid,m,p,r)))
+        _,plan=inspect_production_zip(path,audit=lambda m,p,r:rows.extend(audit_plan(store,pid,m,p,r)))
+        from .cp07_studio_candidate import owner_path,read_owner
+        if owner_path(store.path.parent,pid).is_file():
+            try:
+                owner=read_owner(store.path.parent,pid)
+                if 'ufs_recipe_plan' in owner:
+                    from .cp07_ufs_batch import validate_episode_coverage
+                    validate_episode_coverage(plan['scenes'],store.project(pid)['episodes'])
+            except (OSError,ValueError,TypeError,KeyError) as ex:raise ContractError(str(ex)) from ex
         if any(x['status']=='FAIL' for x in rows):raise ContractError('Checklist độc lập chưa đạt')
         # Rehearse the complete stage/apply transaction on an isolated DB snapshot.
         # Native schema has no new media in ZIP; approved existing media is read-only.

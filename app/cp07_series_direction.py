@@ -14,7 +14,7 @@ from .storage import re_episode
 class SeriesDirection:
     def __init__(self,home,db_path,pid,*,required_episodes=(),limit=400000,
                  optional_bytes=128000,skill_reserve_bytes=32000,include_local_evidence=True,
-                 automatic_partition=False,max_parallel_parts=1,allow_completed_progress_reuse=False):
+                 automatic_partition=False,max_parallel_parts=1,allow_completed_progress_reuse=False,serial_owner_sha=None):
         self.home=Path(home).resolve();self.db_path=Path(db_path).resolve();self.pid=require_id(pid)
         require(self.db_path.is_file(),'SERIES_DIRECTION_DB_MISSING')
         require(isinstance(required_episodes,(list,tuple)) and all(isinstance(x,str) and re_episode(x) for x in required_episodes),'SERIES_DIRECTION_DEPENDENCIES')
@@ -30,6 +30,9 @@ class SeriesDirection:
         self.max_parallel_parts=max_parallel_parts
         require(type(allow_completed_progress_reuse) is bool,'SERIES_DIRECTION_CONFIG')
         self.allow_completed_progress_reuse=allow_completed_progress_reuse
+        from .gpt_gateway_link import SHA
+        require(serial_owner_sha is None or (isinstance(serial_owner_sha,str) and SHA.fullmatch(serial_owner_sha) and include_local_evidence),'UFS_SERIAL_CONTINUITY_CONFIG')
+        self.serial_owner_sha=serial_owner_sha
 
     def _source(self,ctx):
         require(ctx['project_id']==self.pid,'SERIES_DIRECTION_PROJECT')
@@ -41,9 +44,12 @@ class SeriesDirection:
         ep,sc,sh=matched[0]
         require(sc['script']==ctx.get('scene_script') and sh['prompt']==ctx.get('original_prompt')
                 and sh['duration_sec']*1000==ctx['duration_ms'],'SERIES_DIRECTION_INPUT_STALE')
-        scope=[]
+        scope=[];required=list(self.required_episodes);serial_prev=None
+        if self.serial_owner_sha is not None:
+            from .cp07_ufs_episode_context import dependencies
+            required,serial_prev=dependencies(source['episodes'],ep,required)
         if self.include_local_evidence:
-            prev=previous_episode(ep);scope=sorted({ep,*self.required_episodes,*([prev] if prev else [])})
+            prev=previous_episode(ep);scope=sorted({ep,*required,*([prev] if prev else [])})
             source=snapshot(self.db_path,self.pid,evidence_home=self.home,evidence_episode_ids=scope)
             # Check again against the evidence-enriched snapshot.
             scenes=[s for s in source['episodes'].get(ep,{}).get('scenes',[]) if s['id']==sc['id']]
@@ -60,11 +66,14 @@ class SeriesDirection:
             actual=context_for(db,self.pid,db.shot(self.pid,ctx['shot_id']))
         finally:db.close()
         require(actual==ctx,'SERIES_DIRECTION_INPUT_STALE')
-        require(set(self.required_episodes)<=set(source['episodes']),'SERIES_MEMORY_DEPENDENCY_MISSING')
+        require(set(required)<=set(source['episodes']),'SERIES_MEMORY_DEPENDENCY_MISSING')
         binding={'schema':'CP07_SERIES_DIRECTION_BINDING_V1','source_sha256':source['sha256'],
-                 'episode_id':ep,'required_episodes':list(self.required_episodes),'evidence_episode_ids':scope,
+                 'episode_id':ep,'required_episodes':required,'evidence_episode_ids':scope,
                  'limit_bytes':self.limit,'optional_bytes':self.optional_bytes,
                  'skill_reserve_bytes':self.skill_reserve_bytes,'include_local_evidence':self.include_local_evidence}
+        if self.serial_owner_sha is not None:
+            from .cp07_ufs_episode_context import predecessor_context
+            binding['serial_continuity']=predecessor_context(self.home,self.pid,self.serial_owner_sha,source,ep,serial_prev)
         if self.automatic_partition:binding['automatic_partition']=True
         if self.allow_completed_progress_reuse:
             binding['completed_progress_reuse']=True
@@ -84,10 +93,11 @@ class SeriesDirection:
         source,actual=self._source(payload['direction_input'])
         require(actual==binding,'SERIES_DIRECTION_SOURCE_CHANGED')
         combined=dict(deepcopy(payload),series_context={},series_envelope_limit_bytes=self.limit)
+        if 'serial_continuity' in binding:combined['serial_continuity']=deepcopy(binding['serial_continuity'])
         base={'instruction':instruction,'context':combined,'curated_rules':hf16_rules.route(task)}
         available=self.limit-(size(base)-size({}))
         require(available>0,'SERIES_DIRECTION_MANDATORY_TOO_LARGE')
-        args=dict(required_episodes=self.required_episodes,limit=available)
+        args=dict(required_episodes=binding['required_episodes'],limit=available)
         _,minimum=capsule(source,binding['episode_id'],optional_budget_bytes=0,**args)
         remaining=available-minimum['body_bytes']
         allowance=min(self.optional_bytes,max(0,remaining-self.skill_reserve_bytes))
@@ -112,10 +122,11 @@ class SeriesDirection:
         # Stable across correction attempts: advice concerns the unchanged
         # direction input rather than the previous invalid AI response.
         advisory_context={'direction_input':ctx}
+        if 'serial_continuity' in binding:advisory_context['serial_continuity']=deepcopy(binding['serial_continuity'])
         advisory_instruction=('Provide continuity evidence for this exact locked Shot. '
                               'Keep planned and recorded observations distinct; '
                               'do not change screenplay, characters, dialogue or timecodes.')
-        args=dict(required_episodes=self.required_episodes,task='SHOT_DIRECTION',
+        args=dict(required_episodes=binding['required_episodes'],task='SHOT_DIRECTION',
                   context=advisory_context,instruction=advisory_instruction,limit=self.limit)
         manifest,common,units,_=inputs(source,ep,**args)
         target_uid=ep+'/SCENE/'+ctx['scene_id']
@@ -126,13 +137,14 @@ class SeriesDirection:
                  'common':common,'target_scene':units[target_uid]['value'],
                  'advisory_rows':[],'synthesis_sha256':'0'*64}
         outbound=dict(deepcopy(payload),series_context=compact,series_envelope_limit_bytes=self.limit)
+        if 'serial_continuity' in binding:outbound['serial_continuity']=deepcopy(binding['serial_continuity'])
         def envelope_bytes():
             return size({'instruction':instruction,'context':outbound,'curated_rules':hf16_rules.route(task)})
         require(envelope_bytes()<=self.limit,'SERIES_DIRECTION_PARTITION_FINAL_MANDATORY_TOO_LARGE')
         result=run(core,self.db_path,self.pid,'DIRSP_'+ctx['input_sha256'],ep,
                    context=advisory_context,instruction=advisory_instruction,
                    mode=policy['mode'],enabled_providers=policy['enabled_providers'],priority=policy['priority'],
-                   required_episodes=self.required_episodes,limit=self.limit,
+                   required_episodes=binding['required_episodes'],limit=self.limit,
                    evidence_home=self.home if binding['evidence_episode_ids'] else None,
                    evidence_episode_ids=binding['evidence_episode_ids'],
                    expected_source_sha256=binding['source_sha256'],
