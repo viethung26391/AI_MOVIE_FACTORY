@@ -38,6 +38,10 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         if parents or read_slot(store,pid,read_owner(store.path.parent,pid),spec['ufs_prop'])!=slot:
             raise RouteError('UFS_PROP_MASTER_REVIEW_SCOPE')
         ctx=context(slot,asset)
+    elif slot['owner_type']=='keyframe':
+        from .cp07_ufs_frame_review import frame_context
+        ctx=frame_context(store,pid,slot,asset,parents)
+        if ctx is None:raise RouteError('UFS_FRAME_REVIEW_NOT_REQUIRED')
     else:
         o=owner(store,pid,slot['owner_type'],slot['owner_id'])
         if not o:raise RouteError('UFS_MASTER_REVIEW_OWNER')
@@ -65,7 +69,9 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         imgs=[('CANDIDATE',path)]
         for key,old in sorted(parents.items()):
             a=native.resolve(store,pid,key)
-            imgs.append(('LOCKED REFERENCE',Path(image_path(a['local_path'],a['sha256']))))
+            label='LOCKED REFERENCE'
+            if slot['owner_type']=='keyframe':label='REF '+str(len(imgs))+' '+a['owner_type']+' '+a['owner_id'][:48]
+            imgs.append((label,Path(image_path(a['local_path'],a['sha256']))))
         if len(imgs)>11:raise RouteError('UFS_MASTER_REVIEW_REFERENCE_LIMIT')
         panel=Image.new('RGB',(768*min(3,len(imgs)),800*((len(imgs)+2)//3)),(20,20,20))
         draw=ImageDraw.Draw(panel)
@@ -85,6 +91,8 @@ def review_candidate(store,pid,slot,asset,muse,stop):
             'reason. USE only if suitable for its actual role; REPAIR for concrete significant defect; UNCERTAIN '
             'if evidence insufficient. Do not claim human approval.\n'+json.dumps(ctx,sort_keys=True,ensure_ascii=False,separators=(',',':')))
     if slot['owner_type']=='prop':prompt='For a physical prop, evaluate exact authored shape, materials, color, markings and clean reference composition, not a character sheet. '+prompt
+    if slot['owner_type']=='keyframe':
+        prompt=('Review the actual CANDIDATE keyframe against the numbered locked parent images. The reference_labels JSON is ordered by parent slot ID, matching numbered panels. Verify prop identity, visible state, placement, hand contact and continuity at the specified frame_endpoint. Offscreen or consumed props must not be forced into view; use the authored state and camera framing. Do not require a character sheet, neutral prop background or duplicated reference panels in the cinematic candidate. USE only if the visible scene is faithful; REPAIR for significant visible mismatch; UNCERTAIN when evidence is insufficient. '+prompt)
     if path.suffix.lower()=='.webp' and attachment==path:
         # HF15 gateway supports PNG, not WEBP. Deterministically convert.
         from PIL import Image

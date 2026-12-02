@@ -367,15 +367,21 @@ def resolve(store,pid,sid,seen=None):
     if attempt:
         for parent,aid in json.loads(attempt['inputs']).items():
             require(resolve(store,pid,parent)['asset_id']==aid,'Ảnh phụ đã cũ so với reference hiện tại')
+    if s['owner_type']=='keyframe':
+        from .cp07_ufs_frame_review import assert_frame_review
+        assert_frame_review(store,pid,s,a)
     return a
 
-def prepare(store,pid,sid):
+def prepare(store,pid,sid,*,ufs_auto_frame=False):
     from .asset_reuse import sync,master_block,is_master
     s=get_slot(store,pid,sid)
     if s and is_master(s) and not s['selected_asset_id']:
         sync(store,pid,s['owner_type'],s['owner_id']);s=get_slot(store,pid,sid)
     require(s and not s['selected_asset_id'],'Slot đã duyệt hoặc không tồn tại')
     require(s['owner_type']!='prop','Master đạo cụ thuộc AUTO đã khóa; tiếp tục từ Sản xuất phim')
+    if s['owner_type']=='keyframe':
+        from .cp07_ufs_frame_review import required
+        if required(store,pid,s):require(ufs_auto_frame is True,'UFS Keyframe thuộc AUTO đã khóa; tiếp tục từ Sản xuất phim')
     block=master_block(store,pid,s);require(not block,block)
     spec=json.loads(s['spec']);require(spec.get('prompt'),'Slot không có producer')
     active=store.one("SELECT j.id FROM native_attempts a JOIN muse_jobs j ON j.id=a.job_id WHERE a.slot_id=? AND LOWER(j.status) NOT IN ('failed','error','cancelled','downloaded')",(sid,));require(not active,'Slot còn job chưa giải quyết')
@@ -399,6 +405,9 @@ def select_candidate(store,pid,sid,aid):
     if s['owner_type']=='prop':
         from .cp07_ufs_prop_master import assert_review
         assert_review(store,pid,s,a)
+    if s['owner_type']=='keyframe':
+        from .cp07_ufs_frame_review import assert_frame_review
+        assert_frame_review(store,pid,s,a)
     # Never replace an established Master via a second request's candidate.
     from .asset_reuse import is_master,owner
     if is_master(s):

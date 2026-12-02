@@ -623,6 +623,7 @@ class Engine:
         if self.auto_draft and pro_master.is_sheet(slot):
             s,spec,refs=pro_master.prepare_draft(self.store,self.pid,slot)
             if spec.get('prompt_source')!='GPT':raise ValueError('Thiếu Prompt bảng Master từ GPT; không tự sáng tác')
+        elif self.prop_master_enabled and slot['owner_type']=='keyframe':s,spec,refs=native.prepare(self.store,self.pid,slot['slot_id'],ufs_auto_frame=True)
         else:s,spec,refs=native.prepare(self.store,self.pid,slot['slot_id'])
         keys=list(spec['reference_asset_keys']);extra={}
         if self.professional:keys,extra=pro_master.references(self.store,self.pid,s,spec,refs);refs.update(extra)
@@ -1121,7 +1122,16 @@ class Engine:
                 if sid in self.local_errors:errors.append(self.local_errors[sid]);continue
                 candidates=self.candidates(slot)
                 if candidates:
-                    try:native.select_candidate(self.store,self.pid,sid,candidates[0]['asset_id']);return True
+                    try:
+                        from .cp07_ufs_frame_review import required,review_frame
+                        if required(self.store,self.pid,slot):
+                            for candidate in candidates:
+                                verdict=review_frame(self,slot,candidate)
+                                if verdict=='USE':native.select_candidate(self.store,self.pid,sid,candidate['asset_id']);return True
+                                if verdict=='UNCERTAIN':raise ValueError('UFS_FRAME_REVIEW_REQUIRED · Giữ ảnh, chưa đủ bằng chứng')
+                            # Every available candidate received a concrete REPAIR;
+                            # existing per-slot limits and receipt rules govern retry.
+                        else:native.select_candidate(self.store,self.pid,sid,candidates[0]['asset_id']);return True
                     except Exception as ex:self.local_errors[sid]=sid+' — '+str(ex)[:200];errors.append(self.local_errors[sid]);continue
                 if any(not p.slot_by.get(x,{}).get('selected_asset_id') for x in json.loads(slot['spec']).get('depends_on_asset_keys',[])):continue
                 ok,why=self.can_submit(sid)
