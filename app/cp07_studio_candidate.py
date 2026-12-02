@@ -94,6 +94,9 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_serial_version' in rec:
+        from .cp07_ufs_serial import VERSION,enabled
+        if rec['ufs_serial_version']!=VERSION or not enabled(rec):raise RouteError('UFS_SERIAL_OWNER_INVALID')
     if 'ufs_auto_version' in rec:
         from .cp07_ufs_auto import VERSION,enabled
         if rec['ufs_auto_version']!=VERSION or not enabled(rec):raise RouteError('UFS_AUTO_OWNER_INVALID')
@@ -259,6 +262,8 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     recipe_plan=resolve_auto(home,pid,runtime,recipe_plan,config,notify)
                 elif pending.exists():raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')
                 author_documents(recipe_plan)  # fail before the immutable author owner
+                from .cp07_ufs_serial import requested as serial_requested,VERSION as SERIAL_VERSION
+                if serial_requested(recipe_id,recipe_inputs):body['ufs_serial_version']=SERIAL_VERSION
                 body['ufs_recipe_plan']=recipe_plan
                 body['ufs_production_reference_version']=PRODUCTION_REFERENCE_VERSION
                 body['ufs_media_reference_version']=MEDIA_REFERENCE_VERSION

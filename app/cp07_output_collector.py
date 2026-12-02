@@ -252,9 +252,16 @@ def open_current_preview(store,home,pid,ep,revision,expected_sha):
     from .hf16_fix01j import settings
     home=Path(home).resolve();pid=require_id(pid);ep=require_id(ep)
     project=store.project(pid)
-    if Path(store.path).resolve().parent!=home or not project or project['revision']!=revision:
+    if Path(store.path).resolve().parent!=home or not project:
         raise RouteError('FILM_DELIVERY_CURRENT_REVISION_CHANGED')
     if ep not in {s['episode_id'] for s in store.scenes(pid)}:raise RouteError('FILM_DELIVERY_EPISODE_SCOPE')
+    if project['revision']!=revision:
+        from .cp07_ufs_serial import read_receipt,verify_delivery
+        from .cp07_studio_candidate import read_owner
+        serial=read_receipt(home,pid,ep)
+        if serial is None or serial['render_revision']!=revision or serial['draft_sha256']!=expected_sha:
+            raise RouteError('FILM_DELIVERY_CURRENT_REVISION_CHANGED')
+        return verify_delivery(store,home,pid,ep,read_owner(home,pid),serial)
     ref=home/'fix01j'/pid/'edit'/ep/str(revision)/'draft_ref.json'
     if ref.resolve()!=ref or not ref.is_file() or not 0<ref.stat().st_size<=32_000_000:raise RouteError('FILM_DELIVERY_DRAFT_CHANGED')
     rec=link.load(ref)

@@ -153,6 +153,13 @@ class Workspace(QObject):
         films=tuple((e,r['path'],r.get('approved'),tuple(r.get('warnings',[]))) for e,r in records if r)
         from .cp07_output_collector import current_preview_rows
         preview_rows=current_preview_rows(self.home,pid,st.store.project(pid)['revision'],[s['episode_id'] for s in scenes])
+        from .cp07_ufs_serial import read_receipt
+        known={r['episode'] for r in preview_rows}
+        for ep in sorted({s['episode_id'] for s in scenes}-known):
+            try:
+                rec=read_receipt(self.home,pid,ep)
+                if rec is not None:preview_rows.extend(current_preview_rows(self.home,pid,rec['render_revision'],[ep]))
+            except (OSError,ValueError,TypeError,KeyError):continue
         self._preview_rows={r['episode']:r for r in preview_rows}
         signature=(films,tuple((r['episode'],r['revision'],r['sha256'],r['has_notes'],r['path']) for r in preview_rows))
         if signature!=getattr(self,'_final_signature',None):

@@ -92,6 +92,9 @@ class SkillFirst(QWidget):
             kind=field['kieu'];label=field['nhan']
             if kind=='chon_nhanh':
                 w=QComboBox()
+                if fid=='strict_serial':
+                    w.addItem('Theo Scene độc lập (mặc định)',False);w.addItem('Tuần tự từng tập',True)
+                    w.setObjectName('ufsField_'+fid);self.extra_form.addRow(label,w);self.widgets[fid]=w;continue
                 if fid=='che_do_chay':
                     for title,value in [('AUTO A–Z','AUTO_AZ'),('Duyệt từng bước','STEP_REVIEW')]:w.addItem(title,value)
                     w.setObjectName('ufsField_'+fid);self.extra_form.addRow(label,w);self.widgets[fid]=w;continue

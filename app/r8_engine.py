@@ -130,6 +130,16 @@ class Engine:
         self.store=store;self.home=Path(home);self.pid=pid;self.ep=ep;self.mode=mode;self.client=client;self.model=model;self.capacity=max(1,int(capacity));self.stop=stop or threading.Event();self.notify=notify or (lambda x:None);self.allow_refs=allow_refs;self.regen_owner=regen_owner
         from .cp07_ufs_auto import auto_master_enabled
         self.ufs_auto=bool(production_runtime is not None and mode in ('master','film') and autonomous and auto_master_enabled(store,pid))
+        self.serial_owner=None;self.serial_ids=[];self.serial_completed={};self.serial_ep=None
+        if production_runtime is not None and mode=='film':
+            from .cp07_studio_candidate import read_owner
+            from .cp07_ufs_serial import enabled,episode_ids,completed_prefix,next_episode
+            owner=read_owner(home,pid)
+            if enabled(owner):
+                self.serial_owner=owner;self.serial_ids=episode_ids(store.scenes(pid))
+                self.serial_completed=completed_prefix(store,home,pid,owner,self.serial_ids)
+                self.serial_ep=next_episode(self.serial_ids,self.serial_completed,ep)
+                if shot_ids is not None and self.serial_ep is None:raise ValueError('UFS_SERIAL_NO_PENDING_EPISODE')
         self.path=checkpoint(home,pid) if mode!='export' else Path(home)/'r8'/pid/'export_run.json'
         from .hf16_cp07_recovery import load_resume_checkpoint
         old=load_resume_checkpoint(self.path,pid,ep,mode,self.shot_ids) if resume else read_json(self.path)
@@ -560,7 +570,14 @@ class Engine:
         return self.store.many('SELECT DISTINCT l.* FROM native_attempts n JOIN asset_library l ON l.asset_id=n.asset_id WHERE n.project_id=? AND n.slot_id=? ORDER BY l.created_at DESC',(self.pid,slot['slot_id']))
     def scope(self):
         from .hf16_shot_scope import scope
-        p=Plan(self.store,self.pid);scenes,shots,slots=scope(p,self.ep,self.shot_ids)
+        p=Plan(self.store,self.pid)
+        if self.serial_owner is not None:
+            if self.serial_ep is None:return p,[],[],[]
+            from .cp07_ufs_serial import scope_guard
+            scenes,shots,slots=scope(p,self.serial_ep,self.shot_ids)
+            scope_guard(scenes,shots,slots,p.scenes,p.shots,self.serial_ep)
+            return p,scenes,shots,slots
+        scenes,shots,slots=scope(p,self.ep,self.shot_ids)
         return p,scenes,shots,slots
     def direction(self,sh):
         if self.direction_gpt is None:return None
@@ -820,6 +837,22 @@ class Engine:
         report=Path(dest).with_name(Path(dest).stem+'_PRODUCTION_REPORT.json');atomic_json(report,manifest);r['production_report']={'path':str(report),'sha256':file_sha256(report)}
         atomic_json(outputs(self.home,self.pid)/(ep+'.json'),r)
     def step(self):
+        if self.serial_owner is None:return self._step()
+        from .cp07_ufs_serial import record_delivery,next_episode,completed_prefix
+        self.state['ufs_serial']={'active_episode':self.serial_ep,'completed':self.serial_completed,'episodes':self.serial_ids}
+        if self.serial_ep is None:return 'COMPLETE',[]
+        state,errors=self._step()
+        if state!='COMPLETE' or self.shot_ids is not None or self.check_stop():return state,errors
+        ep=self.serial_ep;result=self.state.get('fix01j_drafts',{}).get(ep)
+        if not result:return 'BLOCKED',['UFS_SERIAL_DELIVERY_REQUIRED']
+        self.serial_completed[ep]=record_delivery(self.store,self.home,self.pid,ep,self.serial_owner,result)
+        self.serial_completed=completed_prefix(self.store,self.home,self.pid,self.serial_owner,self.serial_ids)
+        self.serial_ep=next_episode(self.serial_ids,self.serial_completed)
+        self.state['ufs_serial']={'active_episode':self.serial_ep,'completed':self.serial_completed,'episodes':self.serial_ids}
+        self.say('UFS · Hoàn tất bản dựng tập '+ep+'; giữ nguyên thành phẩm và NOTE.')
+        return ('COMPLETE' if self.ep or self.serial_ep is None else 'WORK'),errors
+
+    def _step(self):
         self.resource_wait=False;self.recovery_waiting=False
         self.refresh_pool()
         p,scenes,shots,slots=self.scope()
