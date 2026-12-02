@@ -34,9 +34,9 @@ def dispatch_stage(client,folder,base_id,stage,task,context,instruction,*,muse_o
     return result,link.load(receipt)['provider']
 
 
-def collaborate(client,folder,base_id,raw,pack,notify):
+def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
     mode=client.policy['creativity']
-    if mode=='FAST':
+    if mode=='FAST' and not serial_author:
         return None
     _,ctx=research.request_data(raw)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -55,7 +55,7 @@ def collaborate(client,folder,base_id,raw,pack,notify):
     ctx['facts']=pack['facts']
     instruction=AUTHORITY+'\n'+legacy.DRAFT_CONTRACT
     draft_ctx=ctx
-    if getattr(client,'draft_context_version',None) is not None:
+    if not serial_author and getattr(client,'draft_context_version',None) is not None:
         from .cp07_screenplay_context import compact,VERSION
         if client.draft_context_version!=VERSION or client.policy['mode']!='MUSE ONLY':
             raise RouteError('DRAFT_CONTEXT_POLICY_MISMATCH')
@@ -68,13 +68,20 @@ def collaborate(client,folder,base_id,raw,pack,notify):
                 raise RouteError('DRAFT_CONTEXT_REPORT_MISSING_NO_RESEND')
             link.save(marker,report)
     notify('Unified AI · xây dựng bản nháp')
-    source_mapping=None
-    if getattr(client,'creative_output_version',None) is not None:
+    source_mapping=None;serial_proof=None
+    if serial_author:
+        if getattr(client,'creative_output_version',None) is not None:raise RouteError('UFS_SERIAL_AUTHOR_FORMAT_CHANGED')
+        from .cp07_ufs_serial_author import draft_series
+        draft,draft_provider,serial_proof=draft_series(client,folder,base_id,ctx,notify,dispatch_stage)
+    elif getattr(client,'creative_output_version',None) is not None:
         from .cp07_creative_workflow import creative_draft
         draft,draft_provider,source_mapping=creative_draft(client,folder,base_id,raw,ctx,notify)
     else:
         draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',draft_ctx,instruction)
     draft=legacy.validate_draft(draft)
+    if serial_proof is not None and mode=='FAST':
+        return {'mode':mode,'status':'AUTHORED_DRAFT_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1','draft_provider':draft_provider,
+                'gpt_draft':draft,'muse_proposal':[],'serial_draft':serial_proof,'final_authority':AUTHORITY}
     scenes=draft['scenes'] if mode=='CINEMA MAX' else [s for s in draft['scenes'] if s['priority']]
     if not scenes:
         raise RouteError('SCREENPLAY_PRO_REQUIRES_PRIORITY_SCENE')
@@ -126,7 +133,8 @@ def collaborate(client,folder,base_id,raw,pack,notify):
              'deferred':deferred,'final_package_authorized':False})
     if deferred:
         raise RouteError('SCENE_ADVISORY_INCOMPLETE_NO_RESEND')
-    return {**({'source_mapping':source_mapping} if source_mapping is not None else {}),
+    return {**({'serial_draft':serial_proof} if serial_proof is not None else {}),
+            **({'source_mapping':source_mapping} if source_mapping is not None else {}),
             'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
             'draft_provider':draft_provider,'gpt_draft':draft,
             'muse_proposal':rows,'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}

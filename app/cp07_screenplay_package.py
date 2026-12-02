@@ -80,12 +80,15 @@ def finish_prepared(store,rec,client,notify):
     # Historical request/owner bytes and task IDs are never rewritten.
     from .film_skill_recipe import verify_author_request
     from .cp07_studio_candidate import owner_path,read_owner,verify_recipe_checkpoint
+    serial_author=False
     if 'ufs_recipe_plan_sha256' in rec:
         if not owner_path(home,pid).is_file():raise RouteError('UFS_RECIPE_OWNER_REQUIRED')
         recipe_owner=read_owner(home,pid)
         if recipe_owner['policy']!=client.policy or rec.get('cp07_candidate')!=recipe_owner['sha256']:
             raise RouteError('UFS_RECIPE_OWNER_SCOPE')
         verify_recipe_checkpoint(home,pid,recipe_owner,rec)
+        from .cp07_ufs_serial_author import VERSION as SERIAL_AUTHOR_VERSION
+        serial_author=recipe_owner.get('ufs_serial_author_version')==SERIAL_AUTHOR_VERSION
     else:
         verify_author_request(raw,None,client.policy)
     task_id='PKG_'+digest({'request_id':rid,'project_id':pid,'request_sha256':rec['request_sha256']})
@@ -111,6 +114,7 @@ def finish_prepared(store,rec,client,notify):
              'request_sha256':rec['request_sha256'],'evidence_sha256':rec['evidence_sha256'],
              'policy':client.policy,'auto_fact_repair':client.auto_fact_repair}
     if 'ufs_recipe_plan_sha256' in rec:binding['ufs_recipe_plan_sha256']=rec['ufs_recipe_plan_sha256']
+    if serial_author:binding['ufs_serial_author_version']=SERIAL_AUTHOR_VERSION
     if client.draft_context_version is not None:binding['draft_context_version']=client.draft_context_version
     if client.native_output_version is not None:binding['native_output_version']=client.native_output_version
     if client.creative_output_version is not None:binding['creative_output_version']=client.creative_output_version
@@ -127,7 +131,7 @@ def finish_prepared(store,rec,client,notify):
             raise RouteError('SCREENPLAY_EXISTING_ARTIFACTS_RECONCILE')
         link.save(marker,binding)
     from .cp07_screenplay_collaboration import collaborate, audit_prepared
-    collaboration=collaborate(client,folder,task_id,raw,pack,notify)
+    collaboration=collaborate(client,folder,task_id,raw,pack,notify,serial_author=True) if serial_author else collaborate(client,folder,task_id,raw,pack,notify)
     if collaboration is not None:
         from .hf16_collaboration import attach_advice
         from .cp07_screenplay_collaboration import AUTHORITY

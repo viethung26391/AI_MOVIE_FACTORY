@@ -127,7 +127,7 @@ def consult(mode,gpt,muse,home,folder,context,notify=lambda _:None):
     link.save(p,{'state':'COMPLETED','advice':out,'sha256':digest(out)});return out
 
 def attach_advice(raw,advice,*,authority=AUTHORITY):
-    if advice.get('mode')=='FAST':return raw
+    if advice.get('mode')=='FAST' and 'serial_draft' not in advice:return raw
     m=link.inspect(raw,'REQUEST')
     with zipfile.ZipFile(io.BytesIO(raw)) as z:files={n:z.read(n) for n in z.namelist() if n!='manifest.json'}
     name='context/hf16_collaboration.json'
