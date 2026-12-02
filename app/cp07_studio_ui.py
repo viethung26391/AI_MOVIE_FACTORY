@@ -4,7 +4,7 @@ Existing FIX02 owners retain their exact legacy direct contract; never silently
 migrate a project's owner, model or provider. No paid probe in the dialog.
 """
 from pathlib import Path
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QLineEdit,QSpinBox,QDialogButtonBox,QCheckBox
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLabel,QComboBox,QLineEdit,QSpinBox,QDialogButtonBox,QCheckBox,QFileDialog,QPushButton
 from .cp07_production_policy import normalize,STRATEGIES
 from .hf16_ai_router import MULTI_MODES,production_allowlist,MuseText,UsageLimit
 from .hf15_auto import GPTTransport
@@ -124,6 +124,42 @@ def launch(panel,*,resume=False,bind_only=False):
     creative.setEnabled(previous is None)
     creative.setToolTip('Chỉ dự án mới, MUSE ONLY + PRO/CINEMA MAX + Native JSON. Khóa theo dự án. Không dùng lại yêu cầu bị từ chối.')
     form.addRow('Biên kịch',creative)
+    # Fresh owner only. Existing owners are immutable and never reselect a ZIP.
+    recipe=QComboBox();recipe.setObjectName('cp07UfsRecipe')
+    recipe.addItem('Giữ quy trình hiện tại',None)
+    for label,key in [('Hoạt hình 3D Mỹ','HH3D_US'),('Lật mặt Việt Nam','LATMAT_VN'),('Phim bộ Việt Nam','PHIMBO_VN'),('Phim tổng hợp','GENERAL_FILM')]:recipe.addItem(label,key)
+    bundle=QLineEdit();bundle.setObjectName('cp07UfsBundle');bundle.setReadOnly(True)
+    browse=QPushButton('Chọn ZIP Skill đã duyệt');choice=QComboBox();choice.setObjectName('cp07UfsChoice')
+    state={'raw':None,'library':None}
+    def refresh_recipe():
+        from .film_skill_recipe import catalog_choice
+        key=recipe.currentData();choice.clear()
+        if key and state['library'] is not None:
+            result=catalog_choice(key,state['library'],{})
+            if result['state']=='NOT_APPLICABLE':choice.addItem('Không cần công thức',None)
+            else:
+                choice.addItem('Chọn công thức',None)
+                for row in result['choices']:choice.addItem(row['id']+' — '+row['label'],row['id'])
+        browse.setEnabled(previous is None and key is not None)
+        choice.setEnabled(previous is None and key is not None and state['raw'] is not None)
+        if key:intelligence.setChecked(True)
+    def pick_bundle():
+        from .film_skill_recipe import read_pinned_bundle,audit_bundle
+        path,_=QFileDialog.getOpenFileName(dlg,'Chọn UNIFIED FILM SKILL PRO','','ZIP (*.zip)')
+        if not path:return
+        try:
+            raw=read_pinned_bundle(path);data=audit_bundle(raw)
+        except (OSError,ValueError,KeyError,TypeError) as ex:
+            state.update(raw=None,library=None);bundle.clear();refresh_recipe()
+            bundle.setPlaceholderText('ZIP không hợp lệ: '+str(ex)[:120]);return
+        state.update(raw=raw,library=data['library_data']);bundle.setText(path);refresh_recipe()
+    form.addRow('Skill (dự án mới)',recipe);form.addRow('ZIP đã duyệt',bundle);form.addRow('',browse);form.addRow('Công thức Skill',choice)
+    recipe.currentIndexChanged.connect(lambda _:refresh_recipe());browse.clicked.connect(pick_bundle)
+    if previous:
+        plan=previous.get('ufs_recipe_plan')
+        if plan:recipe.setCurrentIndex(recipe.findData(plan['recipe_id']));bundle.setText('Đã khóa theo dự án')
+        recipe.setEnabled(False)
+    refresh_recipe()
     keys={};base=None;output=None
     if legacy:
         for p in sorted(legacy):
@@ -194,6 +230,14 @@ def launch(panel,*,resume=False,bind_only=False):
     buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
     buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);v.addWidget(buttons)
     if dlg.exec()!=QDialog.Accepted:return
+    recipe_options={}
+    if previous is None and recipe.currentData() is not None:
+        key=recipe.currentData()
+        if state['raw'] is None:raise RouteError('UFS_RECIPE_BUNDLE_REQUIRED')
+        field={'HH3D_US':'cong_thuc','LATMAT_VN':'motif','PHIMBO_VN':'drama_engine'}.get(key)
+        if field and choice.currentData() is None:raise RouteError('UFS_RECIPE_EXPLICIT_CHOICE_REQUIRED')
+        if not intelligence.isChecked():raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
+        recipe_options={'recipe_bundle':state['raw'],'recipe_id':key,'recipe_inputs':{field:choice.currentData()} if field else {}}
     providers=chosen_providers()
     policy=normalize(mode.currentText(),enabled_providers=sorted(providers),priority=[x.strip().upper() for x in priority.text().split(',')],creativity=level.currentText())
     chosen_models={p:models[p].currentData() for p in providers&DIRECT}
@@ -213,7 +257,7 @@ def launch(panel,*,resume=False,bind_only=False):
     def work(notify):
         from .storage import Store
         local=Store(db,recover_progress=False)
-        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair)
+        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair,**recipe_options)
         finally:local.close()
     panel_auto_repair=panel.auto_repair.isChecked()
     def done(rec):

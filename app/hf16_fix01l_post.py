@@ -126,6 +126,9 @@ def reuse(store,pid,sh,report,cfg,muse,notify,att,lines,ctx,base):
     # User approval changes subtitles, not editorial evidence or request identity.
     editor_ev={k:v for k,v in ev.items() if k not in ('caption_rows','notes')}
     payload=dict(ctx,attachment_sha256=att['sha256'],prior_video_qc=video,prior_audio_qc=audio,local_actual_timing=editor_ev,audio_activity_100ms=activity(wav) if wav else [])
+    from .film_skill_recipe import review_reference_for_project
+    ref=review_reference_for_project(store,pid,'EVIDENCE_EDITOR')
+    if ref is not None:payload['ufs_editor_reference']=ref
     # New policy identity forces a fresh editorial decision, never reuses CP05 EDL.
     try:tech=final_editor.technical(att,ev,local if local is not None else rows)
     except (ValueError,OSError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as ex:raise ProviderError("Frame evidence unavailable; retain source: "+str(ex)[:200]) from ex

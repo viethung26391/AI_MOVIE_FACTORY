@@ -176,3 +176,38 @@ def test_direct_media_project_legacy_identity(tmp_path):
     from types import SimpleNamespace
     store=SimpleNamespace(path=tmp_path/'studio.db')
     assert r.media_prompt_for_project(store,'P','original','SHOT_VIDEO')=='original'
+
+
+@pytest.mark.parametrize('task', sorted(r.REVIEW_STAGES))
+def test_review_guidance_scope_and_no_historical_change(task):
+    owner=production_owner()
+    assert r.review_reference(owner,task) is None
+    owner['ufs_media_reference_version']=r.MEDIA_REFERENCE_VERSION
+    owner['ufs_review_reference_version']=r.REVIEW_REFERENCE_VERSION
+    ref=r.review_reference(owner,task)
+    assert ref==r.review_reference(owner,task)
+    assert set(ref['stage_guidance'])==set(r.REVIEW_STAGES[task])
+    assert ref['dispatch_authorized'] is False
+    assert 'Never infer an observation' in ref['evidence_policy']
+    assert ref['sha256']==r.digest({k:v for k,v in ref.items() if k!='sha256'})
+
+
+def test_review_guidance_bad_version_or_tampering():
+    owner=production_owner()
+    owner['ufs_media_reference_version']=r.MEDIA_REFERENCE_VERSION
+    owner['ufs_review_reference_version']='unknown'
+    with pytest.raises(ValueError,match='REVIEW_VERSION'):
+        r.review_reference(owner,'VIDEO_QC')
+    owner['ufs_review_reference_version']=r.REVIEW_REFERENCE_VERSION
+    owner['ufs_recipe_plan']['stages']['qc']['guidance_en']='tampered'
+    with pytest.raises(ValueError,match='PLAN_HASH'):
+        r.review_reference(owner,'VIDEO_QC')
+
+
+def test_pinned_bundle_invalid_and_oversize(tmp_path):
+    p=tmp_path/'bundle.zip';p.write_bytes(b'not zip')
+    with pytest.raises(ValueError,match='BUNDLE_PIN'):
+        r.read_pinned_bundle(p)
+    p.write_bytes(b'x'*(r.MAX_ARCHIVE+1))
+    with pytest.raises(ValueError,match='BUNDLE_SIZE'):
+        r.read_pinned_bundle(p)

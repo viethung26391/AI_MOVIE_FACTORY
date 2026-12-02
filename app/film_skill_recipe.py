@@ -714,3 +714,58 @@ def media_prompt_for_project(store, pid, prompt, task):
     if 'ufs_media_reference_version' not in candidate:
         return prompt
     return append_media_reference(prompt, read_owner(home, pid), task)
+
+
+# Review guidance is versioned separately to preserve the exact QC/editor
+# context of historical owners and the independent blind audio pass.
+REVIEW_REFERENCE_VERSION = 'UFS_REVIEW_REFERENCE_V1'
+REVIEW_STAGES = {'VIDEO_QC': ('qc', 'continuity'), 'EVIDENCE_EDITOR': ('edit',)}
+
+
+def review_reference(owner, task):
+    require(task in REVIEW_STAGES, 'RECIPE_REVIEW_TASK')
+    version = owner.get('ufs_review_reference_version')
+    if version is None:
+        return None
+    require(version == REVIEW_REFERENCE_VERSION, 'RECIPE_REVIEW_VERSION')
+    require(owner.get('ufs_media_reference_version') == MEDIA_REFERENCE_VERSION
+            and owner.get('ufs_production_reference_version') == PRODUCTION_REFERENCE_VERSION,
+            'RECIPE_REVIEW_OWNER')
+    plan = owner.get('ufs_recipe_plan')
+    require(isinstance(plan, dict), 'RECIPE_REVIEW_OWNER')
+    author_documents(plan)
+    refs = {}
+    for stage in REVIEW_STAGES[task]:
+        ref = stage_reference(plan, stage)
+        refs[stage] = {'guidance_en': ref['contract']['guidance_en'],
+                       'reference_sha256': ref['sha256']}
+    body = {'schema': REVIEW_REFERENCE_VERSION, 'task': task,
+            'recipe_id': plan['recipe_id'], 'recipe_plan_sha256': plan['sha256'],
+            'stage_guidance': refs, 'policy': COMMON_CRAFT_POLICY,
+            'evidence_policy': 'Never infer an observation from recipe guidance. Preserve locked story, dialogue and technical evidence. Existing evidence-based cut and validation rules take precedence.',
+            'dispatch_authorized': False}
+    require(len(json.dumps(body, ensure_ascii=False, allow_nan=False).encode('utf-8')) <= 16000,
+            'RECIPE_REVIEW_REFERENCE_LIMIT')
+    return dict(body, sha256=digest(body))
+
+
+def review_reference_for_project(store, pid, task):
+    from .cp07_studio_candidate import owner_path, read_owner
+    from . import gpt_gateway_link as link
+    home = store.path.parent
+    marker = owner_path(home, pid)
+    if not marker.is_file():
+        return None
+    candidate = link.load(marker)
+    if 'ufs_review_reference_version' not in candidate:
+        return None
+    return review_reference(read_owner(home, pid), task)
+
+
+def read_pinned_bundle(path):
+    """Read the approved ZIP only; bounded read, no extraction or activation."""
+    with open(path, 'rb') as source:
+        raw = source.read(MAX_ARCHIVE + 1)
+    require(len(raw) <= MAX_ARCHIVE, 'RECIPE_BUNDLE_SIZE')
+    audit_bundle(raw)
+    return raw

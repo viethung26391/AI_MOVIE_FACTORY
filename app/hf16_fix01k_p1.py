@@ -42,7 +42,11 @@ def context(store,pid,sh):
     from .hf16_direction import approved,context_for
     att=j.attachment(sh['media_path'],sh['id'],sh['media_hash']);lines=j.approved_lines(store,pid,sh)
     ctx=context_for(store,pid,sh)
-    return att,lines,{'shot_id':sh['id'],'duration_ms':att['duration_ms'],'locked_dialogue':lines,'direction':approved(store,pid,sh)[0], 'scene_script':ctx['scene_script'],'actors':ctx['actors'],'environment':ctx['environment'],'known_prop_registry':ctx['known_prop_registry']}
+    result={'shot_id':sh['id'],'duration_ms':att['duration_ms'],'locked_dialogue':lines,'direction':approved(store,pid,sh)[0], 'scene_script':ctx['scene_script'],'actors':ctx['actors'],'environment':ctx['environment'],'known_prop_registry':ctx['known_prop_registry']}
+    from .film_skill_recipe import review_reference_for_project
+    ref=review_reference_for_project(store,pid,'VIDEO_QC')
+    if ref is not None:result['ufs_review_reference']=ref
+    return att,lines,result
 
 
 def audio_report(att,lines,obj,cfg,asr):
