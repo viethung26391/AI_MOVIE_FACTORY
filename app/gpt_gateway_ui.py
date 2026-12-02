@@ -15,6 +15,7 @@ class GatewayPanel(QWidget):
     def __init__(self,studio,home):
         super().__init__(studio);self.st=studio;self.home=Path(home);self.active=None;self.inflight=False;self.accounts=[];self.auto=None;self.managed_ready=False;self.cp07_sessions={}
         self.pref_path=self.home/'hf14_gpt_preferences.json';self.prefs=hp.read(self.pref_path);self._loading_catalog=False
+        self.auto_recovery_attempts={};self.auto_recovery_after={}
         self.expected=link.sha((Path(__file__).resolve().parents[1]/'workflows'/'GPT2API_V86.zip').read_bytes())
         v=QVBoxLayout(self);v.addWidget(QLabel('GPT2API • Workflow V8.6 đã kèm, dùng chung với Muse2API'))
         self.port=QSpinBox();self.port.setRange(8766,8766);self.port.setValue(8766);self.port.hide()
@@ -83,7 +84,12 @@ class GatewayPanel(QWidget):
         def ok(value):
             self.inflight=False;done(value)
         def fail(err):
-            if self.st.r8 and self.st.r8.auto_state(pid).get('phase')=='ufs_authoring':self.st.r8.set_auto(pid,'hold')
+            if self.st.r8 and self.st.r8.auto_state(pid).get('phase')=='ufs_authoring':
+                from .cp07_auto_reconnect import transient,MAX_ATTEMPTS
+                from time import monotonic
+                retry=transient(err) and self.auto_recovery_attempts.get(pid,0)<MAX_ATTEMPTS
+                self.st.r8.set_auto(pid,'ufs_wait_gateway' if retry else 'hold')
+                if retry:self.auto_recovery_after[pid]=monotonic()+15
             self.inflight=False;self.status.setText(str(err)+' — Không tự gửi lại.');self.last_error.setText('Lỗi gần nhất: '+str(err));self.active=None;self.auto=None
             from .progress import clean_progress_detail
             from .cp07_studio_candidate import owner_path
@@ -394,6 +400,12 @@ class GatewayPanel(QWidget):
         self.run(pid,'Sửa fact cục bộ bản sửa đã lưu',work,done)
     def resume(self):
         self.ready();pid=self.st.require_pid();rec=self.record(pid)
+        from .cp07_auto_reconnect import pending_auto
+        from .cp07_studio_candidate import owner_path as owned
+        if owned(self.home,pid).is_file() and rec and rec.get('state')=='CP07_PENDING' and pending_auto(self.home,pid):
+            from .cp07_studio_ui import resume_owned_auto
+            self.auto_recovery_attempts.pop(pid,None);self.auto_recovery_after.pop(pid,None)
+            return resume_owned_auto(self,pid)
         from .cp07_studio_candidate import owner_path
         if owner_path(self.home,pid).exists():
             if rec and rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
@@ -459,7 +471,28 @@ class GatewayPanel(QWidget):
             self.run(pid,'Đối chiếu Job theo REQUEST ID',work,done);return
         self.set_tracking(pid)
     def set_tracking(self,pid):self.active=pid;self.auto=None;self.status.setText('Đang theo dõi Job cũ. Sau khởi động lại, duyệt nhập bằng tay.')
+    def recover_auto_tick(self):
+        from .cp07_auto_reconnect import allowed_environment,pending_auto,MAX_ATTEMPTS
+        from .cp07_studio_candidate import owner_path
+        from time import monotonic
+        if not allowed_environment() or self.inflight or self.st.workers or self.st.r8_busy() or not self.st.r8:return
+        pid=self.st.pid
+        if not pid or not owner_path(self.home,pid).is_file():return
+        phase=self.st.r8.auto_state(pid).get('phase')
+        if phase not in ('ufs_authoring','ufs_wait_gateway'):return
+        if monotonic()<self.auto_recovery_after.get(pid,0):return
+        if self.auto_recovery_attempts.get(pid,0)>=MAX_ATTEMPTS:self.st.r8.set_auto(pid,'hold');return
+        if not self.st.gateway_control.online or not self.st.gateway_control.muse_ready_observed:return
+        try:
+            if not pending_auto(self.home,pid):return
+            from .cp07_studio_ui import resume_owned_auto
+            self.auto_recovery_attempts[pid]=self.auto_recovery_attempts.get(pid,0)+1
+            self.auto_recovery_after[pid]=monotonic()+30
+            resume_owned_auto(self,pid)
+        except (ValueError,OSError,TypeError,KeyError) as ex:
+            self.st.r8.set_auto(pid,'hold');self.status.setText('AUTO cần đối soát: '+str(ex)[:200])
     def tick(self):
+        self.recover_auto_tick()
         if self.inflight or self.st.workers or self.st.r8_busy() or not self.active or self.active!=self.st.pid:return
         try:
             rec=self.record(self.active);pid=self.active

@@ -100,6 +100,33 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         add('GEMINI',t,{'model':m,'output':output},lambda:True)
     return RuntimeEndpoints(home,pid,policy,cfg,blocked_direct=blocked,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
+def resume_owned_auto(panel,pid):
+    """Reuse an exact owner and existing AUTO consent; never open new-project dialog."""
+    panel.ready();st=panel.st;home=Path(panel.home).resolve()
+    from .cp07_studio_candidate import verified_checkpoint
+    from .cp07_ufs_auto import enabled
+    from .cp07_mega05_fix02b import restore_runtime
+    from .cp07_ufs_batch_run import read_grant
+    owner,rec=verified_checkpoint(home,pid)
+    if not enabled(owner) or rec.get('state')!='CP07_PENDING' or rec.get('terminal_refusal') or rec.get('result_path'):
+        raise RouteError('UFS_AUTO_PENDING_CHECKPOINT_REQUIRED')
+    if read_grant(st.store,pid) is not None:return resume_batch(panel,pid)
+    runtime=restore_runtime(panel,pid);db=st.store.path
+    def work(notify):
+        from .storage import Store
+        local=Store(db,recover_progress=False)
+        try:return execute(local,pid,runtime,notify,resume=True,auto_fact_repair=owner['auto_fact_repair'])
+        finally:local.close()
+    def done(result):
+        panel.active=None;panel.auto=None
+        panel.status.setText('AUTO A–Z · '+result['state']+' · đã giữ yêu cầu cũ')
+        panel.last_error.setText(result.get('validation_error',''))
+        if st.r8.auto_state(pid).get('phase')=='ufs_authoring':
+            st.r8.set_auto(pid,'ufs_import' if result['state']=='DRAFT_READY' else 'hold')
+    st.r8.set_auto(pid,'ufs_authoring')
+    panel.run(pid,'CP07 · AUTO phục hồi cùng checkpoint',work,done)
+
+
 def resume_pending(panel,pid):
     from .cp07_ufs_resume import recovery_options,runtime_binding,verify_runtime
     st=panel.st;home=Path(panel.home).resolve()

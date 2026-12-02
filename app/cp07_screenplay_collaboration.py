@@ -153,7 +153,7 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
             if not auto_advisory:raise
             route=link.load(client.core.root/(base_id+'_'+stage+'.json'))
             if route.get('state')!='UNKNOWN' or route.get('provider')!='MUSE' or 'pending_result_sha256' in route:raise
-            body={'schema':'UFS_ADVISORY_NOTE_V1','scene_id':sc['id'],'draft_sha256':digest(draft),'route_sha256':digest(route),'job_id':ex.job_id,'prompt_sha256':ex.prompt_sha256,'account_id':ex.account_id,'state':'UNKNOWN_NO_RESEND','note':'Muse advice unavailable after response receive error. Final GPT specialist must independently evaluate this scene using the existing draft and locks. No Muse result or approval claimed.'}
+            body={'schema':'UFS_ADVISORY_NOTE_V1','scene_id':sc['id'],'draft_sha256':digest(draft),'route_sha256':digest(route),'job_id':ex.job_id,'prompt_sha256':ex.prompt_sha256,'account_id':ex.account_id,'state':'UNKNOWN_NO_RESEND','note':'Muse advice unavailable after exact gateway RESPONSE_RECEIVE UNKNOWN. No resend or cancellation; cleanup may be unreported and a late result may still exist. Final GPT specialist must independently evaluate this scene using the existing draft and locks. No Muse result or approval claimed.'}
             note=dict(body,sha256=digest(body));link.save(omission,note)
             return 'NOTE',note
         except RouteError as ex:

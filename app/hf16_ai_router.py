@@ -96,7 +96,7 @@ def terminal_advisory(receipt):
     if (receipt.get('task')=='SCENE_CONSULTATION' and receipt.get('state')=='UNKNOWN'
         and receipt.get('stage')=='RESPONSE_RECEIVE' and receipt.get('error')=='MuseGenerationError'
         and receipt.get('send_boundary') is True and receipt.get('safe_retry') is False
-        and receipt.get('cleanup_pending') is False and not receipt.get('text')
+        and receipt.get('cleanup_pending') in (None,False) and not receipt.get('text')
         and not receipt.get('output_sha256') and not receipt.get('native_artifact')
         and not receipt.get('conversation_turns') and not receipt.get('response_source')):
         return MuseAdvisoryUnavailable(receipt['id'],receipt['prompt_sha256'],receipt.get('account_id'))
@@ -185,7 +185,7 @@ class MuseText:
             link.require(r.get('id')==jid and r.get('prompt_sha256')==sha and (not rec.get('account_id') or r.get('account_id')==rec['account_id']),'MUSE_RECOVERY_REMOTE_IDENTITY')
             merged=rec|r
             link.save(p,merged)
-            if r.get('cleanup_pending') is False:
+            if r.get('cleanup_pending') in (None,False):
                 if r.get('state')=='COMPLETED':return completed(p,merged)
                 # Never infer a fresh terminal proof from stale local flags.
                 failure=terminal_advisory(dict(r,task=task))

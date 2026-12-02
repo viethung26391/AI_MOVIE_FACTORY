@@ -10,6 +10,7 @@ from . import managed_common as m,local_gateway as local
 class ControlPanel(QWidget):
     def __init__(self,st,home):
         super().__init__(st);self.st=st;self.home=Path(home);self.busy=False;self.online=False;self.snapshot={};self.first=True
+        self.muse_ready_observed=False;self.reconnect_attempts=0;self.reconnect_after=0.0
         from .cp07_live_profile_bridge import gateway_flags_path
         self.flags_path=self.home/'gateway_auto_flags.json';flags=local.auto_flags(gateway_flags_path(self.home))
         v=QVBoxLayout(self);self.status=QLabel('GPT2API: chờ kiểm tra');self.status.setWordWrap(True);v.addWidget(self.status)
@@ -77,8 +78,14 @@ class ControlPanel(QWidget):
     def refresh(self):self.work(lambda:m.status(),self.apply_snapshot)
     def tick(self):
         if os.name!='nt' or self.busy or self.st.workers or self.st.r8_busy():return
-        # Observe an already running service after a failed startup or login.
-        # Never restart or enable a paused queue from this timer.
+        from .cp07_auto_reconnect import allowed_environment,MAX_ATTEMPTS
+        from time import monotonic
+        pid=self.st.pid
+        pending=bool(pid and self.st.r8 and self.st.r8.auto_state(pid).get('phase') in ('ufs_authoring','ufs_wait_gateway'))
+        if allowed_environment() and pending and monotonic()>=self.reconnect_after and self.reconnect_attempts<MAX_ATTEMPTS:
+            if not self.online or not self.muse_ready_observed or not m.port_busy() or not m.port_busy(18610):
+                self.reconnect_attempts+=1;self.reconnect_after=monotonic()+30;self.startup();return
+        # Observe already running services; never enable a paused queue.
         if self.online or m.port_busy():self.refresh()
     def startup(self):
         if self.busy:return
@@ -92,6 +99,8 @@ class ControlPanel(QWidget):
             return g,err,msg
         def done(r):
             d,err,msg=r;self.muse_status.setText(msg);self.st.load_local_muse_keys();self.st.show_gateway_state()
+            self.muse_ready_observed='có account, chưa nghiệm thu render' in msg
+            if d and self.muse_ready_observed:self.reconnect_attempts=0
             if d:self.apply_snapshot(d)
             else:self.online=False;self.status.setText('GPT2API: '+(err or 'Chưa chạy; tự khởi động đang tắt'))
             if 'có account, chưa nghiệm thu render' in msg:
@@ -101,7 +110,10 @@ class ControlPanel(QWidget):
     def muse_start(self):
         mgr=self.st.gateway_manager
         if not self.st.confirm('Khởi động lại kiểm tra Muse2API cục bộ nếu chưa chạy? Không tự gửi yêu cầu tạo media.'):return
-        def done(msg):self.muse_status.setText(msg);self.st.load_local_muse_keys();self.st.show_gateway_state()
+        def done(msg):
+            self.muse_status.setText(msg);self.st.load_local_muse_keys();self.st.show_gateway_state()
+            self.muse_ready_observed='có account, chưa nghiệm thu render' in msg
+            if self.muse_ready_observed:self.st.safe(self.st.do_refresh_accounts)
         self.work(lambda:local.start_muse(mgr,True),done)
     def act(self,name,**kwargs):
         def run():
@@ -110,7 +122,10 @@ class ControlPanel(QWidget):
         def done(r):
             result,d=r
             if d:self.apply_snapshot(d)
-            else:self.online=False;self.st.gpt_panel.managed_ready=False;self.status.setText('Đã yêu cầu dừng GPT2API khi rảnh. Không tự tắt Muse.')
+            else:
+                self.online=False;self.st.gpt_panel.managed_ready=False;self.status.setText('Đã yêu cầu dừng GPT2API khi rảnh. Không tự tắt Muse.')
+                pid=self.st.pid
+                if pid and self.st.r8 and self.st.r8.auto_enabled(pid):self.st.r8.set_auto(pid,'hold')
         self.work(run,done)
     def enable(self):
         if self.st.confirm('Cho phép GPT2API nhận Job từ các Tool cục bộ đã xác thực và tiếp tục Job chờ? Có thể sử dụng hạn mức ChatGPT. Không tự gửi lại Job UNKNOWN.'):self.act('enable')

@@ -1688,6 +1688,8 @@ class Studio(QMainWindow):
                             'Không chọn khi đang tạo video hoặc tải file.'):
             return
         if self.r8.busy() or self.workers:raise ValueError('Cần kết thúc tác vụ Studio trước khi dừng Muse2API')
+        if self.pid and self.r8.auto_enabled(self.pid):self.r8.set_auto(self.pid,'hold')
+        self.gateway_control.muse_ready_observed=False
         def ok(_):
             self.show_gateway_state();self.info('Đã dừng mềm Muse2API do Tool quản lý; GPT2API giữ nguyên.')
         self.tracked_worker('GATEWAY_STOP','Dừng Muse2API','Muse2API',lambda report:self.gateway_manager.stop(),ok)
