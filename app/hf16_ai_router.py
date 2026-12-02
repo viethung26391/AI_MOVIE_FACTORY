@@ -12,6 +12,7 @@ TASK_KINDS={'TEXT','MUSE_MEDIA','LOCAL'}
 TASK_CAPABILITIES={
     'SCREENPLAY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'UFS_CONCEPT_SELECTION':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
+    'UFS_PUBLICATION_COPY':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},
     'SCREENPLAY_MARKDOWN':{'kind':'TEXT','providers':{'MUSE'}},
     'SCREENPLAY_MAP':{'kind':'TEXT','providers':{'MUSE'}},
     'SCREENPLAY_PACKAGE':{'kind':'TEXT','providers':{'GPT','CLAUDE','GEMINI','MUSE'}},

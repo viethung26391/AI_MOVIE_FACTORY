@@ -1246,6 +1246,17 @@ class Engine:
                             drafts[ep]['delivery']={'state':'OUTPUT_VERIFICATION_REQUIRED','error_type':type(ex).__name__,'approval':'NOT_GRANTED'}
                             drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                             problems.append(ep+' — kiểm tra đường dẫn/hash thành phẩm')
+                    if unified and self.production_runtime is not None and drafts[ep].get('delivery',{}).get('schema')=='CP07_FILM_DELIVERY_V1':
+                        from .cp07_ufs_publish import finish as finish_publication
+                        try:
+                            if self.stop.is_set():raise ValueError('Dừng an toàn')
+                            publication=finish_publication(self.store,self.home,self.pid,ep,delivery,self.production_runtime,
+                                lambda x:self.activity('MUSE_EDIT',ep,detail=x))
+                            if publication is not None:drafts[ep]['publication']=publication
+                        except Exception as ex:
+                            if self.stop.is_set():raise
+                            drafts[ep]['publication']={'state':'PUBLICATION_REVIEW_REQUIRED','error_type':type(ex).__name__,'uploaded':False}
+                            drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                     if rec['muse_review']['status']!='PASS' and rec.get('completion')!='COMPLETE_WITH_NOTES':problems.append(ep+' — Muse yêu cầu sửa bản dựng')
                 except Exception as ex:problems.append(ep+' — '+clean_progress_detail(ex)[:250])
             self.state['fix01j_drafts']=drafts

@@ -20,6 +20,13 @@ def pack(root=ROOT):
 def route(task):
     from .hf16_p323 import task_name
     task=task_name(task)
+    if task=='UFS_PUBLICATION_COPY':
+        data,m=pack(RESEARCH_ROOT)
+        bundle={'version':data['version'],'pack_sha256':m['rule_pack_sha256'],'task':task,
+                'overlay_version':'UFS_PUBLICATION_V1','rules':[{'id':'UFS.PUBLICATION.01',
+                'instruction':'Use supplied approved story and verified delivery identity only. No invented premiere information, new story, posting or approval authority.',
+                'enforcement':'TECHNICAL','source_ids':[],'evidence':'USER_REQUIREMENT_UFS'}]}
+        bundle['bundle_sha256']=digest(bundle);return bundle
     if task=='UFS_CONCEPT_SELECTION':
         data,m=pack(RESEARCH_ROOT)
         bundle={'version':data['version'],'pack_sha256':m['rule_pack_sha256'],'task':task,
