@@ -15,7 +15,7 @@ class GatewayPanel(QWidget):
     def __init__(self,studio,home):
         super().__init__(studio);self.st=studio;self.home=Path(home);self.active=None;self.inflight=False;self.accounts=[];self.auto=None;self.managed_ready=False;self.cp07_sessions={}
         self.pref_path=self.home/'hf14_gpt_preferences.json';self.prefs=hp.read(self.pref_path);self._loading_catalog=False
-        self.auto_recovery_attempts={};self.auto_recovery_after={}
+        self.auto_recovery_attempts={};self.auto_recovery_after={};self._restoring_cp07=False
         self.expected=link.sha((Path(__file__).resolve().parents[1]/'workflows'/'GPT2API_V86.zip').read_bytes())
         v=QVBoxLayout(self);v.addWidget(QLabel('GPT2API • Workflow V8.6 đã kèm, dùng chung với Muse2API'))
         self.port=QSpinBox();self.port.setRange(8766,8766);self.port.setValue(8766);self.port.hide()
@@ -57,14 +57,22 @@ class GatewayPanel(QWidget):
             i=self.account.findData(before[0]);self.account.setCurrentIndex(i if i>=0 else 0);self.account.blockSignals(False);self.models();self._loading_catalog=False
         if not self.active and not self.inflight:
             self.status.setText(('GPT2API đã kết nối • '+('hàng đợi tạm dừng' if d.get('paused') else 'hàng đợi sẵn sàng')+' • '+('Workflow V8.6 đúng hash' if self.expected in [x['hash'] for x in d.get('workflows',[])] else 'Thiếu Workflow V8.6')) if fresh else 'Gateway đã kết nối; vào tab GPT2API đăng nhập tài khoản.')
-        self.restore_current_cp07()
+        if not self._restoring_cp07:self.restore_current_cp07()
+    def show_locked_selection(self,account,model,effort):
+        # View the bound owner, without changing global model defaults.
+        before=self._loading_catalog;self._loading_catalog=True
+        try:
+            self.account.setCurrentIndex(self.account.findData(account));self.models()
+            self.model.setCurrentIndex(self.model.findData(model));self.effort.setCurrentText(effort)
+        finally:self._loading_catalog=before
     def restore_current_cp07(self):
         import os
-        if os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS') or self.st.workers or self.st.r8_busy() or self.inflight:return
+        if self._restoring_cp07 or os.environ.get('HUNGPV_DISABLE_AUTO_GATEWAYS') or self.st.workers or self.st.r8_busy() or self.inflight:return
         pid=self.st.pid
         if not pid or pid in self.cp07_sessions:return
         from .cp07_studio_candidate import owner_path
         if not owner_path(self.home,pid).is_file():return
+        self._restoring_cp07=True
         try:
             from .cp07_mega05_fix02b import restore_runtime
             restore_runtime(self,pid)
@@ -72,6 +80,7 @@ class GatewayPanel(QWidget):
         except Exception as ex:
             from .progress import clean_progress_detail
             self.status.setText('CP07 · Chưa thể khôi phục: '+clean_progress_detail(ex)[:220])
+        finally:self._restoring_cp07=False
     def ready(self):
         if self.inflight or self.st.workers or self.st.r8_busy():raise ValueError('Studio đang bận; chờ tác vụ kết thúc.')
     def path(self,pid):

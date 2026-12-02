@@ -75,6 +75,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
                 from . import managed_common
                 panel.apply_managed_catalog(managed_common.status())
                 a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
+            if callable(getattr(panel,'show_locked_selection',None)):panel.show_locked_selection(a,m,e)
         else:
             a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
             if not m:

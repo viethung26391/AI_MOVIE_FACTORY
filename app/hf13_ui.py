@@ -536,7 +536,7 @@ class Shell(QWidget):
         filters.addWidget(self.live_provider)
         self.live_tool_rows=QCheckBox('Hiện tiến trình kỹ thuật Tool');self.live_tool_rows.setChecked(False);filters.addWidget(self.live_tool_rows);filters.addStretch()
         split=QSplitter(Qt.Horizontal);split.setChildrenCollapsible(False);v.addWidget(split,1)
-        self.jobs=QTableWidget(0,8);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID','Tạo/Bắt đầu (ICT)','Kết thúc (ICT)','Cập nhật (ICT)']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.jobs.horizontalHeader().setMinimumSectionSize(80);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.jobs=QTableWidget(0,9);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID','Tạo/Bắt đầu (ICT)','Kết thúc (ICT)','Cập nhật (ICT)','Đến cập nhật']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.jobs.horizontalHeader().setMinimumSectionSize(80);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
         self.jobs.setColumnWidth(0,155);self.jobs.setColumnWidth(1,215);self.jobs.setColumnWidth(2,175);self.jobs.setColumnWidth(3,260);self.jobs.setColumnHidden(4,True);self.jobs.setWordWrap(True);split.addWidget(self.jobs)
         self.jobs.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);self.live_details.setMinimumWidth(250);split.setStretchFactor(0,7);split.setStretchFactor(1,3);split.setSizes([900,400])
@@ -708,9 +708,12 @@ class Shell(QWidget):
                     other.append(dict(project=project_id,kind='MUSE MEDIA · '+x.get('mode','MEDIA'),
                         profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x.get('stage',''),
                         id=x['id'],provider='MUSE',**{k:x.get(k) for k in ('created_at','started_at','completed_at','finished_at','updated_at')}))
+                from .cp07_monitor_time import media_evidence
                 for j in st.store.jobs(project_id)[:50]:
+                    times=media_evidence(j);aid=times.pop('account_id',None);name=identity(st.store,j['id'])['profile_label']
+                    if name=='CHƯA XÁC ĐỊNH PROFILE' and aid:name=account_label(mapped,aid)
                     other.append(dict(project=project_id,kind=j['kind']+' · '+j['shot_id'],
-                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='MUSE',created_at=j['created_at'],updated_at=j['updated_at']))
+                        profile=name,status=j['status'],id=j['id'],provider='MUSE',**times))
             rows=table_rows_with_times(projects,pid,all_projects,provider,self.gpt_jobs_poll.snapshot,self.gpt_jobs_poll.stale,
                 data,self.unified_poll.stale,other)
             sig=(pid,tuple(rows))

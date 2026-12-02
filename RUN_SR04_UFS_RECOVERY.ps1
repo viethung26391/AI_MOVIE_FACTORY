@@ -77,6 +77,21 @@ assert job['state'] in ('UNKNOWN','COMPLETED')
 if job['state']=='UNKNOWN':assert job['stage']=='RESPONSE_RECEIVE' and job['safe_retry'] is False
 assert hashlib.sha256(job['outbound_prompt'].encode()).hexdigest()==job['prompt_sha256']
 print('ORIGINAL GPT DRAFT + MUSE RECEIPTS + CURRENT CHECKPOINT: PASS')
+if cp['state']=='IMPORTED':
+    import sqlite3
+    db=home/'studio.db'
+    expected={
+      'J_6A189E2362AC':'task_3058fa7c6def4af1947f',
+      'J_04F94484F46D':'task_101dd8f64a2b47c18afd',
+      'J_9A1FB1A05748':'task_5617f92bab5e4c7e9223',
+      'J_7243B9C0F9F8':'task_a1b02c859012424d984e'}
+    from contextlib import closing
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)) as conn:
+        for jid,remote in expected.items():
+            row=conn.execute('SELECT project_id,provider_jobid FROM muse_jobs WHERE id=?',(jid,)).fetchone()
+            assert row==(pid,remote),('EXISTING MEDIA IDENTITY',jid)
+    print('FOUR ORIGINAL MASTER MEDIA IDS: PASS (no submission)')
+
 '@ | Set-Content -LiteralPath $CheckFile -Encoding UTF8
 try {
     & $Py -B $CheckFile $Live
@@ -142,7 +157,7 @@ try {
         $State.live='RESUME_PENDING';Save-State
         Write-Host 'ALL WINDOWS OFFLINE TESTS PASS - OPEN EXISTING FILM' -ForegroundColor Green
         Write-Host 'Saved automatic Gateway flags and original profile metadata are inherited. No main update.'
-        Write-Host 'If already imported, resume from San xuat phim / Tiep tuc. If authoring is pending, use Kich ban / GPT Gateway / Theo doi - nhan lai Job once. Never create a new film.'
+        Write-Host 'Existing Master media IDs verified. San xuat phim / Tiep tuc resumes exact paused Master checkpoint. No new film or screenplay.'
         & $Py -B (Join-Path $Candidate 'launch.py')
         if ($LASTEXITCODE -ne 0) { throw 'LIVE STUDIO FAILED' }
         $State.live='GUI_CLOSED_REVIEW_REQUIRED'

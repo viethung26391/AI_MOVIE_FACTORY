@@ -177,7 +177,7 @@ class Engine:
     def review_ufs_master(self,slot,candidates):
         # Existing synchronous path remains for non-production fixtures and
         # legacy clients. Actual UFS production uses independent QC workers.
-        if self.parallel and self.ufs_auto and isinstance(self.client,MuseClient):
+        if self.parallel and self.ufs_auto and self.strict_scene_pool and isinstance(self.client,MuseClient):
             return self.review_master_async(slot,candidates)
         from .cp07_ufs_auto_master import review_candidate
         from .hf15_auto import MuseTransport
@@ -194,7 +194,7 @@ class Engine:
         return 'REPAIR'
 
     def review_master_async(self,slot,candidates):
-        from .cp07_master_qc_worker import review_batch,verify_use
+        from .cp07_master_qc_worker import review_batch,verify_use,verify_repair
         sid=slot['slot_id']
         if not hasattr(self,'master_qc_futures'):
             self.master_qc_futures={};self.master_qc_executor=ThreadPoolExecutor(
@@ -210,6 +210,7 @@ class Engine:
                     raise ValueError('Master candidates changed during QC; preserve evidence')
                 verdict,aid=future.result()
                 if verdict=='USE':verdict=verify_use(self.store,self.pid,slot,candidates,aid,self.stop)
+                elif verdict=='REPAIR':verdict=verify_repair(self.store,self.pid,slot,candidates,self.stop)
                 self.activity('MASTER_QC',sid,detail=verdict)
                 return verdict
             except Exception as ex:

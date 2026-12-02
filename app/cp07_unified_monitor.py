@@ -94,9 +94,9 @@ def table_rows(projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stal
 def table_rows_with_times(*args):
     # Preserve the existing public five-field contract for other consumers.
     projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stale,other=args
-    from .cp07_monitor_time import timing
+    from .cp07_monitor_time import timing,duration
     meta={}
     for row in gpt.get('jobs',[])+local.get('jobs',[])+other:
         key=row.get('id')
-        if key:meta[key]=timing(row)
-    return [r+meta.get(r[4],('—','—','—')) for r in table_rows(*args)]
+        if key:meta[key]=timing(row)+(duration(row),)
+    return [r+meta.get(r[4],('—','—','—','—')) for r in table_rows(*args)]

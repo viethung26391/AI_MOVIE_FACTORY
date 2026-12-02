@@ -42,3 +42,14 @@ def verify_use(store,pid,slot,candidates,aid,stop):
     if verdict['decision']!='USE':raise RouteError('MASTER_QC_USE_EVIDENCE_REQUIRED')
     native.select_candidate(store,pid,current['slot_id'],aid)
     return 'USE'
+
+
+def verify_repair(store,pid,slot,candidates,stop):
+    from . import native
+    if stop.is_set():return 'UNCERTAIN'
+    current=native.get_slot(store,pid,slot['slot_id'])
+    if current!=slot or not candidates:raise RouteError('MASTER_QC_SLOT_CHANGED')
+    for asset in candidates:
+        if review_candidate(store,pid,current,asset,NoSend(),stop)['decision']!='REPAIR':
+            raise RouteError('MASTER_QC_REPAIR_EVIDENCE_REQUIRED')
+    return 'REPAIR'
