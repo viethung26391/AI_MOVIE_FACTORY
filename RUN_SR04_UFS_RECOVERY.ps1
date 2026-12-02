@@ -84,13 +84,18 @@ if cp['state']=='IMPORTED':
       'J_6A189E2362AC':'task_3058fa7c6def4af1947f',
       'J_04F94484F46D':'task_101dd8f64a2b47c18afd',
       'J_9A1FB1A05748':'task_5617f92bab5e4c7e9223',
-      'J_7243B9C0F9F8':'task_a1b02c859012424d984e'}
+      'J_7243B9C0F9F8':'task_a1b02c859012424d984e',
+      'J_E4A0FC4A3721':'task_fd2740af3e854d389d91',
+      'J_9EB91F899C92':'task_61c02ff4923f4e7ca622',
+      'J_01439596C406':'task_c7feb35fd3d14f1f92a5',
+      'J_C74FED2F42D4':'task_3d49a2b35f5049abba83',
+      'J_B121A7141DCE':'task_8b715d7728704a06ac72'}
     from contextlib import closing
     with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)) as conn:
         for jid,remote in expected.items():
-            row=conn.execute('SELECT project_id,provider_jobid FROM muse_jobs WHERE id=?',(jid,)).fetchone()
-            assert row==(pid,remote),('EXISTING MEDIA IDENTITY',jid)
-    print('FOUR ORIGINAL MASTER MEDIA IDS: PASS (no submission)')
+            row=conn.execute('SELECT project_id,provider_jobid,status,media_path FROM muse_jobs WHERE id=?',(jid,)).fetchone()
+            assert row and row[:2]==(pid,remote) and row[2].upper()=='DOWNLOADED' and Path(row[3]).is_file(),('EXISTING MEDIA IDENTITY',jid)
+    print('NINE ORIGINAL MASTER MEDIA IDS / FILES: PASS (no submission)')
 
 '@ | Set-Content -LiteralPath $CheckFile -Encoding UTF8
 try {
@@ -154,10 +159,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'RECEIPT CHANGED BEFORE LAUNCH' }
         & $Py -B -c "import os; from pathlib import Path; from app.workspace_paths import configure_launch; configure_launch(Path.cwd()); from app.ui import APP_HOME; from app.cp07_live_profile_bridge import source; from app.cp07_studio_candidate import verified_checkpoint,verified_draft; from app.cp07_ufs_auto import enabled; from app.cp07_system_preflight import resolve_model,studio_model_source; assert APP_HOME.resolve()==Path(os.environ['HUNGPV_EXPECTED_TEST_HOME']).resolve(); assert source(APP_HOME) is not None; owner,rec=verified_checkpoint(APP_HOME,'MOV_932CE4F933'); assert enabled(owner); verified_draft(APP_HOME,'MOV_932CE4F933') if rec['state']!='CP07_PENDING' else None; print('ASR MODEL:',resolve_model(studio_model_source(Path.cwd(),APP_HOME),'')); print('EXACT LIVE DATA / EXISTING PROFILES / AUTO CONSENT PASS')"
         if ($LASTEXITCODE -ne 0) { throw 'LIVE PREFLIGHT FAILED' }
+        Write-Host '===== MASTER QC RECEIVER / EXACT INSTALLED SOURCE / SAFE ACTIVATION =====' -ForegroundColor Cyan
+        & $Py -B (Join-Path $Candidate 'APPLY_MASTER_QC_RECEIVER.py') ([string]$Layout.muse_home) $Stage
+        if ($LASTEXITCODE -ne 0) { throw 'MASTER QC RECEIVER ACTIVATION FAILED - NO LIVE LAUNCH' }
+        $State['master_qc_receiver']='MASTER_QC_RECEIVER_V2'
         $State.live='RESUME_PENDING';Save-State
         Write-Host 'ALL WINDOWS OFFLINE TESTS PASS - OPEN EXISTING FILM' -ForegroundColor Green
         Write-Host 'Saved automatic Gateway flags and original profile metadata are inherited. No main update.'
-        Write-Host 'Existing Master media IDs verified. San xuat phim / Tiep tuc resumes exact paused Master checkpoint. No new film or screenplay.'
+        Write-Host 'Nine existing Master media IDs verified. San xuat phim / Tiep tuc resumes exact Master checkpoint. No new film or screenplay.'
         & $Py -B (Join-Path $Candidate 'launch.py')
         if ($LASTEXITCODE -ne 0) { throw 'LIVE STUDIO FAILED' }
         $State.live='GUI_CLOSED_REVIEW_REQUIRED'

@@ -65,9 +65,19 @@ class MuseTransport:
             self.notify('Muse '+mode+' · '+str(stage)+' · '+jid[:12]+(' · Account '+str(status['account_id']) if status.get('account_id') else '')+(' · Website '+str(status['approval_domain']) if status.get('approval_domain') else ''))
             return status
         r=wait_status(poll,{'COMPLETED','FAILED','UNKNOWN'},stop=self.stop)
-        if r['state']=='UNKNOWN' and r.get('thread_url') and r.get('request_marker') and not r.get('recovery_attempts') and r.get('error')!='CONFLICTING_REPORTS' and (r.get('error')!='USER_APPROVAL_TIMEOUT' or (old and old.get('state')=='UNKNOWN')):
+        master_contract=mode=='ANALYSIS' and 'Return JSON only: candidate_sha256 (echo supplied candidate ID), decision USE, REPAIR or UNCERTAIN,' in prompt
+        upgrade=False
+        if (master_contract and r['state']=='UNKNOWN' and r.get('stage')=='RECOVERY_INCOMPLETE'
+            and r.get('error')=='ANALYSIS_RESPONSE_TIMEOUT' and r.get('recovery_attempts')==1
+            and not r.get('master_recovery_v2')):
+            caps=self.client._request('GET','/v1/hf15/capabilities',timeout=5)
+            upgrade=caps.get('master_qc_receiver')=='MASTER_QC_RECEIVER_V2'
+        if (r['state']=='UNKNOWN' and r.get('thread_url') and r.get('request_marker')
+            and (not r.get('recovery_attempts') or upgrade)
+            and r.get('error') not in ('CONFLICTING_REPORTS','MASTER_REFUSAL_OR_PERMISSION_REVIEW')
+            and (r.get('error')!='USER_APPROVAL_TIMEOUT' or (not master_contract and old and old.get('state')=='UNKNOWN'))):
             if self.stop is not None and self.stop.is_set():raise ValueError('Safe stop before read-only recovery')
-            self.notify('Muse: đọc lại hội thoại cũ, không gửi video · '+jid[:12])
+            self.notify(('Muse: phục hồi báo cáo Master cùng Job, không gửi lại ảnh · ' if upgrade else 'Muse: đọc lại hội thoại cũ, không gửi video · ')+jid[:12])
             self.client._request('POST','/v1/hf15/tasks/'+jid+'/recover',json={},timeout=30)
             r=wait_status(poll,{'COMPLETED','FAILED','UNKNOWN'},timeout=350,stop=self.stop)
         if r.get('id')!=jid or r.get('input_sha256')!=sha or r.get('mode')!=mode:raise ValueError('Muse task identity mismatch')
@@ -440,9 +450,9 @@ def receipt_rows(root):
             if f.stat().st_size>2000000:continue
             r=g.load(f)
             if r.get('id')!=f.stem or r.get('state') not in ('SUBMIT_PENDING','QUEUED','RUNNING','COMPLETED','FAILED','UNKNOWN'):continue
-            row={k:r[k] for k in ('id','input_sha256','mode','state','stage','account_id','error','created_at','started_at','finished_at','completed_at','updated_at','assistant_bubbles','json_links','audio_links','valid_json','stop_visible','correction_count','response_source','approval_domain','recovery_attempts') if k in r}
+            row={k:r[k] for k in ('id','input_sha256','mode','state','stage','account_id','error','created_at','started_at','finished_at','completed_at','updated_at','assistant_bubbles','json_links','audio_links','valid_json','stop_visible','correction_count','response_source','approval_domain','recovery_attempts','master_recovery_v2','previous_error') if k in r}
             # Restrict externally generated fields to safe token formats. Never export prompt, text, path or cookies.
-            for k in ('mode','stage','account_id','error','response_source'):
+            for k in ('mode','stage','account_id','error','response_source','previous_error'):
                 if k in row and (not isinstance(row[k],str) or not re.fullmatch(r'[A-Za-z0-9_]{1,100}',row[k])):row.pop(k)
             if not re.fullmatch('[a-f0-9]{64}',str(row.get('input_sha256',''))):row.pop('input_sha256',None)
             if 'approval_domain' in row and (not isinstance(row['approval_domain'],str) or not re.fullmatch(r'[a-zA-Z0-9.-]{1,253}',row['approval_domain'])):row.pop('approval_domain')

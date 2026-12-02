@@ -76,6 +76,11 @@ def export(store,home,pid,target):
     jr=home/'fix01j'/pid
     from .hf15_auto import receipt_rows
     add('fix01j/media_receipts.json',receipt_rows(jr))
+    master_root=base/'ufs_master_review'
+    add('master_qc/media_receipts.json',receipt_rows(master_root))
+    for pattern in ('*/*/review.json','*/*/prompt_binding.json'):
+        for p in sorted(master_root.glob(pattern)):
+            if ID.fullmatch(p.parent.name) and ID.fullmatch(p.parent.parent.name):read(master_root,p,'master_qc/'+p.relative_to(master_root).as_posix())
     for p in sorted(jr.glob('qc/*/*/review.json')):read(jr,p,'fix01j/qc/'+p.parent.parent.name+'/'+p.parent.name+'/review.json')
     for pattern in ('qc/*/*/p1/audio.json','qc/*/*/p1/audio_dispute.json','qc/*/*/p1/video.json','qc/*/*/p1/decision.json','qc/*/*/p1/pitch.json','qc/*/*/p1/fix01l_contract.json','p1_retake/*/*/receipt.json','p1_sync/*/active.json','p1_sync/*/transaction.json'):
         for p in sorted(jr.glob(pattern)):read(jr,p,'fix01j/'+p.relative_to(jr).as_posix())

@@ -38,7 +38,7 @@ class GatewayPane(QWidget):
             return fetch
         self.poller.tick(None,prepare=prepare)
         data=self.poller.snapshot
-        rows=account_rows(data,st.store.login_profiles(),stale=self.poller.stale) if data else []
+        rows=account_rows(data,st.muse_profile_rows(),stale=self.poller.stale) if data else []
         counts=gpt_counts(gpt.snapshot,gpt.stale)
         g='GPT: chưa xác minh' if counts is None else 'GPT: '+str(counts['running'])+' chạy / '+str(counts['queued'])+' chờ'
         if not data or self.poller.stale or any(x['stale'] for x in rows):m='Muse: chưa xác minh hiện tại'
@@ -59,5 +59,7 @@ class GatewayPane(QWidget):
         import time
         for i,r in enumerate(jobs):
             old=self.poller.stale or time.time()-r['observed_at']>15
-            vals=(r['project_id'],r['id'],r['task'],r['account_id'],('[CŨ] ' if old else '')+r['state'],r['stage'])
+            from .cp07_gateway_live import profile_labels
+            name=profile_labels(st.muse_profile_rows()).get(r['account_id'],r['account_id'])
+            vals=(r['project_id'],r['id'],r['task'],name,('[CŨ] ' if old else '')+r['state'],r['stage'])
             for j,val in enumerate(vals):self.jobs.setItem(i,j,QTableWidgetItem(str(val)))
