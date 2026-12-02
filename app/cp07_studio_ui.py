@@ -91,7 +91,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
     previous=read_owner(home,pid) if resume or bind_only else None
-    if previous is None:ensure_fresh(st.store,pid)
+    if previous is None:ensure_fresh(st.store,pid,allow_auto_intent=True)
     legacy=legacy_direct(previous)
     dlg=QDialog(panel);dlg.setWindowTitle('CP07 · Kịch bản Multi-AI (nghiệm thu)')
     v=QVBoxLayout(dlg)
@@ -138,7 +138,7 @@ def launch(panel,*,resume=False,bind_only=False):
             result=catalog_choice(key,state['library'],{})
             if result['state']=='NOT_APPLICABLE':choice.addItem('Không cần công thức',None)
             else:
-                choice.addItem('Chọn công thức',None)
+                choice.addItem('AI tự chọn theo ý tưởng','AUTO')
                 for row in result['choices']:choice.addItem(row['id']+' — '+row['label'],row['id'])
         browse.setEnabled(previous is None and key is not None)
         choice.setEnabled(previous is None and key is not None and state['raw'] is not None)

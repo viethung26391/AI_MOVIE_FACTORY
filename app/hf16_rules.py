@@ -20,6 +20,13 @@ def pack(root=ROOT):
 def route(task):
     from .hf16_p323 import task_name
     task=task_name(task)
+    if task=='UFS_CONCEPT_SELECTION':
+        data,m=pack(RESEARCH_ROOT)
+        bundle={'version':data['version'],'pack_sha256':m['rule_pack_sha256'],'task':task,
+                'overlay_version':'UFS_CONCEPT_V1','rules':[{'id':'UFS.CONCEPT.01',
+                'instruction':'Choose only a supplied mechanism for the selected A recipe. Preserve all explicit inputs. No screenplay generation or provider authority.',
+                'enforcement':'TECHNICAL','source_ids':[],'evidence':'USER_REQUIREMENT_UFS'}]}
+        bundle['bundle_sha256']=digest(bundle);return bundle
     base={'SCRIPT_DOCTOR':'SCREENPLAY','MASTER_QC':'REVIEW','KEYFRAME_QC':'REVIEW','SHOT_BREAKDOWN':'SHOT_DIRECTION','SCREENPLAY_PACKAGE':'SCREENPLAY','SCENE_CONSULTATION':'SCREENPLAY','PACKAGE_MASTER_PLAN':'SCREENPLAY','MASTER_REFERENCE_PLAN':'SHOT_DIRECTION','PACKAGE_SCENE_DIRECTION':'SHOT_DIRECTION','PACKAGE_DOCUMENTS':'SCREENPLAY'}.get(task,task)
     data,m=pack(RESEARCH_ROOT if base in ('SCREENPLAY','RESEARCH_PLAN','FACT_CHECK','FACT_AUDIT') else ROOT); selected=[c for c in data['rules'] if base in c['tasks'] or '*' in c['tasks']]
     if not selected or not any(base in c['tasks'] for c in selected):raise ValueError('HF16 unrouted task: '+task)

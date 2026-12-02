@@ -575,7 +575,9 @@ def author_documents(plan):
             'RECIPE_AUTHOR_PREVIEW_HASH')
     require(plan.get('recipe_id') in A_IDS, 'RECIPE_AUTHOR_ID')
     require(plan.get('catalog_selection', {}).get('state') in
-            ('USER_SELECTED', 'NOT_APPLICABLE'), 'RECIPE_AUTHOR_CATALOG_UNRESOLVED')
+            ('USER_SELECTED', 'AI_SELECTED', 'NOT_APPLICABLE'), 'RECIPE_AUTHOR_CATALOG_UNRESOLVED')
+    if plan['catalog_selection']['state']=='AI_SELECTED':verify_auto_selection(plan)
+    else:require('auto_selection' not in plan, 'RECIPE_AUTO_UNEXPECTED_EVIDENCE')
     require((plan['recipe_id']=='GENERAL_FILM') ==
             (plan['catalog_selection']['state']=='NOT_APPLICABLE'), 'RECIPE_AUTHOR_CATALOG_SCOPE')
 
@@ -769,3 +771,38 @@ def read_pinned_bundle(path):
     require(len(raw) <= MAX_ARCHIVE, 'RECIPE_BUNDLE_SIZE')
     audit_bundle(raw)
     return raw
+
+
+# AUTO resolves one catalog mechanism, never a new A recipe, duration or policy.
+def apply_auto_selection(plan, response):
+    stage_reference(plan, 'concept')  # verifies the complete unresolved plan hash
+    choice = plan['catalog_selection']
+    require(choice['state']=='AI_PROPOSAL_REQUIRED' and choice['selected'] is None
+            and plan['recipe_id']!='GENERAL_FILM', 'RECIPE_AUTO_NOT_REQUIRED')
+    require(isinstance(response, dict) and set(response)==
+            {'recipe_id','selection_input_sha256','selected_id','reason'}
+            and response['recipe_id']==plan['recipe_id']
+            and response['selection_input_sha256']==plan['sha256']
+            and isinstance(response['selected_id'],str)
+            and isinstance(response['reason'],str) and 0<len(response['reason'].strip())<=2000,
+            'RECIPE_AUTO_RESPONSE')
+    rows=[x for x in choice['choices'] if x['id']==response['selected_id']]
+    require(len(rows)==1, 'RECIPE_AUTO_OUTSIDE_CATALOG')
+    body=deepcopy({k:v for k,v in plan.items() if k!='sha256'})
+    body['catalog_selection']={'state':'AI_SELECTED','selected':deepcopy(rows[0]),'choices':[]}
+    body['auto_selection']={'source_plan_sha256':plan['sha256'],
+                            'original_choice':deepcopy(choice), 'response':deepcopy(response)}
+    return dict(body,sha256=digest(body))
+
+
+def verify_auto_selection(plan):
+    require(plan['catalog_selection']['state']=='AI_SELECTED', 'RECIPE_AUTO_NOT_SELECTED')
+    evidence=plan.get('auto_selection')
+    require(isinstance(evidence,dict) and set(evidence)==
+            {'source_plan_sha256','original_choice','response'}, 'RECIPE_AUTO_EVIDENCE')
+    original=deepcopy({k:v for k,v in plan.items() if k not in ('sha256','auto_selection')})
+    original['catalog_selection']=deepcopy(evidence['original_choice'])
+    original['sha256']=digest(original)
+    require(original['sha256']==evidence['source_plan_sha256'], 'RECIPE_AUTO_SOURCE_HASH')
+    require(apply_auto_selection(original,evidence['response'])==plan, 'RECIPE_AUTO_PLAN_HASH')
+    return original

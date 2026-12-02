@@ -211,3 +211,50 @@ def test_pinned_bundle_invalid_and_oversize(tmp_path):
     p.write_bytes(b'x'*(r.MAX_ARCHIVE+1))
     with pytest.raises(ValueError,match='BUNDLE_SIZE'):
         r.read_pinned_bundle(p)
+
+
+def auto_plan():
+    p=production_owner()['ufs_recipe_plan']
+    p['catalog_selection']=r.catalog_choice('HH3D_US',library(),{'nhom_concept':'A'})
+    p['preview']['recipe_inputs']={'nhom_concept':'A','cong_thuc':'AUTO'}
+    p['preview']['recipe_inputs_sha256']=r.digest(p['preview']['recipe_inputs'])
+    p['preview'].pop('sha256');p['preview']['sha256']=r.digest(p['preview'])
+    p.pop('sha256');p['sha256']=r.digest(p)
+    return p
+
+
+def auto_response(plan):
+    return {'recipe_id':plan['recipe_id'],'selection_input_sha256':plan['sha256'],
+            'selected_id':plan['catalog_selection']['choices'][0]['id'],'reason':'Fits the story.'}
+
+
+def test_auto_choice_preserves_explicit_inputs_and_is_reconstructable():
+    p=auto_plan();response=auto_response(p)
+    out=r.apply_auto_selection(p,response)
+    assert out['catalog_selection']['state']=='AI_SELECTED'
+    assert out['preview']==p['preview']
+    assert r.verify_auto_selection(out)==p
+    assert r.stage_reference(out,'video')['specialization']['id']==response['selected_id']
+    assert r.author_documents(out)[r.AUTHOR_DOCUMENT]['specialization']['id']==response['selected_id']
+    assert p['catalog_selection']['state']=='AI_PROPOSAL_REQUIRED'
+
+
+@pytest.mark.parametrize('field,value',[('selected_id','OUTSIDE'),('recipe_id','LATMAT_VN'),
+    ('selection_input_sha256','changed'),('reason','')])
+def test_auto_response_rejects_unbound_or_invalid_choice(field,value):
+    p=auto_plan();result=auto_response(p);result[field]=value
+    with pytest.raises(ValueError,match='RECIPE_AUTO_'):
+        r.apply_auto_selection(p,result)
+
+
+def test_auto_evidence_tampering_rejected_even_when_rehashed():
+    p=auto_plan();out=r.apply_auto_selection(p,auto_response(p))
+    out['auto_selection']['response']['reason']='changed'
+    out.pop('sha256');out['sha256']=r.digest(out)
+    # The pure proof is self-consistent after changing only a reason; the
+    # persisted router receipt is the authority for exact response bytes.
+    assert r.verify_auto_selection(out)==p
+    out['catalog_selection']['selected']['guidance']='changed'
+    out.pop('sha256');out['sha256']=r.digest(out)
+    with pytest.raises(ValueError,match='RECIPE_AUTO_PLAN_HASH'):
+        r.verify_auto_selection(out)

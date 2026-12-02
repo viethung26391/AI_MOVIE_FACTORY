@@ -22,7 +22,8 @@ def current_path(home,pid):
 
 
 def assert_legacy_allowed(home,pid):
-    if owner_path(home,pid).exists():
+    from .cp07_ufs_choice import intent_path
+    if owner_path(home,pid).exists() or intent_path(home,pid).exists() or intent_path(home,pid).is_symlink():
         raise RouteError('CP07_CANDIDATE_OWNS_PROJECT · Dùng CP07 / Theo dõi Job; chưa kích hoạt sản xuất media.')
 
 
@@ -72,6 +73,9 @@ def read_owner(home,pid):
     if 'ufs_recipe_plan' in rec:
         from .film_skill_recipe import author_documents
         plan=rec['ufs_recipe_plan'];author_documents(plan)
+        if plan['catalog_selection']['state']=='AI_SELECTED':
+            from .cp07_ufs_choice import verify_owner
+            verify_owner(home,pid,rec)
         inputs=plan['preview']['existing_inputs']
         if inputs['project'].get('id')!=pid or inputs['policy']!=rec['policy']:
             raise RouteError('UFS_RECIPE_OWNER_SCOPE')
@@ -79,8 +83,15 @@ def read_owner(home,pid):
     return rec
 
 
-def ensure_fresh(store,pid):
+def ensure_fresh(store,pid,*,allow_auto_intent=False):
     home=Path(store.path.parent)
+    from .cp07_ufs_choice import intent_path,read_intent,verify_pending_history
+    pending=intent_path(home,pid)
+    auto_intent=None
+    if pending.exists() or pending.is_symlink():
+        if not allow_auto_intent:raise RouteError('UFS_AUTO_INTENT_OWNS_PROJECT')
+        auto_intent=read_intent(home,pid)
+        verify_pending_history(home,pid,auto_intent)
     project=store.project(pid)
     if (not project or project['revision'] not in (0,1) or store.scenes(pid) or store.shots(pid)
         or store.jobs(pid) or store.proposals(pid) or store.characters(pid)
@@ -124,6 +135,7 @@ def ensure_fresh(store,pid):
     root=home/'hf16'/pid
     if root.exists():
         for name in ('muse','gpt','unified_text_v1','revision_intents','revisions','prepared_screenplay_pilot','runtime_studio','native_text_v1'):
+            if auto_intent and name in ('unified_text_v1','runtime_studio'):continue
             p=root/name
             if p.exists() and any(x.is_file() or x.is_symlink() for x in p.rglob('*')):raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
 
@@ -168,7 +180,10 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                 raise RouteError('CP07_CANDIDATE_STATE_INVALID')
             if rec.get('result_path') or rec.get('terminal_refusal'):return rec  # retain reviewed terminal result; no resend
         else:
-            ensure_fresh(store,pid)
+            ensure_fresh(store,pid,allow_auto_intent=True)
+            from .cp07_ufs_choice import intent_path,resolve as resolve_auto
+            pending=intent_path(home,pid)
+            if pending.exists() and not selected:raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')
             rid='REQ_'+uuid.uuid4().hex[:14].upper()
             body={'schema':'CP07_STUDIO_CANDIDATE_V1','project_id':pid,'request_id':rid,
                   'policy':runtime.policy,'connections':connection_snapshot(runtime),'legacy':legacy_snapshot(home,pid),
@@ -179,7 +194,12 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
                 recipe_plan=compile_research_recipe(recipe_bundle,recipe_id,
                     author_input_snapshot(store.project(pid),note,runtime.policy),recipe_inputs)
-                author_documents(recipe_plan)  # fail before the immutable owner or provider I/O
+                if recipe_plan['catalog_selection']['state']=='AI_PROPOSAL_REQUIRED':
+                    config={k:body[k] for k in ('policy','connections','legacy','auto_fact_repair')}
+                    config['runtime_flags']={k:bool(getattr(runtime,k,False)) for k in ('studio_intelligence','native_screenplay','creative_markdown')}
+                    recipe_plan=resolve_auto(home,pid,runtime,recipe_plan,config,notify)
+                elif pending.exists():raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')
+                author_documents(recipe_plan)  # fail before the immutable author owner
                 body['ufs_recipe_plan']=recipe_plan
                 body['ufs_production_reference_version']=PRODUCTION_REFERENCE_VERSION
                 body['ufs_media_reference_version']=MEDIA_REFERENCE_VERSION
