@@ -14,7 +14,7 @@ class Gateway:
             return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[
                 {'account_id':'A','state':'BUSY','busy':True,'cooldown_remaining_sec':0,'proxy_error_count':0,'cookie':'SECRET'},
                 {'account_id':'B','state':'PROXY_COOLDOWN','busy':False,'cooldown_remaining_sec':42,'proxy_error_count':1}],
-                'persistence_error':False}
+                'persistence_error':False,'media_protocol':'HF16_MEDIA_RECOVERY_V1'}
         return {'id':J,'prompt_sha256':'c'*64 if self.wrong else H,'state':'RUNNING','account_id':'A','stage':'WAITING_RESPONSE','text':'PRIVATE'}
 
 def receipt(home):
@@ -29,6 +29,7 @@ def test_actual_gets_and_account_mapping(tmp_path):
     rows=account_rows(data,[{'gateway_account_id':'A','label':'Muse 4'},{'gateway_account_id':'B','label':'Muse 7'}])
     assert rows[0]['profile']=='Muse 4' and rows[0]['task'].startswith('SHOT_DIRECTION')
     assert rows[1]['cooldown']==42 and rows[1]['proxy_errors']==1
+    assert data['media_protocol'] is True
     assert 'SECRET' not in str(data) and 'PRIVATE' not in str(data) and p.read_bytes()==before
 
 def test_identity_mismatch_not_assigned(tmp_path):
@@ -72,6 +73,12 @@ def test_gui_gateway_pane(tmp_path,monkeypatch):
     pane.tick(st,gpt,('P',),visible=True)
     assert pane.table.rowCount()==2 and pane.table.item(0,0).text()=='Muse 4'
     assert '1/2 lease bận' in pane.summary.text() and pane.jobs.rowCount()==1
+    assert 'FIX01G media receipt' in pane.status.text()
+    assert pane.jobs.item(0,3).text()=='Muse 4'
+    # Manual refresh only reschedules the shared poller; no second worker.
+    original=pane.poller;original.next_at=999999
+    pane.refresh_button.click()
+    assert pane.poller is original and original.next_at==0 and not pane.refresh_button.isEnabled()
     pane.close()
 
 

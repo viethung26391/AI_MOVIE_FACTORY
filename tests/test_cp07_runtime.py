@@ -103,3 +103,15 @@ def test_gemini_no_media_no_truncated_response():
     assert not calls
     with pytest.raises(AdapterError,match='incomplete'):t('SCREENPLAY',{},'gemini-test')
     assert calls==[1]
+
+
+@pytest.mark.parametrize('backend', ['HUB','INVALID'])
+def test_unaccepted_gateway_backend_blocks_before_path_or_pool(backend):
+    from app.cp07_hub_boundary import HubNotReady
+    class NoTouch:
+        def __fspath__(self):raise AssertionError('must not touch project path')
+    for create in (
+        lambda: RuntimeEndpoints(NoTouch(),None,None,None,backend=backend),
+        lambda: RuntimeEndpoints.from_pool(NoTouch(),None,None,None,None,backend=backend),
+    ):
+        with pytest.raises(HubNotReady):create()

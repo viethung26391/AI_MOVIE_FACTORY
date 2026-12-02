@@ -520,8 +520,10 @@ class Shell(QWidget):
         sys_page,v=scroll_page();heading(v,'Smart System Center','SYSTEM HEALTH  /  Kết nối thật, không tự suy diễn từ health');self.system_health=label('Đang lấy trạng thái');v.addWidget(self.system_health);g=QGridLayout();v.addLayout(g)
         for i,(title,desc,fn) in enumerate([('GPT Gateway','Đăng nhập và model; kiểm tra phiên',lambda:self.go(5)),('Muse Gateway','Tài khoản, Proxy và kiểm thử thật',lambda:self.go(4)),('Audio & FFmpeg','Model Whisper, âm thanh, dữ liệu',lambda:self.go(4)),('Data & Diagnostics','Backup, ZIP theo ngày, kỹ thuật',lambda:self.go(4))]):
             w=QFrame();w.setObjectName('hf13Panel');l=QVBoxLayout(w);l.addWidget(label(title,'hf13Section'));l.addWidget(label(desc,'hf13Muted'));button(l,'Mở cấu hình',fn);g.addWidget(w,i//2,i%2)
+        from .cp07_hub_boundary import CONTRACT_VERSION,PRODUCTION_ENABLED
+        hub_note=label('Kết nối AI Hub · '+CONTRACT_VERSION+' · '+('Đã bật' if PRODUCTION_ENABLED else 'CHƯA KÍCH HOẠT — cần SDK/API MEGA03 chính thức và nghiệm thu')+'\nGateway hiện hữu vẫn phục vụ dự án và phục hồi Job cũ.','hf13Muted');hub_note.setWordWrap(True);v.addWidget(hub_note)
         from .cp07_api_settings_ui import open_manager
-        button(v,'AI CONNECTION MANAGER · Claude / Gemini',lambda:st.safe(lambda:open_manager(st)))
+        button(v,'Kết nối cũ · Claude / Gemini (cấu hình, lịch sử)',lambda:st.safe(lambda:open_manager(st)))
         button(v,'XUẤT ZIP CHẨN ĐOÁN HF16 (kể cả đang chạy)',st.r8.export_direction);button(v,'Kiểm tra trạng thái Gateway',lambda:st.safe(st.gateway_control.refresh));button(v,'FIX01K · MODEL / QC / NHỊP PHIM',lambda:st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(st)));button(v,'Cài đặt đầy đủ / Classic',lambda:self.go(4));v.addStretch();self.stack.addWidget(sys_page)
         monitor=QWidget();v=QVBoxLayout(monitor);v.setContentsMargins(12,10,12,10);v.setSpacing(6)
         heading(v,'Live Production Center PRO','GPT / Muse / Claude / Gemini · Media / hậu kỳ · Receipt và Gateway tách biệt · Chỉ đọc');self.live_health=label('Chờ kiểm tra');v.addWidget(self.live_health)
@@ -545,14 +547,12 @@ class Shell(QWidget):
         controls=QHBoxLayout();v.addLayout(controls);button(controls,'Chi tiết Job',lambda:st.safe(self.open_selected_job));button(controls,'Mở cửa sổ lớn',lambda:st.safe(self.open_selected_gpt_window));button(controls,'GPT / Workflow',lambda:self.go(5));button(controls,'Muse Live',lambda:st.safe(st.r8.muse_live));button(controls,'ZIP HF16',st.r8.export_direction);self.monitor_scroll=QScrollArea();self.monitor_scroll.setWidgetResizable(True);self.monitor_scroll.setWidget(monitor);self.stack.addWidget(self.monitor_scroll)
         from .hf16_fix01c_ui import CinemaLab,MuseReceiptPane
         self.lab=CinemaLab(st);self.stack.addWidget(self.lab);self.muse_receipts=MuseReceiptPane(st);self.live_details.addTab(self.muse_receipts,'Chi tiết Muse Text')
-        from .hf16_pool_ui import PoolPane
-        self.pool_pane=PoolPane(st);self.live_details.addTab(self.pool_pane,'Muse Account Pool')
         from .cp07_live_ui import MultiAIPane
         self.multi_ai=MultiAIPane();self.live_details.addTab(self.multi_ai,'Multi-AI Receipts')
         from .cp07_gateway_live_ui import GatewayPane
-        self.gateway_live=GatewayPane();self.live_details.addTab(self.gateway_live,'Gateway & Muse Live')
+        self.gateway_live=GatewayPane();self.live_details.addTab(self.gateway_live,'Gateway & Muse Account Pool')
         from .cp07_direct_live_ui import DirectPoolPane
-        self.direct_live=DirectPoolPane();self.live_details.addTab(self.direct_live,'Claude / Gemini Pool')
+        self.direct_live=DirectPoolPane();self.live_details.addTab(self.direct_live,'Pool cũ · Claude / Gemini')
         self.buttons=[]
         for s,t,ic in [('Tổng quan',-1,QStyle.SP_ComputerIcon),('Tạo phim mới',8,QStyle.SP_FileDialogNewFolder),('Kịch bản',0,QStyle.SP_FileDialogDetailedView),('Master Studio',1,QStyle.SP_DirIcon),('Cinema Lab',12,QStyle.SP_DialogHelpButton),('Sản xuất phim',2,QStyle.SP_MediaPlay),('Cinema Editor / Audio',7,QStyle.SP_MediaSeekForward),('Phim hoàn chỉnh',3,QStyle.SP_DialogApplyButton),('Live Monitor',11,QStyle.SP_FileDialogListView),('Cài đặt',10,QStyle.SP_ComputerIcon)]:
             b=button(n,s,lambda _,t=t:self.go(t));b.setIcon(self.style().standardIcon(ic));b.setCheckable(True);b.setObjectName('hf13NavButton');self.buttons.append((b,t))

@@ -6,6 +6,7 @@ factory supplies existing real integration boundaries, not a new film engine.
 """
 from pathlib import Path
 from .cp07_production_policy import normalize
+from .cp07_hub_boundary import select_backend
 from .cp07_unified_router import RouteError,require_id
 from .cp07_endpoint_bridge import gateway_endpoint,direct_endpoint,blocked_direct_endpoint
 from .hf15_auto import GPTTransport,canonical
@@ -15,7 +16,10 @@ from . import hf16_rules,hf16_skill_pro,hf16_fix01
 
 
 class RuntimeEndpoints:
-    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
+    def __init__(self,home,pid,policy,connections,*,_pool_configuration=None,_pool=None,_pool_models=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False,backend='LEGACY'):
+        # Validate before opening any local vault, transport or project path.
+        # A requested Hub backend cannot silently fall back to Legacy.
+        self.backend=select_backend(bound_backend=backend)
         self.home=Path(home).resolve();self.pid=require_id(pid)
         self.policy=normalize(**policy)
         direct=set(self.policy['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -104,11 +108,12 @@ class RuntimeEndpoints:
                 raise
 
     @classmethod
-    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False):
+    def from_pool(cls,home,pid,policy,gateway_connections,models,*,configuration=None,blocked_direct=(),shared_muse_health=False,studio_intelligence=False,native_screenplay=False,creative_markdown=False,backend='LEGACY'):
         """Explicit production factory. Only GPT/Muse gateway configs; all
         selected direct providers must use the synchronized encrypted vault.
         No health probe or paid dispatch here. No silent single-key fallback.
         """
+        backend=select_backend(bound_backend=backend)
         from .cp07_pool_config import PoolConfiguration
         normalized=normalize(**policy)
         direct=set(normalized['enabled_providers']) & {'CLAUDE','GEMINI'}
@@ -116,12 +121,12 @@ class RuntimeEndpoints:
         if not blocked<=direct:raise RouteError('RUNTIME_BLOCKED_DIRECT_SCOPE')
         if not isinstance(models,dict) or set(models)!=direct-blocked or set(gateway_connections)!=set(normalized['enabled_providers'])-direct:
             raise RouteError('RUNTIME_POOL_SELECTION_MISMATCH')
-        if not direct-blocked:return cls(home,pid,normalized,gateway_connections,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+        if not direct-blocked:return cls(home,pid,normalized,gateway_connections,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown,backend=backend)
         service=configuration if configuration is not None else PoolConfiguration(home)
         if not isinstance(service,PoolConfiguration) or service.home!=Path(home).resolve():
             raise RouteError('RUNTIME_POOL_HOME_MISMATCH')
         pool=service.open()
-        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
+        return cls(home,pid,normalized,gateway_connections,_pool_configuration=service,_pool=pool,_pool_models=models,blocked_direct=blocked,shared_muse_health=shared_muse_health,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown,backend=backend)
 
     def native_conversation_available(self):
         """Only read the local Gateway's contract for a new native owner."""

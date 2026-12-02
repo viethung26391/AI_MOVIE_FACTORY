@@ -101,7 +101,7 @@ def gateway_snapshot(client,home,project_ids):
         try:jobs.append(lookup(client,j))
         except Exception:errors+=1
     return {'jobs':jobs,'accounts':pool['accounts'],'pool_at':pool_at,
-            'persistence_error':pool['persistence_error'],'truncated':truncated,
+            'persistence_error':pool['persistence_error'],'media_protocol':pool['media_protocol'],'truncated':truncated,
             'invalid_receipts':invalid,'lookup_errors':errors}
 
 
