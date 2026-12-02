@@ -274,14 +274,15 @@ def test_candidate_snapshot_pinned_and_never_advances_current(tmp_path):
     data,_=release_integrity(checkout,ctx.commit)
     sha=checkout.parent/"SHA256SUMS_COMMITTED_SOURCE.txt"
     sha.write_bytes(data)
-    for suite in ("TARGETED","FULL","GATEWAY"):
-        xml=checkout.parent/(suite.lower()+"-junit.xml")
+    for suite in ("TARGETED","FULL","GATEWAY","SR04_UFS"):
+        xml=checkout.parent/(suite.lower().replace("_","-")+"-junit.xml")
         xml.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="test_one"/></testsuite>',encoding="utf-8")
         publish_test_result(ctx,suite,0,read_test_summary(xml))
     result=publish_candidate_snapshot(ctx,checkout,checkout.parent)
     assert result["state"]=="CANDIDATE_EVIDENCE_ONLY"
     assert result["integrity"]["tracked_files"]==2
     assert result["suites"]["FULL"]["counts_consistent"]
+    assert result["suites"]["SR04_UFS"]["counts_consistent"]
     assert current.read_bytes()==before
     assert (ctx.root/"07. RESOLUTION"/ctx.commit/"RESOLUTION_LEDGER.md").is_file()
     assert not (ctx.root/"05. GPT_HANDOFF"/"LATEST_HANDOFF.md").exists()

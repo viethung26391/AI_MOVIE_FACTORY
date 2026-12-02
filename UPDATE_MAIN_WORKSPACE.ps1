@@ -116,7 +116,7 @@ function Invoke-OfflineChecks {
                 & $Py -m pytest -q @UfsTests --basetemp (Join-Path $Run 'pytest-sr04-ufs') --junitxml $UfsXml
                 $UfsExit = $LASTEXITCODE
                 if (!(Publish-ReviewTest 'SR04_UFS' $UfsXml $UfsExit)) { $Failures += 'REVIEW_SR04_UFS' }
-                if ($UfsExit -ne 0 -or !(Test-CompleteJUnit $UfsXml 116)) { $Failures += 'SR04_UFS_INCOMPLETE' }
+                if ($UfsExit -ne 0 -or !(Test-CompleteJUnit $UfsXml 277)) { $Failures += 'SR04_UFS_INCOMPLETE' }
             }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
             $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py','tests/test_r8_hf03_reliability.py')
@@ -139,7 +139,8 @@ function Invoke-OfflineChecks {
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif (($VerifyOnly -or $SR01 -or $SR02 -or $SR03) -and !(Test-CompleteJUnit $FullXml 1576)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif ($SR04 -and !(Test-CompleteJUnit $FullXml 1807)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif (!$SR04 -and ($VerifyOnly -or $SR01 -or $SR02 -or $SR03) -and !(Test-CompleteJUnit $FullXml 1576)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
@@ -252,10 +253,22 @@ try {
         try {
             Write-Host '===== MUSE RECEIVER EXACT SOURCE / ISOLATED FIXTURE TEST =====' -ForegroundColor Cyan
             $ReceiverStage = Join-Path $Run 'muse-receiver-candidate'
-            & $Py -B (Join-Path $TestRoot 'STAGE_MUSE_RECEIVER.py') $ReceiverSource $ReceiverStage
-            if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER SOURCE STAGING FAILED' }
-            & $Py -B (Join-Path $TestRoot 'TEST_STAGED_MUSE_RECEIVER.py') $ReceiverStage | Tee-Object -FilePath (Join-Path $Run 'muse-receiver-fixture.log') | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER FIXTURE FAILED' }
+            if ($SR04) {
+                # SR02 is the deployed successor. Test the exact installed bytes,
+                # never reapply the historic SR01 patch or restart the gateway.
+                Push-Location $TestRoot
+                try {
+                    & $Py -B -c "import sys; from pathlib import Path; from STAGE_MUSE_RECEIVER_SR02 import CANDIDATE,sha; src,out=map(Path,sys.argv[1:]); assert src.resolve()==src and out.resolve()==out and not out.exists() and src not in out.parents and out not in src.parents; files={k:(src/k).read_bytes() for k in CANDIDATE if (src/k).resolve()==src/k and not (src/k).is_symlink()}; assert {k:sha(v) for k,v in files.items()}==CANDIDATE,'INSTALLED_SR02_RECEIVER_SHA_MISMATCH'; out.mkdir(); [(out/k).write_bytes(v) for k,v in files.items()]; assert {k:sha((out/k).read_bytes()) for k in CANDIDATE}==CANDIDATE; print('EXACT SR02 RECEIVER SOURCE PASS')" $ReceiverSource $ReceiverStage
+                    if ($LASTEXITCODE -ne 0) { throw 'SR02 RECEIVER STAGING FAILED' }
+                } finally { Pop-Location }
+                & $Py -B (Join-Path $TestRoot 'TEST_SR02_RECEIVER.py') $ReceiverStage | Tee-Object -FilePath (Join-Path $Run 'muse-receiver-fixture.log') | Out-Host
+                if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath (Join-Path $Run 'muse-receiver-fixture.log') -Pattern 'Ran 13 tests' -Quiet)) { throw 'SR02 RECEIVER FIXTURE FAILED' }
+            } else {
+                & $Py -B (Join-Path $TestRoot 'STAGE_MUSE_RECEIVER.py') $ReceiverSource $ReceiverStage
+                if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER SOURCE STAGING FAILED' }
+                & $Py -B (Join-Path $TestRoot 'TEST_STAGED_MUSE_RECEIVER.py') $ReceiverStage | Tee-Object -FilePath (Join-Path $Run 'muse-receiver-fixture.log') | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER FIXTURE FAILED' }
+            }
             Write-Host 'MUSE RECEIVER FIXTURE PASS - STAGED ONLY, NOT INSTALLED' -ForegroundColor Green
             Invoke-OfflineChecks -TestRoot $TestRoot
             Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green

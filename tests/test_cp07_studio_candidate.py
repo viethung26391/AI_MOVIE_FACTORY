@@ -27,7 +27,14 @@ class Muse:
             owner=link.load(owner_path(self.home,self.pid))
             req=self.home/'hf16'/self.pid/'prepared_screenplay_pilot'/owner['request_id']/'REQUEST.zip'
             with zipfile.ZipFile(req) as z:task=json.loads(z.read('task.json'))
-            data,docs=demo_r7(task);docs=dict(docs);docs['result.json']=data
+            data,docs=demo_r7(task);docs=dict(docs)
+            # The synthetic author must satisfy the real Smart Duration contract.
+            # No runtime repair or weakening of the production validator.
+            if task.get('smart_duration_policy'):
+                for shot in data['shots']:
+                    shot['continuity_in'] += ' CUT_IN_MS=0'
+                    shot['continuity_out'] += ' CUT_OUT_MS='+str(round(shot['estimated_seconds']*1000))
+            docs['result.json']=data
             result={'files':{n:json.loads(v) if n.endswith('.json') and isinstance(v,str) else v for n,v in docs.items()}}
         raw=json.dumps(result);return {'id':self.job['id'],'prompt_sha256':self.job['prompt_sha256'],'state':'COMPLETED','text':raw,'output_sha256':link.sha(raw.encode())}
 
@@ -221,7 +228,7 @@ def test_recipe_author_package_preserves_request_and_resume(tmp_path,monkeypatch
         monkeypatch.setattr(ufs,'compile_research_recipe',compile_fixture)
         out=execute(db,pid,r,note='Keep the original story.',recipe_bundle=b'fixture',
                     recipe_id='HH3D_US',recipe_inputs={'cong_thuc':'WIN_01'})
-        assert out['state']=='DRAFT_READY',out
+        assert out['state']=='DRAFT_READY',out.get('validation_error',out)
         import zipfile
         from pathlib import Path
         path=Path(out['request_path']);raw=path.read_bytes()

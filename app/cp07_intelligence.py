@@ -15,6 +15,9 @@ LEVELS=('low','medium','high')
 # Mandatory context is never counted as optional reference material.
 PROFILES={
     'SCREENPLAY':('high','CREATIVE',512000),
+    # Both UFS tasks already carry exact scoped input; avoid a second capsule.
+    'UFS_CONCEPT_SELECTION':('high','CREATIVE',0),
+    'UFS_PUBLICATION_COPY':('medium','CREATIVE',0),
     'SCREENPLAY_PACKAGE':('high','CREATIVE',0), # already carries workflow/capsule
     # Native author, source mapping and staged package planning.
     # Their explicit task envelopes already contain the scoped reference data.

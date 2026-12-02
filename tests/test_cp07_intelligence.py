@@ -71,3 +71,10 @@ def test_master_reference_plan_profile_all_modes(mode):
     assert p['optional_reference_budget_bytes']==68000
     assert p['route']['order']==p['policy']['priority']
     assert not p['dispatch_authorized']
+
+
+@pytest.mark.parametrize('task,effort',[('UFS_CONCEPT_SELECTION','high'),('UFS_PUBLICATION_COPY','medium')])
+def test_ufs_profiles_explicit_and_scoped(task,effort):
+    p=plan('MUSE ONLY',task=task)
+    assert p['requested_reasoning']==effort and p['optional_reference_budget_bytes']==0
+    assert p['route']['order']==['MUSE'] and not p['dispatch_authorized']

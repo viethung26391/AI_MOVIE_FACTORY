@@ -17,15 +17,16 @@ OBJ={'props':[{'id':'PROP_CUP','tracks':[{'v':{'state':'held'}},{'v':{'state':'o
 
 @pytest.fixture
 def scope(tmp_path,monkeypatch):
-    import sys
-    from app import cp07_studio_candidate as owner,native
+    from app import cp07_studio_candidate as owner,native,hf16_direction
     marker=tmp_path/'owner.json';marker.write_text('{}')
     monkeypatch.setattr(owner,'owner_path',lambda *a:marker,raising=False)
     monkeypatch.setattr(owner,'read_owner',lambda *a:OWNER)
     monkeypatch.setattr(native,'get_slot',lambda st,pid,sid:{'owner_type':{'CHAR':'character','PROP':'prop'}[sid],'owner_id':{'CHAR':'CHAR1','PROP':'PROP_CUP'}[sid]})
     monkeypatch.setattr(native,'resolve',lambda st,pid,sid:{'CHAR':CHAR,'PROP':PROP}[sid])
     monkeypatch.setattr(f,'resolve_refs',lambda *a:[('PROP',PROP)])
-    monkeypatch.setitem(sys.modules,'app.hf16_direction',SimpleNamespace(context_for=lambda *a:{'input_sha256':'input'},approved=lambda *a:(OBJ,'')))
+    # Patch the actual imported module (also cached on the app package).
+    monkeypatch.setattr(hf16_direction,'context_for',lambda *a:{'input_sha256':'input'})
+    monkeypatch.setattr(hf16_direction,'approved',lambda *a:(OBJ,''))
     store=SimpleNamespace(path=tmp_path/'studio.db',shot=lambda *a:{'id':'SH1'},one=lambda *a:{'inputs':json.dumps(PARENTS)})
     return store
 

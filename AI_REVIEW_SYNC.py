@@ -60,7 +60,7 @@ def publish_test_result(review, suite, exit_code, result):
     LATEST_TESTS.json remains the last event for older review readers; never
     use it alone to infer that both suites passed the same candidate.
     """
-    if suite not in ("TARGETED", "FULL", "GATEWAY") or not HEX_RE.fullmatch(review.commit):
+    if suite not in ("TARGETED", "FULL", "GATEWAY", "SR04_UFS") or not HEX_RE.fullmatch(review.commit):
         raise ValueError("REVIEW_TEST_IDENTITY_INVALID")
     from app.ai_review_sync import digest, json_bytes
     payload = {"schema": SCHEMA, "commit": review.commit, "suite": suite,
@@ -186,11 +186,14 @@ def publish_candidate_snapshot(review, checkout, run_dir):
         raise ValueError("REVIEW_VERIFICATION_LOCATION_INVALID")
     from app.ai_review_sync import digest, source_text
     result={}
-    for suite in ("TARGETED","FULL","GATEWAY"):
+    suites=["TARGETED","FULL","GATEWAY"]
+    # SR04 writes this distinct local JUnit; bind the fourth projection when present.
+    if (run_dir/"sr04-ufs-junit.xml").exists():suites.append("SR04_UFS")
+    for suite in suites:
         p=review.safe_path(review.root/"04. TEST_RESULTS"/review.commit/(suite+".json"))
         if not p.is_file():raise ValueError("REVIEW_CANDIDATE_SUITE_MISSING: "+suite)
         value=json.loads(p.read_text(encoding="utf-8"))
-        local=run_dir/(suite.lower()+"-junit.xml")
+        local=run_dir/(suite.lower().replace("_","-")+"-junit.xml")
         if local.resolve()!=local:raise ValueError("REVIEW_TEST_RESULT_REPARSE")
         parsed=test_summary(local)
         if (value.get("commit")!=review.commit or value.get("suite")!=suite or
@@ -244,7 +247,7 @@ def main():
     action.add_argument("--publish",action="store_true")
     action.add_argument("--collect",action="store_true")
     action.add_argument("--candidate-snapshot",action="store_true")
-    action.add_argument("--test-result",choices=("TARGETED","FULL","GATEWAY"))
+    action.add_argument("--test-result",choices=("TARGETED","FULL","GATEWAY","SR04_UFS"))
     p.add_argument("--junit")
     p.add_argument("--exit-code",type=int)
     p.add_argument("--expected-commit")

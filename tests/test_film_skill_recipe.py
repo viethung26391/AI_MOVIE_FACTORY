@@ -12,7 +12,11 @@ def packed(files):
     b = io.BytesIO()
     with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, data in files.items():
-            z.writestr(name, data)
+            # ZipInfo normalizes Windows separators during construction; explicitly
+            # retain the raw member name so the unsafe-name test works on Windows.
+            info = zipfile.ZipInfo(name)
+            info.filename = name
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     return b.getvalue()
 
 
