@@ -97,7 +97,8 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
 
 class Engine:
     def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None,strict_scene_pool=False,shared_muse_health=None):
-        from .cp07_studio_candidate import owner_path,authorize_production
+        from .cp07_studio_candidate import owner_path,authorize_production,assert_non_ufs
+        if mode!='export' and not owner_path(home,pid).exists():assert_non_ufs(home,pid)
         if owner_path(home,pid).exists() and mode!='export':
             runtime=authorize_production(store,pid,production_runtime,mode)
             if mode=='film':

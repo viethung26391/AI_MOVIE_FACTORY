@@ -1,12 +1,12 @@
 """Skill First controls in the actual create-project form."""
-from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog
+from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog,QGroupBox,QPlainTextEdit,QLabel
 from . import cp07_ufs_setup as setup, film_skill_recipe as r
 
 
 class SkillFirst(QWidget):
-    def __init__(self,parent=None):
+    def __init__(self,parent=None,home=None):
         super().__init__(parent)
-        self.raw=None;self.data=None
+        self.raw=None;self.data=None;self.widgets={}
         form=QFormLayout(self)
         self.recipe=QComboBox();self.recipe.setObjectName('ufsFirstRecipe')
         self.recipe.addItem('Giữ quy trình hiện tại',None)
@@ -17,9 +17,17 @@ class SkillFirst(QWidget):
         self.choice=QComboBox();self.choice.setObjectName('ufsFirstChoice')
         form.addRow('Skill A',self.recipe);form.addRow('Nguồn Skill',self.path);form.addRow('',self.browse)
         form.addRow('Nhóm concept (3D Mỹ)',self.group);form.addRow('Công thức',self.choice)
+        self.extra=QGroupBox('Tùy chọn theo Skill');self.extra_form=QFormLayout(self.extra);form.addRow(self.extra)
         self.recipe.currentIndexChanged.connect(self.refresh)
         self.group.currentIndexChanged.connect(self.refresh_choices)
         self.browse.clicked.connect(self.pick)
+        if home is not None:
+            try:
+                cached=setup.scoped(setup.cache_path(home))
+                if cached.is_file():
+                    self.raw=r.read_pinned_bundle(cached);self.data=r.audit_bundle(self.raw);self.path.setText(str(cached))
+            except (OSError,ValueError,KeyError,TypeError):
+                self.raw=None;self.data=None;self.path.setPlaceholderText('Cần bộ ZIP Skill đã duyệt')
         self.refresh()
 
     def pick(self):
@@ -41,7 +49,31 @@ class SkillFirst(QWidget):
         if key=='HH3D_US' and self.data:
             for group in self.data['library_data']['hh3d_concept_map']:self.group.addItem(group,group)
         self.group.blockSignals(False);self.group.setEnabled(key=='HH3D_US' and self.data is not None)
-        self.refresh_choices()
+        self.refresh_choices();self.refresh_fields()
+
+    def refresh_fields(self):
+        while self.extra_form.rowCount():self.extra_form.removeRow(0)
+        self.widgets={};key=self.recipe.currentData()
+        self.extra.setVisible(bool(key and self.data))
+        if not key or self.data is None:return
+        for field in self.data['recipes'][key]['o_nhap']:
+            fid=field['id']
+            if fid not in setup.CREATIVE_FIELDS:continue
+            kind=field['kieu'];label=field['nhan']
+            if kind=='chon_nhanh':
+                w=QComboBox();w.addItem('AI tự chọn','AUTO')
+                for value in field['lua_chon']:
+                    if value=='AUTO':continue
+                    if isinstance(value,list):w.addItem(str(value[1]),value[0])
+                    else:w.addItem(str(value),value)
+                if fid in ('style_id','visual_style'):label+=' (gợi ý, không ghi đè phong cách chính)'
+            elif kind=='schedule':
+                w=QPlainTextEdit();w.setMaximumHeight(92);w.setPlaceholderText('Một tập: giờ/ngày. Nhiều tập: mỗi dòng Mã tập = giờ/ngày; để trống nếu chưa có lịch.')
+            else:
+                w=QLineEdit();w.setPlaceholderText('Không bắt buộc')
+            w.setObjectName('ufsField_'+fid);self.extra_form.addRow(label,w);self.widgets[fid]=w
+        if key in ('HH3D_US','LATMAT_VN','PHIMBO_VN'):
+            note=QLabel('Master/DNA tiếp tục dùng registry hiện có. Điều phối, số tập, thời lượng, tỷ lệ và ngôn ngữ giữ các ô chính của dự án.');note.setWordWrap(True);self.extra_form.addRow(note)
 
     def refresh_choices(self,*_):
         key=self.recipe.currentData();self.choice.clear()
@@ -61,4 +93,7 @@ class SkillFirst(QWidget):
         field=setup.FIELDS.get(key)
         inputs={field:self.choice.currentData()} if field else {}
         if key=='HH3D_US':inputs['nhom_concept']=self.group.currentData()
+        for fid,w in self.widgets.items():
+            value=w.currentData() if isinstance(w,QComboBox) else w.toPlainText().strip() if isinstance(w,QPlainTextEdit) else w.text().strip()
+            if value not in (None,'','AUTO'):inputs[fid]=value
         return setup.prepare(home,self.raw,key,inputs)

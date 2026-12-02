@@ -12,6 +12,19 @@ SCHEMA='UFS_PROJECT_SETUP_V1'
 LABELS=(('Hoạt hình 3D Mỹ','HH3D_US'),('Lật mặt Việt Nam','LATMAT_VN'),
         ('Phim bộ Việt Nam','PHIMBO_VN'),('Phim tổng hợp','GENERAL_FILM'))
 FIELDS={'HH3D_US':'cong_thuc','LATMAT_VN':'motif','PHIMBO_VN':'drama_engine'}
+CREATIVE_FIELDS=frozenset(('phong_cach_may_quay','style_id','audio_mode','nhan_tap','vung_giong','bien_the','visual_style','ten_kenh','lich_chieu'))
+
+
+def validate_creative_fields(data,recipe_id,inputs):
+    fields={x['id']:x for x in data['recipes'][recipe_id]['o_nhap']}
+    for key in CREATIVE_FIELDS & inputs.keys():
+        if key not in fields:raise RouteError('UFS_SETUP_UNKNOWN_FIELD')
+        row=fields[key];v=inputs[key]
+        if row['kieu']=='chon_nhanh':
+            choices=[x[0] if isinstance(x,list) else x for x in row['lua_chon']]
+            if not isinstance(v,str) or v not in ['AUTO',*choices]:raise RouteError('UFS_SETUP_INVALID_CHOICE')
+        elif not isinstance(v,str) or len(v)>10000 or '\x00' in v:
+            raise RouteError('UFS_SETUP_INVALID_TEXT')
 
 
 def selection_path(home,pid):
@@ -32,6 +45,7 @@ def scoped(path):
 def prepare(home,raw,recipe_id,inputs):
     data=r.audit_bundle(raw)
     r.preview_selection(data,recipe_id,{},inputs)
+    if CREATIVE_FIELDS & inputs.keys():validate_creative_fields(data,recipe_id,inputs)
     r.catalog_choice(recipe_id,data['library_data'],inputs)
     p=scoped(cache_path(home))
     if p.exists():
@@ -58,5 +72,6 @@ def load_selection(home,pid):
     raw=r.read_pinned_bundle(scoped(cache_path(home)))
     data=r.audit_bundle(raw)
     r.preview_selection(data,rec['recipe_id'],{},rec['recipe_inputs'])
+    if CREATIVE_FIELDS & rec['recipe_inputs'].keys():validate_creative_fields(data,rec['recipe_id'],rec['recipe_inputs'])
     r.catalog_choice(rec['recipe_id'],data['library_data'],rec['recipe_inputs'])
     return {'recipe_bundle':raw,'recipe_id':rec['recipe_id'],'recipe_inputs':rec['recipe_inputs']}

@@ -65,6 +65,8 @@ def request_payload(store,pid,task_type,target_scene_id='',user_note='',*,reques
     return task,context
 
 def export_request(store,pid,task_type,out_path,target_scene_id='',user_note=''):
+    from .cp07_studio_candidate import assert_non_ufs
+    assert_non_ufs(store.path.parent,pid)
     if task_type=='PRODUCTION_PACKAGE':
         from .production import export_production_request
         guide=(Path(__file__).resolve().parents[1]/'workflows'/'PRODUCTION_PACKAGE_V4_CONTRACT.md')

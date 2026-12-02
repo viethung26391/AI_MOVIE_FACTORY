@@ -120,6 +120,8 @@ def validate(plan, members, jobs_doc, board):
     return plan
 
 def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,request_id=None,smart_duration=False,recipe_plan=None,recipe_policy=None):
+    from .cp07_studio_candidate import assert_ufs_export
+    assert_ufs_export(store.path.parent,pid,request_id,recipe_plan,recipe_policy)
     from .bridge import request_payload
     from .asset_reuse import sync,reviewed_master,inventory as reuse_inventory
     sync(store,pid)
@@ -230,7 +232,10 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
         except (ValueError,OSError,KeyError,TypeError) as ex:raise ContractError('CP07 draft verification failed') from ex
         require(source=={'GPT':'GPT2API','MUSE':'MUSE2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}[candidate['creative_provider']] and
                 rid==candidate['request_id'] and sha(Path(path).read_bytes())==candidate['result_sha256'],'CP07 chỉ nhập gói chính xác đã qua Fact Audit')
-    else:require(source in ('CHATGPT_WEB','GPT2API','MUSE2API'),'Schema 3.0 cần nguồn GPT hợp lệ')
+    else:
+        from .cp07_studio_candidate import assert_non_ufs
+        assert_non_ufs(store.path.parent,pid)
+        require(source in ('CHATGPT_WEB','GPT2API','MUSE2API'),'Schema 3.0 cần nguồn GPT hợp lệ')
     require(expected_pid is None or pid==expected_pid,'ZIP không thuộc dự án đang chọn')
     require(SAFE_ID.fullmatch(pid) and SAFE_ID.fullmatch(rid),'Project/Request ID sai')
     req=store.one('SELECT * FROM package_requests WHERE request_id=?',(rid,)); require(req and req['project_id']==pid,'Không có request tương ứng')

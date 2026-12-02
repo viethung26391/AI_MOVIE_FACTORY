@@ -342,6 +342,8 @@ def import_production_package(store, zip_path, workspace, source='CHATGPT_WEB', 
 
 
 def export_production_request(store,pid,path,user_note='',workflow_guide=''):
+    from .cp07_studio_candidate import assert_non_ufs
+    assert_non_ufs(store.path.parent,pid)
     """V2 production request with the real approved reference images, if present."""
     from .bridge import request_payload
     task,context=request_payload(store,pid,'PRODUCTION_PACKAGE',user_note=user_note)

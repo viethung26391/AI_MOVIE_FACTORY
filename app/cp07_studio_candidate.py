@@ -28,6 +28,29 @@ def assert_legacy_allowed(home,pid):
         raise RouteError('CP07_CANDIDATE_OWNS_PROJECT · Dùng CP07 / Theo dõi Job; chưa kích hoạt sản xuất media.')
 
 
+def ufs_owned(home,pid):
+    from .cp07_ufs_choice import intent_path
+    from .cp07_ufs_setup import selection_path
+    for p in (selection_path(home,pid),intent_path(home,pid)):
+        if p.exists() or p.is_symlink():return True
+    p=owner_path(home,pid)
+    if p.exists() or p.is_symlink():
+        return 'ufs_recipe_plan' in link.load(p)
+    return False
+
+
+def assert_non_ufs(home,pid):
+    if ufs_owned(home,pid):raise RouteError('UFS_PROJECT_REQUIRES_OWNED_CP07_ROUTE')
+
+
+def assert_ufs_export(home,pid,request_id,recipe_plan,recipe_policy):
+    if not ufs_owned(home,pid):return
+    if not owner_path(home,pid).is_file():raise RouteError('UFS_PROJECT_REQUIRES_OWNED_CP07_ROUTE')
+    owner=read_owner(home,pid)
+    if owner.get('ufs_recipe_plan') is None or owner.get('ufs_recipe_plan')!=recipe_plan or owner['policy']!=recipe_policy or owner['request_id']!=request_id:
+        raise RouteError('UFS_EXPORT_OWNER_MISMATCH')
+
+
 def read_owner(home,pid):
     path=owner_path(home,pid)
     rec=link.load(path)

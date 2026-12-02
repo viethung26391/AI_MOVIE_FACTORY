@@ -298,7 +298,7 @@ class Store:
         self._event(project,kind,detail)
     def projects(self): return self.many('SELECT * FROM projects ORDER BY created_at DESC')
     def project(self,pid):return self.one('SELECT * FROM projects WHERE id=?',(pid,))
-    def create_project(self,title,idea,mode='ANIMATED_REELS',style='3D Animation',language='vi-VN',subtitles='VI+EN',aspect='9:16',episodes=1,target_sec=60):
+    def create_project(self,title,idea,mode='ANIMATED_REELS',style='3D Animation',language='vi-VN',subtitles='VI+EN',aspect='9:16',episodes=1,target_sec=60,*,ufs_setup=None):
         if mode not in VALID_MODES: raise ValueError('Chế độ sai')
         if not title.strip() or not idea.strip():raise ValueError('Cần nhập tên phim và ý tưởng')
         if not 1<=int(episodes)<=1000 or not 10<=int(target_sec)<=20000:raise ValueError('Số tập hoặc thời lượng không hợp lệ')
@@ -307,6 +307,12 @@ class Store:
             self.db.execute('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (pid,title.strip(),idea.strip(),mode,style,language,subtitles,aspect,int(episodes),int(target_sec),0,utcnow()))
             self._event(pid,'PROJECT_CREATED',title)
+            if ufs_setup is not None:
+                # Write the immutable selection before committing the new DB row.
+                # Failed write rolls back creation; an orphan after DB failure
+                # is not bound to another randomly generated project ID.
+                from .cp07_ufs_setup import save_selection
+                save_selection(self.path.parent,pid,ufs_setup)
         return pid
     def delete_project(self, pid, backup_dir):
         """Conservative, recoverable project deletion; leave media paths and Muse accounts untouched.
