@@ -1344,7 +1344,7 @@ class Engine:
                             drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                             problems.append(ep+' — kiểm tra đường dẫn/hash thành phẩm')
                     if unified and self.production_runtime is not None and drafts[ep].get('delivery',{}).get('schema')=='CP07_FILM_DELIVERY_V1':
-                        from .cp07_ufs_publish import finish as finish_publication
+                        from .cp07_ufs_publish import finish as finish_publication,verify_completion
                         try:
                             if self.stop.is_set():raise ValueError('Dừng an toàn')
                             from .hf15_auto import MuseTransport
@@ -1353,12 +1353,13 @@ class Engine:
                             publication=finish_publication(self.store,self.home,self.pid,ep,delivery,self.production_runtime,
                                 lambda x:self.activity('MUSE_EDIT',ep,detail=x),muse=visual_muse,stop=self.stop)
                             if publication is not None:
-                                drafts[ep]['publication']=publication
+                                drafts[ep]['publication']=verify_completion(self.home,self.pid,ep,delivery['revision'],delivery,expected=publication)
                                 if publication.get('visual_selection',{}).get('note'):drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                         except Exception as ex:
                             if self.stop.is_set():raise
                             drafts[ep]['publication']={'state':'PUBLICATION_REVIEW_REQUIRED','error_type':type(ex).__name__,'uploaded':False}
                             drafts[ep]['completion']='COMPLETE_WITH_NOTES'
+                            problems.append(ep+' — bộ xuất bản chưa đủ hoặc chưa xác minh; giữ MP4, không tự tạo lại video: '+clean_progress_detail(ex)[:180])
                     if rec['muse_review']['status']!='PASS' and rec.get('completion')!='COMPLETE_WITH_NOTES':problems.append(ep+' — Muse yêu cầu sửa bản dựng')
                 except Exception as ex:problems.append(ep+' — '+clean_progress_detail(ex)[:250])
             self.state['fix01j_drafts']=drafts

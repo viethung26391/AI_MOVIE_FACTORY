@@ -191,3 +191,24 @@ def verified_publication_folder(home,pid,ep,revision,delivery):
         if str(p)!=item.get('path') or p.is_symlink() or not p.is_file() or p.stat().st_size!=item.get('bytes') or media.file_sha256(p)!=item.get('sha256'):
             raise RouteError('UFS_PUBLICATION_FILE_CHANGED')
     return root
+
+
+def verify_completion(home,pid,ep,revision,delivery,expected=None):
+    """One final artifact gate for parallel, serial and whole-batch production.
+
+    A publication draft with NOTES is valid; missing or changed files are not.
+    This is technical completion only, never release or upload approval.
+    """
+    if (delivery.get('state') not in ('INTERNAL_PREVIEW_READY','INTERNAL_PREVIEW_WITH_NOTES')
+        or delivery.get('sha256')!=digest({k:v for k,v in delivery.items() if k!='sha256'})):
+        raise RouteError('UFS_PUBLICATION_DELIVERY_REQUIRED')
+    source_path(delivery)
+    root=verified_publication_folder(home,pid,ep,revision,delivery)
+    rec=link.load(root/'manifest.json')
+    if rec.get('approval')!='NOT_GRANTED' or rec.get('uploaded') is not False:
+        raise RouteError('UFS_PUBLICATION_COMPLETION_SCOPE')
+    if expected is not None and rec!=expected:
+        raise RouteError('UFS_PUBLICATION_COMPLETION_CHANGED')
+    if rec.get('state') not in ('PUBLICATION_DRAFT_REVIEW_REQUIRED','PREMIERE_SCHEDULE_PENDING'):
+        raise RouteError('UFS_PUBLICATION_COMPLETION_STATE')
+    return rec

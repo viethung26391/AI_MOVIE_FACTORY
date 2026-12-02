@@ -75,7 +75,7 @@ def proof(store,pid,manifest,grant):
     from .cp07_ufs_auto import enabled,script_ready
     from .cp07_ufs_serial import read_receipt,verify_delivery,enabled as serial_enabled
     from .cp07_output_collector import current_preview_rows,open_current_preview
-    from .cp07_ufs_publish import verified_publication_folder
+    from .cp07_ufs_publish import verify_completion
     from .cp07_ufs_resume import runtime_binding
     home=Path(store.path.parent).resolve();bound=batch.read_member(store,pid)
     if bound is None or bound[0]!=manifest:raise RouteError('UFS_BATCH_MEMBER_CHANGED')
@@ -94,9 +94,7 @@ def proof(store,pid,manifest,grant):
             row=current.get(ep)
             if row is None:raise RouteError('UFS_BATCH_OUTPUT_MISSING:'+ep)
             render=row['revision'];draft=row['sha256'];delivery=open_current_preview(store,home,pid,ep,render,draft)
-        folder=verified_publication_folder(home,pid,ep,render,delivery)
-        pub=link.load(folder/'manifest.json')
-        if pub.get('uploaded') is not False or pub.get('approval')!='NOT_GRANTED':raise RouteError('UFS_BATCH_PUBLICATION_SCOPE')
+        pub=verify_completion(home,pid,ep,render,delivery)
         rows.append({'episode':ep,'render_revision':render,'draft_sha256':draft,'delivery_sha256':delivery['sha256'],
                      'publication_sha256':pub['sha256']})
     if store.project(pid)['revision']!=revision:raise RouteError('UFS_BATCH_OUTPUT_CHANGED')

@@ -92,11 +92,8 @@ def verify_delivery(store,home,pid,ep,owner,rec):
 
 
 def publication_hash(home,pid,ep,revision,delivery):
-    from .cp07_ufs_publish import verified_publication_folder
-    root=verified_publication_folder(home,pid,ep,revision,delivery)
-    rec=link.load(root/'manifest.json')
-    if rec.get('uploaded') is not False or rec.get('approval')!='NOT_GRANTED':raise RouteError('UFS_SERIAL_PUBLICATION_SCOPE')
-    return rec['sha256']
+    from .cp07_ufs_publish import verify_completion
+    return verify_completion(home,pid,ep,revision,delivery)['sha256']
 
 
 def record_delivery(store,home,pid,ep,owner,result):
