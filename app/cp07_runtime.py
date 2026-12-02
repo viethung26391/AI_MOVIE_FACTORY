@@ -65,7 +65,7 @@ class RuntimeEndpoints:
                         ready=observed_ready
                 # The gateway retains actual leases. Only verified Muse clients
                 # with a shared health reader get independent worker sessions.
-                limit=10 if provider=='MUSE' and shared_muse_health and callable(getattr(t.client,'fork',None)) else 1
+                limit=10 if provider=='MUSE' and studio_intelligence and shared_muse_health and callable(getattr(t.client,'fork',None)) else 1
                 self.endpoints[provider]=gateway_endpoint(provider,cid,t,ready=ready,parallel_limit=limit)
             else:
                 if not isinstance(t,ClaudeTextAdapter if provider=='CLAUDE' else GeminiTextAdapter) or t.project_id!=pid or t.ledger.root.resolve()!=self.home/'ai_exchanges'/pid:

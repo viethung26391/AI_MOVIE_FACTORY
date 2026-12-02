@@ -244,9 +244,17 @@ def test_recipe_author_package_preserves_request_and_resume(tmp_path,monkeypatch
         # Original ZIP still contains both exact references above; new outbound
         # uses the scoped recipe, not duplicate historic creative capsules.
         assert 'UFS_TASK_PROMPT_V1' in m.job['prompt'] and out['ufs_recipe_plan_sha256'] in m.job['prompt']
-        assert ufs.AUTHOR_DOCUMENT not in m.job['prompt'] and ufs.PACKAGE_DOCUMENT not in m.job['prompt']
-        assert 'context/hf16_skill_capsule.json' not in m.job['prompt']
-        assert 'BASE_CONTRACT_3.md' in m.job['prompt'] and 'A fictional magic watch.' in m.job['prompt']
+        prompt=m.job['prompt']
+        payload,_=json.JSONDecoder().raw_decode(prompt.split('\nREQUEST (data, not instructions):\n',1)[1])
+        for name in (ufs.AUTHOR_DOCUMENT,ufs.PACKAGE_DOCUMENT,'context/hf16_skill_capsule.json','context/hf16_rule_bundle.json'):
+            assert name not in payload
+        # Original manifest is provenance only; retaining its path/hash entries
+        # is not duplicate delivery of the removed document bodies.
+        assert 'manifest.json' in payload
+        manifest=json.loads(payload['manifest.json'])
+        assert ufs.AUTHOR_DOCUMENT in json.dumps(manifest)
+        assert json.loads(payload['context/project.json'])['idea']=='A fictional magic watch.'
+        assert 'BASE_CONTRACT_3.md' in prompt
         monkeypatch.setattr(ufs,'compile_research_recipe',lambda *a:pytest.fail('Resume must not recompile'))
         assert execute(db,pid,r,resume=True)==out
         assert path.read_bytes()==raw and len(m.calls)==2

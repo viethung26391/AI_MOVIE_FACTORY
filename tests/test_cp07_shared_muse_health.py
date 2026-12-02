@@ -17,6 +17,16 @@ class Local(MuseClient):
     def fork(self):
         self.data['forks']+=1
         return Local(self.data,self.base)
+    def _request(self,method,endpoint,**kwargs):
+        from app import gpt_gateway_link as link
+        if method=='GET' and endpoint=='/v1/hf16/text/capabilities':
+            return {'protocol':'HF16_TEXT_V1','max_prompt_bytes':512000,'safe_retry_v1':True}
+        if method=='POST' and endpoint=='/v1/hf16/text/jobs':
+            job=kwargs['json'];self.data['sends'].append(job['id']);self.data['jobs'][job['id']]=job;return {}
+        if method=='GET' and endpoint.startswith('/v1/hf16/text/jobs/'):
+            job=self.data['jobs'][endpoint.rsplit('/',1)[1]];raw=json.dumps({'ok':True})
+            return {'id':job['id'],'prompt_sha256':job['prompt_sha256'],'state':'COMPLETED','text':raw,'output_sha256':link.sha(raw.encode())}
+        raise AssertionError('Unexpected synthetic HTTP '+method+' '+endpoint)
     def accounts(self):
         self.data['gets'].append('accounts')
         if self.data['fail']:raise RuntimeError('private secret error')
@@ -25,14 +35,12 @@ class Local(MuseClient):
         self.data['gets'].append('health')
         return {'protocol':'HF16_POOL_HEALTH_V1','accounts':[{'account_id':str(i),'state':s,'busy':s=='BUSY','media_health':{}} for i,s in enumerate(self.data['states'])]}
 
-def setup(tmp_path,pid,states,ready=lambda:True):
-    data={'states':states,'gets':[],'forks':0,'fail':False,'sends':[]}
+def setup(tmp_path,pid,states,ready=lambda:True,*,intelligence=False):
+    data={'states':states,'gets':[],'forks':0,'fail':False,'sends':[],'jobs':{}}
     client=Local(data)
     t=MuseText(client,tmp_path,pid,tmp_path/'hf16'/pid/'muse')
-    def run(*args):data['sends'].append(args);return {'ok':True}
-    t.run=run
     runtime=RuntimeEndpoints.from_pool(tmp_path,pid,normalize('MUSE ONLY'),
-        {'MUSE':{'connection_id':'M1','transport':t,'ready':ready}}, {},shared_muse_health=True)
+        {'MUSE':{'connection_id':'M1','transport':t,'ready':ready}}, {},shared_muse_health=True,studio_intelligence=intelligence)
     return runtime,client,data
 
 def test_text_wait_then_recover_same_task(tmp_path):
@@ -119,3 +127,21 @@ def test_shared_health_refresh_retains_pending_http_debit(tmp_path):
         assert e.scene_pool_admissions==0 and e.can_submit(sid)[0]
         assert not data['sends']
     finally:e.recovery_executor.shutdown();client.session.close();db.close()
+
+
+def test_intelligent_runtime_forks_only_when_capacity_is_available(tmp_path,monkeypatch):
+    import requests
+    monkeypatch.setattr(requests.Session,'request',lambda *a,**k:pytest.fail('Offline test attempted real HTTP'))
+    rt,client,data=setup(tmp_path,'P',['BUSY'],intelligence=True)
+    try:
+        endpoint=rt.endpoints['MUSE'];assert endpoint.parallel_limit==10
+        core=UnifiedTextRouter(tmp_path,'P',rt.endpoints)
+        with pytest.raises(RouteError,match='NO_READY_PROVIDER_PRE_SEND'):
+            core.run('T1','SHOT_DIRECTION',{},'JSON',**rt.args())
+        assert not data['sends']
+        data['states'][0]='SESSION_OK_RECORDED'
+        assert core.run('T1','SHOT_DIRECTION',{},'JSON',**rt.args())=={'ok':True}
+        assert len(data['sends'])==1 and data['forks']>=3
+        assert core.run('T1','SHOT_DIRECTION',{},'JSON',**rt.args())=={'ok':True}
+        assert len(data['sends'])==1
+    finally:client.session.close()

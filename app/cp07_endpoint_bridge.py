@@ -21,6 +21,9 @@ def gateway_endpoint(provider, connection_id, transport, *, ready, parallel_limi
         raise RouteError('NESTED_ROUTER_FORBIDDEN')
     if type(parallel_limit) is not int or not 1<=parallel_limit<=10:raise RouteError('GATEWAY_PARALLEL_LIMIT')
     muse=provider=='MUSE' and isinstance(transport,MuseText)
+    def recover(worker,task_id,task,context,instruction):
+        if task!='SCENE_CONSULTATION':raise RouteError('MUSE_RECOVERY_SCOPE_NO_RESEND')
+        return worker.recover_consultation(task_id,task,context,instruction)
     if parallel_limit>1:
         if not muse or not callable(getattr(transport.client,'fork',None)):raise RouteError('MUSE_PARALLEL_SESSION_REQUIRED')
         from threading import Lock
@@ -34,13 +37,16 @@ def gateway_endpoint(provider, connection_id, transport, *, ready, parallel_limi
                 worker=MuseText(client,transport.home,transport.pid,transport.folder)
                 return getattr(worker,method)(*args)
             finally:client.session.close()
+        def recover_fork(task_id,task,context,instruction):
+            if task!='SCENE_CONSULTATION':raise RouteError('MUSE_RECOVERY_SCOPE_NO_RESEND')
+            return with_fork('recover_consultation',task_id,task,context,instruction)
         return TextEndpoint(provider,connection_id,transport.model,observed_ready,
                             lambda *a:with_fork('run',*a),parallel_limit=parallel_limit,
                             reconcile_refusal=lambda *a:with_fork('reconcile_refusal',*a),
-                            recover_with_id=lambda *a:with_fork('recover_consultation',*a))
+                            recover_with_id=lambda task_id,task,context,instruction:recover_fork(task_id,task,context,instruction))
     return TextEndpoint(provider, connection_id, transport.model, ready, transport.run,
                         reconcile_refusal=transport.reconcile_refusal if muse else None,
-                        recover_with_id=transport.recover_consultation if muse else None)
+                        recover_with_id=(lambda *a:recover(transport,*a)) if muse else None)
 
 
 def direct_endpoint(adapter, connection_id, *, ready, envelope=None):
