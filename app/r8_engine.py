@@ -845,7 +845,9 @@ class Engine:
         if state!='COMPLETE' or self.shot_ids is not None or self.check_stop():return state,errors
         ep=self.serial_ep;result=self.state.get('fix01j_drafts',{}).get(ep)
         if not result:return 'BLOCKED',['UFS_SERIAL_DELIVERY_REQUIRED']
-        self.serial_completed[ep]=record_delivery(self.store,self.home,self.pid,ep,self.serial_owner,result)
+        try:self.serial_completed[ep]=record_delivery(self.store,self.home,self.pid,ep,self.serial_owner,result)
+        except (OSError,ValueError,KeyError,TypeError) as ex:
+            return 'REVIEW',['UFS · '+ep+' chưa đủ bộ đầu ra; giữ MP4, chưa chuyển tập: '+clean_progress_detail(ex)[:240]]
         self.serial_completed=completed_prefix(self.store,self.home,self.pid,self.serial_owner,self.serial_ids)
         self.serial_ep=next_episode(self.serial_ids,self.serial_completed)
         self.state['ufs_serial']={'active_episode':self.serial_ep,'completed':self.serial_completed,'episodes':self.serial_ids}

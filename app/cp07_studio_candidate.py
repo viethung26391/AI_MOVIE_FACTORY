@@ -94,6 +94,8 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_serial_publication_required' in rec and (rec['ufs_serial_publication_required'] is not True or 'ufs_serial_version' not in rec or 'ufs_publication_version' not in rec):
+        raise RouteError('UFS_SERIAL_PUBLICATION_OWNER_INVALID')
     if 'ufs_serial_version' in rec:
         from .cp07_ufs_serial import VERSION,enabled
         if rec['ufs_serial_version']!=VERSION or not enabled(rec):raise RouteError('UFS_SERIAL_OWNER_INVALID')
@@ -130,6 +132,8 @@ def ensure_fresh(store,pid,*,allow_auto_intent=False):
         if not allow_auto_intent:raise RouteError('UFS_AUTO_INTENT_OWNS_PROJECT')
         auto_intent=read_intent(home,pid)
         verify_pending_history(home,pid,auto_intent)
+    from .cp07_ufs_batch import read_member
+    read_member(store,pid)
     project=store.project(pid)
     if (not project or project['revision'] not in (0,1) or store.scenes(pid) or store.shots(pid)
         or store.jobs(pid) or store.proposals(pid)):
@@ -263,7 +267,9 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                 elif pending.exists():raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')
                 author_documents(recipe_plan)  # fail before the immutable author owner
                 from .cp07_ufs_serial import requested as serial_requested,VERSION as SERIAL_VERSION
-                if serial_requested(recipe_id,recipe_inputs):body['ufs_serial_version']=SERIAL_VERSION
+                if serial_requested(recipe_id,recipe_inputs):
+                    body['ufs_serial_version']=SERIAL_VERSION
+                    body['ufs_serial_publication_required']=True
                 body['ufs_recipe_plan']=recipe_plan
                 body['ufs_production_reference_version']=PRODUCTION_REFERENCE_VERSION
                 body['ufs_media_reference_version']=MEDIA_REFERENCE_VERSION
@@ -403,6 +409,10 @@ def verify_production_inputs(store,pid,runtime,mode):
     owner,rec=verified_draft(home,pid)
     if mode not in ('master','film'):raise RouteError('CP07_PRODUCTION_MODE_UNSUPPORTED')
     if rec['state']!='IMPORTED':raise RouteError('CP07_IMPORT_REQUIRED')
+    if 'ufs_recipe_plan' in owner:
+        from .cp07_ufs_batch import validate_episode_coverage,read_member
+        read_member(store,pid)
+        validate_episode_coverage(store.scenes(pid),store.project(pid)['episodes'])
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
     if not script_ready(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')

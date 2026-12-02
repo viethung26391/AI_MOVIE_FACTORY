@@ -223,9 +223,10 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
     require(manifest['schema_version']=='3.0','Sai schema V6')
     pid,rid=plan['project_id'],plan['request_id']
     from .cp07_studio_candidate import owner_path,verified_draft
+    recipe_owner=None
     if owner_path(store.path.parent,pid).exists():
         from .gpt_gateway_link import sha
-        try:_,candidate=verified_draft(store.path.parent,pid)
+        try:recipe_owner,candidate=verified_draft(store.path.parent,pid)
         except (ValueError,OSError,KeyError,TypeError) as ex:raise ContractError('CP07 draft verification failed') from ex
         require(source=={'GPT':'GPT2API','MUSE':'MUSE2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}[candidate['creative_provider']] and
                 rid==candidate['request_id'] and sha(Path(path).read_bytes())==candidate['result_sha256'],'CP07 chỉ nhập gói chính xác đã qua Fact Audit')
@@ -292,6 +293,9 @@ def stage_native(store,path,source='CHATGPT_WEB',progress=None,expected_pid=None
         require(repair_episode,'episode_id phải dạng S01E01. Có thể sửa EP01 cho dự án mới; bật sửa an toàn khi nhập.')
         apply_episode_changes(plan,changes)
     validate_episodes(plan);check_duration(plan)
+    if recipe_owner and 'ufs_recipe_plan' in recipe_owner:
+        from .cp07_ufs_batch import validate_episode_coverage
+        validate_episode_coverage(plan['scenes'],store.project(pid)['episodes'])
     with zipfile.ZipFile(path) as z:
         jobs=json.loads(z.read('production/image_jobs.json'))['jobs']
         plan['_native_jobs']=jobs

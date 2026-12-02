@@ -706,6 +706,16 @@ class Studio(QMainWindow):
         if self.director_options.isChecked():
             idea+='\n\nĐỊNH HƯỚNG ĐẠO DIỄN: '+self.director_emotion.currentText()+'; kết thúc: '+self.director_ending.currentText()+'; sáng tạo: '+self.director_freedom.currentText()+'; '+self.director_extra.toPlainText().strip()
         prepared=self.ufs_first.prepare(self.store.path.parent) if not self.legacy_workspace else None
+        from .cp07_ufs_batch import count
+        if prepared is not None and count(prepared['recipe_inputs'])>1:
+            rows=self.ufs_first.batch_rows(prepared,title,idea,self.project_ep.value())
+            if rows is None:return
+            batch=self.store.create_project_batch(rows,prepared,self.project_mode.currentText(),self.project_style.currentText().strip(),
+                self.project_lang.currentData(),self.project_sub.currentData(),self.project_aspect.currentText(),self.project_dur.value(),
+                dialogue_mode=self.dialogue_mode.currentData(),buffer_percent=100/3 if self.hf12_buffer.value()==33 else self.hf12_buffer.value())
+            self.refresh_projects(select=batch['members'][0]['project_id'])
+            self.info('Đã tạo lô '+batch['batch_id']+' · '+str(len(batch['members']))+' bộ / '+str(batch['total_episodes'])+' tập. Chưa gửi AI.')
+            return
         pid=self.store.create_project(title,idea,self.project_mode.currentText(),
               self.project_style.currentText().strip(),self.project_lang.currentData(),self.project_sub.currentData(),self.project_aspect.currentText(),
               self.project_ep.value(),self.project_dur.value(),**({'ufs_setup':prepared} if prepared is not None else {}))

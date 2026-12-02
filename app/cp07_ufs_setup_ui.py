@@ -1,6 +1,6 @@
 """Skill First controls in the actual create-project form."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog,QGroupBox,QPlainTextEdit,QLabel,QDialog,QVBoxLayout,QListWidget,QListWidgetItem,QDialogButtonBox
+from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog,QGroupBox,QPlainTextEdit,QLabel,QDialog,QVBoxLayout,QListWidget,QListWidgetItem,QDialogButtonBox,QSpinBox,QTableWidget,QTableWidgetItem
 from . import cp07_ufs_setup as setup, film_skill_recipe as r
 
 
@@ -90,7 +90,10 @@ class SkillFirst(QWidget):
             fid=field['id']
             if fid not in setup.CREATIVE_FIELDS:continue
             kind=field['kieu'];label=field['nhan']
-            if kind=='chon_nhanh':
+            if fid=='so_bo':
+                from .cp07_ufs_batch import MAX_SERIES
+                w=QSpinBox();w.setRange(1,MAX_SERIES);w.setValue(1)
+            elif kind=='chon_nhanh':
                 w=QComboBox()
                 if fid=='strict_serial':
                     w.addItem('Theo Scene độc lập (mặc định)',False);w.addItem('Tuần tự từng tập',True)
@@ -131,9 +134,35 @@ class SkillFirst(QWidget):
         inputs={field:self.choice.currentData()} if field else {}
         if key=='HH3D_US':inputs['nhom_concept']=self.group.currentData()
         for fid,w in self.widgets.items():
-            value=w.currentData() if isinstance(w,QComboBox) else w.toPlainText().strip() if isinstance(w,QPlainTextEdit) else w.text().strip()
+            value=w.value() if isinstance(w,QSpinBox) else w.currentData() if isinstance(w,QComboBox) else w.toPlainText().strip() if isinstance(w,QPlainTextEdit) else w.text().strip()
             if value not in (None,'','AUTO'):inputs[fid]=value
         from .cp07_ufs_master_seed import FIELDS,normalize_selection
         selections=self.ref_selections.get(key,[])
         if selections:inputs[FIELDS[key]]=normalize_selection(self.store,key,selections)
         return setup.prepare(home,self.raw,key,inputs)
+
+
+    def batch_rows(self,prepared,title,idea,episodes):
+        from .cp07_ufs_batch import count,normalized_rows
+        n=count(prepared['recipe_inputs'])
+        dlg=QDialog(self);dlg.setWindowTitle('Cấu hình lô '+str(n)+' bộ phim độc lập');dlg.resize(1040,580)
+        v=QVBoxLayout(dlg);notice=QLabel('Nhập tên, ý tưởng và số tập riêng từng bộ. Các thông số sản xuất còn lại giữ từ màn hình chính. Lô này chỉ tạo dự án, chưa tự gửi AI.')
+        notice.setWordWrap(True);v.addWidget(notice)
+        t=QTableWidget(n,4);t.setHorizontalHeaderLabels(['Tên bộ','Ý tưởng / nội dung','Số tập','Lịch chiếu riêng']);v.addWidget(t)
+        t.setColumnWidth(0,220);t.setColumnWidth(1,420);t.setColumnWidth(2,100)
+        for i in range(n):
+            t.setItem(i,0,QTableWidgetItem(title if i==0 else ''))
+            t.setItem(i,1,QTableWidgetItem(idea if i==0 else ''))
+            spin=QSpinBox();spin.setRange(1,1000);spin.setValue(episodes);t.setCellWidget(i,2,spin)
+            t.setItem(i,3,QTableWidgetItem(prepared['recipe_inputs'].get('lich_chieu','') if i==0 else ''))
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);v.addWidget(buttons)
+        result=[]
+        def accept():
+            try:
+                rows=[{'title':t.item(i,0).text(),'idea':t.item(i,1).text(),'episodes':t.cellWidget(i,2).value(),
+                       'schedule':t.item(i,3).text()} for i in range(n)]
+                result[:]=normalized_rows(rows,n)
+            except ValueError as ex:notice.setText(str(ex)+' — kiểm tra các bộ có tên/ý tưởng riêng và số tập hợp lệ.');return
+            dlg.accept()
+        buttons.accepted.connect(accept);buttons.rejected.connect(dlg.reject)
+        return result if dlg.exec()==QDialog.DialogCode.Accepted else None

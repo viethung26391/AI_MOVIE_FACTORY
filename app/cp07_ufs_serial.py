@@ -52,7 +52,8 @@ def read_receipt(home,pid,ep):
     if p.is_symlink() or p.resolve()!=p.absolute():raise RouteError('UFS_SERIAL_RECEIPT_SCOPE')
     if not p.exists():return None
     rec=link.load(p)
-    if (not isinstance(rec,dict) or set(rec)!={'schema','project_id','episode','owner_sha256','render_revision','draft_sha256','delivery_sha256','music_requested','burn','completion','sha256'}
+    required={'schema','project_id','episode','owner_sha256','render_revision','draft_sha256','delivery_sha256','music_requested','burn','completion','sha256'}
+    if (not isinstance(rec,dict) or set(rec) not in (required,required|{'publication_sha256'})
         or rec['schema']!=VERSION or (rec['project_id'],rec['episode'])!=(pid,ep)
         or type(rec['render_revision']) is not int or rec['render_revision']<0
         or any(type(rec[k]) is not bool for k in ('music_requested','burn'))
@@ -81,7 +82,18 @@ def verify_delivery(store,home,pid,ep,owner,rec):
     delivery=film_delivery(home,pid,ep,rec['render_revision'],draft,music_requested=rec['music_requested'],burn=rec['burn'])
     if delivery['sha256']!=rec['delivery_sha256'] or capture(store.path,pid,ep,revision)!=ep_sha:
         raise RouteError('UFS_SERIAL_DELIVERY_CHANGED')
+    if owner.get('ufs_serial_publication_required'):
+        if publication_hash(home,pid,ep,rec['render_revision'],delivery)!=rec.get('publication_sha256'):
+            raise RouteError('UFS_SERIAL_PUBLICATION_CHANGED')
     return delivery
+
+
+def publication_hash(home,pid,ep,revision,delivery):
+    from .cp07_ufs_publish import verified_publication_folder
+    root=verified_publication_folder(home,pid,ep,revision,delivery)
+    rec=link.load(root/'manifest.json')
+    if rec.get('uploaded') is not False or rec.get('approval')!='NOT_GRANTED':raise RouteError('UFS_SERIAL_PUBLICATION_SCOPE')
+    return rec['sha256']
 
 
 def record_delivery(store,home,pid,ep,owner,result):
@@ -93,6 +105,8 @@ def record_delivery(store,home,pid,ep,owner,result):
           'render_revision':delivery['revision'],'draft_sha256':result['sha256'],'delivery_sha256':delivery['sha256'],
           'music_requested':bool(cfg['cp07_auto_music_preview']),'burn':bool(cfg['burn_subtitles']),
           'completion':'COMPLETE_WITH_NOTES' if result.get('completion')!='DRAFT_REVIEWED' else 'DRAFT_REVIEWED'}
+    if owner.get('ufs_serial_publication_required'):
+        body['publication_sha256']=publication_hash(home,pid,ep,delivery['revision'],delivery)
     rec=dict(body,sha256=digest(body));verify_delivery(store,home,pid,ep,owner,rec)
     old=read_receipt(home,pid,ep)
     if old is not None and old!=rec:raise RouteError('UFS_SERIAL_RECEIPT_CHANGED')

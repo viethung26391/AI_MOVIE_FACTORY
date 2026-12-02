@@ -298,24 +298,52 @@ class Store:
         self._event(project,kind,detail)
     def projects(self): return self.many('SELECT * FROM projects ORDER BY created_at DESC')
     def project(self,pid):return self.one('SELECT * FROM projects WHERE id=?',(pid,))
-    def create_project(self,title,idea,mode='ANIMATED_REELS',style='3D Animation',language='vi-VN',subtitles='VI+EN',aspect='9:16',episodes=1,target_sec=60,*,ufs_setup=None):
+    def _insert_project(self,title,idea,mode,style,language,subtitles,aspect,episodes,target_sec,ufs_setup):
         if mode not in VALID_MODES: raise ValueError('Chế độ sai')
         if not title.strip() or not idea.strip():raise ValueError('Cần nhập tên phim và ý tưởng')
         if not 1<=int(episodes)<=1000 or not 10<=int(target_sec)<=20000:raise ValueError('Số tập hoặc thời lượng không hợp lệ')
         pid='MOV_'+uuid.uuid4().hex[:10].upper()
-        with self.transaction():
-            self.db.execute('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                (pid,title.strip(),idea.strip(),mode,style,language,subtitles,aspect,int(episodes),int(target_sec),0,utcnow()))
-            self._event(pid,'PROJECT_CREATED',title)
-            if ufs_setup is not None:
-                # Write the immutable selection before committing the new DB row.
-                # Failed write rolls back creation; an orphan after DB failure
-                # is not bound to another randomly generated project ID.
-                from .cp07_ufs_setup import save_selection
-                save_selection(self.path.parent,pid,ufs_setup)
-                from .cp07_ufs_master_seed import seed_new_project
-                seed_new_project(self,pid,ufs_setup)
+        self.db.execute('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            (pid,title.strip(),idea.strip(),mode,style,language,subtitles,aspect,int(episodes),int(target_sec),0,utcnow()))
+        self._event(pid,'PROJECT_CREATED',title)
+        if ufs_setup is not None:
+            from .cp07_ufs_setup import save_selection
+            from .cp07_ufs_master_seed import seed_new_project
+            save_selection(self.path.parent,pid,ufs_setup)
+            seed_new_project(self,pid,ufs_setup)
         return pid
+    def create_project(self,title,idea,mode='ANIMATED_REELS',style='3D Animation',language='vi-VN',subtitles='VI+EN',aspect='9:16',episodes=1,target_sec=60,*,ufs_setup=None):
+        if ufs_setup is not None:
+            from .cp07_ufs_batch import count
+            if count(ufs_setup['recipe_inputs'])!=1:raise ValueError('UFS_BATCH_USE_CREATE_PROJECT_BATCH')
+        with self.transaction():
+            return self._insert_project(title,idea,mode,style,language,subtitles,aspect,episodes,target_sec,ufs_setup)
+    def create_project_batch(self,rows,prepared,mode,style,language,subtitles,aspect,target_sec,*,dialogue_mode='auto',buffer_percent=100/3):
+        from .cp07_ufs_batch import child_setups,persist
+        from .cp07_ufs_setup import prepare,cache_path
+        from .film_skill_recipe import read_pinned_bundle
+        from .dialogue_r7 import MODES
+        from .hf12_director import configure
+        from .hf16_fix01j import configure as configure_j
+        rows,children=child_setups(prepared,rows)
+        if dialogue_mode not in MODES:raise ValueError('Chế độ thoại sai')
+        raw=read_pinned_bundle(cache_path(self.path.parent))
+        children=[prepare(self.path.parent,raw,c['recipe_id'],c['recipe_inputs']) for c in children]
+        projects=[]
+        with self.transaction():
+            for row,setup in zip(rows,children):
+                pid=self._insert_project(row['title'],row['idea'],mode,style,language,subtitles,aspect,row['episodes'],target_sec,setup)
+                selected='silent' if language=='none' else dialogue_mode
+                minimum,maximum=MODES[selected];exception=selected not in ('silent','auto')
+                # Exact initialization semantics of dialogue_r7.set_policy,
+                # inside the outer transaction rather than nested commit.
+                self.db.execute('INSERT OR REPLACE INTO r7_policy VALUES(?,?)',(pid,selected))
+                self.db.execute('INSERT OR REPLACE INTO r7_coverage_policy VALUES(?,?,?,?)',(pid,minimum,maximum,int(exception)))
+                self._bump(pid,'DIALOGUE_POLICY',f'{selected}: {minimum}–{maximum}%; exception={exception}')
+                configure(self,pid,buffer_percent)
+                if buffer_percent==100:configure_j(self.path.parent,pid,{'enabled':True,'shot_expansion':True})
+                projects.append(self.project(pid))
+            return persist(self.path.parent,projects,children)
     def delete_project(self, pid, backup_dir):
         """Conservative, recoverable project deletion; leave media paths and Muse accounts untouched.
 
