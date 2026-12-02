@@ -7,9 +7,13 @@ param(
     [switch]$VerifyOnly,
     [switch]$SR01,
     [switch]$SR02,
-    [switch]$SR03
+    [switch]$SR03,
+    [switch]$SR04,
+    [string]$UFSBundle
 )
 $ErrorActionPreference = 'Stop'
+if ($SR04 -and !$VerifyOnly) { throw 'SR04 UFS is an acceptance candidate; release requires verified full Windows and LIVE evidence first.' }
+if ($SR04 -and [string]::IsNullOrWhiteSpace($UFSBundle)) { throw 'SR04 requires the approved original UFS ZIP.' }
 if ($VerifyOnly -and $ActivateDStorage) { throw 'VerifyOnly cannot activate or migrate storage.' }
 if (($SR01 -or $SR02 -or $SR03) -and $ActivateDStorage) { throw 'SR acceptance cannot migrate storage.' }
 $Root = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -99,6 +103,20 @@ function Invoke-OfflineChecks {
                 Write-Host '===== ACTUAL D STORAGE ROOTS / READ ONLY =====' -ForegroundColor Cyan
                 & $Py -c "import sys; from pathlib import Path; from app.d_storage import read_policy,active_roots; s=Path(sys.argv[1]); assert read_policy(s) is not None; r=active_roots(s); print('ACTUAL D ROOTS PASS:',len(r)); print('DIAGNOSTICS BINDING VERIFIED')" $Root
                 if ($LASTEXITCODE -ne 0) { $Failures += 'ACTUAL_D_STORAGE_ROOTS' }
+            }
+            if ($SR04) {
+                Write-Host '===== APPROVED UFS ARCHIVE / ALL FOUR RECIPES =====' -ForegroundColor Cyan
+                $BundlePath = (Resolve-Path -LiteralPath $UFSBundle).Path
+                if ((Get-FileHash -LiteralPath $BundlePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4f8293465895fb0dad04d1de4dee12040623ba98a1dbc7d9adf0b50c2600656d') { throw 'UFS ARCHIVE SHA256 MISMATCH' }
+                & $Py -B -c "import sys; from pathlib import Path; from app.film_skill_recipe import audit_bundle,compile_research_recipe; raw=Path(sys.argv[1]).read_bytes(); d=audit_bundle(raw); assert set(d['recipes'])=={'HH3D_US','LATMAT_VN','PHIMBO_VN','GENERAL_FILM'}; print('APPROVED UFS ARCHIVE PASS / 4 RECIPES')" $BundlePath
+                if ($LASTEXITCODE -ne 0) { throw 'UFS SOURCE AUDIT FAILED' }
+                $UfsTests = @('tests/test_film_skill_recipe.py','tests/test_ufs_curated_recipe.py','tests/test_sr04_scene_turns.py','tests/test_cp07_ufs_setup.py','tests/test_cp07_ufs_master_seed.py','tests/test_cp07_ufs_auto.py','tests/test_ufs_publication.py','tests/test_ufs_visual.py','tests/test_cp07_studio_candidate.py','tests/test_native_r6.py','tests/test_cp07_master_reference_plan.py','tests/test_cp07_scene_pool.py','tests/test_cp07_film_delivery.py')
+                foreach ($f in $UfsTests) { if (!(Test-Path -LiteralPath (Join-Path $TestRoot $f) -PathType Leaf)) { throw ('REQUIRED SR04 TEST MISSING: ' + $f) } }
+                $UfsXml = Join-Path $Run 'sr04-ufs-junit.xml'
+                & $Py -m pytest -q @UfsTests --basetemp (Join-Path $Run 'pytest-sr04-ufs') --junitxml $UfsXml
+                $UfsExit = $LASTEXITCODE
+                if (!(Publish-ReviewTest 'SR04_UFS' $UfsXml $UfsExit)) { $Failures += 'REVIEW_SR04_UFS' }
+                if ($UfsExit -ne 0 -or !(Test-CompleteJUnit $UfsXml 116)) { $Failures += 'SR04_UFS_INCOMPLETE' }
             }
             Write-Host '===== TARGETED TEST =====' -ForegroundColor Cyan
             $Targeted = @('tests/test_cp07_mega07_recovery.py','tests/test_workspace_media_audit.py','tests/test_main_storage_layout.py','tests/test_d_storage.py','tests/test_r8_hf03_reliability.py')

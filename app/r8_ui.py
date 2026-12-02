@@ -540,7 +540,11 @@ class Workspace(QObject):
         self.auto_phase=''
         self.batch_ids=[]
     def resume(self):
-        pid=self.st.pid;state=eng.read_json(eng.checkpoint(self.home,pid));auto=eng.read_json(self.auto_path(pid))
+        pid=self.st.pid;state=eng.read_json(eng.checkpoint(self.home,pid));auto=self.auto_state(pid)
+        from .cp07_studio_candidate import owner_path,read_owner
+        from .cp07_ufs_auto import enabled,script_ready
+        if owner_path(self.home,pid).is_file() and enabled(read_owner(self.home,pid)) and auto.get('enabled') and auto.get('phase') in ('ufs_import','importing','hold') and not script_ready(self.st.store,pid):
+            self.set_auto(pid,'ufs_import');return
         if state.get('status') in RESUMABLE and state.get('mode') in ('master','film'):self.start(state['mode'],state['episode'],resume=True,shot_ids=state.get('shot_ids'))
         elif auto.get('enabled') and auto.get('phase') in ('master','film','advance','hold','review','running_master','running_film'):
             if self.st.confirm('Khôi phục AUTO của dự án này? Tool đối chiếu Job cũ trước khi gửi mới.'):self.set_auto(pid,'advance' if pro_master.all_ready(self.st.store,pid) else 'master')
@@ -665,7 +669,8 @@ class Workspace(QObject):
 
 
     def auto_path(self,pid):return self.home/'r8'/pid/'auto_factory.json'
-    def auto_enabled(self,pid):return bool(eng.read_json(self.auto_path(pid)).get('enabled'))
+    def auto_state(self,pid):return eng.read_json(self.auto_path(pid))
+    def auto_enabled(self,pid):return bool(self.auto_state(pid).get('enabled'))
     def set_auto(self,pid,phase):
         eng.atomic_json(self.auto_path(pid),{'enabled':True,'phase':phase})
         if phase in ('master','advance','film','ufs_import'):self.auto_queue[pid]=phase

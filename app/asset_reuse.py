@@ -168,3 +168,23 @@ def inventory(store,pid,locked):
             a=by.get((t,o['id']))
             result.append(dict(owner_type=t,owner_id=o['id'],name=o['name'],description=o['description'],status=o['status'],master_asset_id=a['asset_id'] if a else '',master_sha256=a['sha256'] if a else '',reuse_ready=bool(a),scope='PROJECT_ALL_SEASONS_EPISODES',version_policy='CURRENT_APPROVED_MASTER_ONLY'))
     return result
+
+
+def request_master_inventory(store,pid,*,text_only=False):
+    """Existing reviewed registry, either native manual ZIP or text-only AI context.
+
+    No binary bytes or absolute paths are sent to the text compiler. The actual
+    media path is resolved again by the existing native import/production gate.
+    """
+    inventory=[];files={}
+    for typ,owners in [('character',store.characters(pid)),('environment',store.environments(pid))]:
+        for o in owners:
+            a=reviewed_master(store,pid,typ,o['id'])
+            if not a:continue
+            item={k:a[k] for k in ('asset_id','owner_type','owner_id','sha256','role')}
+            if text_only:item['storage']='LOCAL_NATIVE_REGISTRY'
+            else:
+                p=Path(a['local_path']);rel='assets/locked/'+a['asset_id']+p.suffix.lower()
+                files[rel]=p;item['path']=rel
+            inventory.append(item)
+    return inventory,files

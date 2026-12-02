@@ -74,3 +74,24 @@ def test_stale_request_rejected(tmp_path):
     db,pid,p,docs=setup(tmp_path);db.add_character(pid,'Other','edit after request')
     with pytest.raises(ContractError):import_result(db,write_package(tmp_path/'out.zip',p,docs))
     db.close()
+
+
+def test_locked_master_text_context_keeps_registry_and_manual_zip(tmp_path):
+    from app.asset_reuse import request_master_inventory,reviewed_master
+    db=Store(tmp_path/'studio.db')
+    try:
+        pid=db.create_project('Master','A reviewed reference.')
+        cid=db.add_character(pid,'An','Character DNA')
+        path=tmp_path/'master.png';Image.new('RGB',(96,96),'red').save(path)
+        db.register_media_asset(pid,'character',cid,path,'master')
+        db.approve_master(pid,'characters',cid,str(path))
+        actual=reviewed_master(db,pid,'character',cid)
+        rows,files=request_master_inventory(db,pid,text_only=True)
+        assert files=={} and rows==[{k:actual[k] for k in ('asset_id','owner_type','owner_id','sha256','role')}|{'storage':'LOCAL_NATIVE_REGISTRY'}]
+        assert str(path) not in json.dumps(rows)
+        manual,files=request_master_inventory(db,pid)
+        assert files=={manual[0]['path']:path}
+        assert manual[0]['sha256']==rows[0]['sha256']
+        path.write_bytes(b'tampered')
+        assert request_master_inventory(db,pid,text_only=True)==([], {})
+    finally:db.close()

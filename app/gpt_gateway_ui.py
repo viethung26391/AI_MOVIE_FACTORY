@@ -386,8 +386,10 @@ class GatewayPanel(QWidget):
             if rec and rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
                 from .cp07_studio_candidate import read_owner
                 from .cp07_ufs_auto import enabled
-                if enabled(read_owner(self.home,pid)) and rec['state']!='IMPORTED':
-                    self.st.r8.set_auto(pid,'ufs_import');self.status.setText('AUTO A–Z · Tiếp tục nhập cùng bản đã lưu.');return
+                if enabled(read_owner(self.home,pid)):
+                    from .cp07_ufs_auto import script_ready
+                    if rec['state']!='IMPORTED' or not script_ready(self.st.store,pid):
+                        self.st.r8.set_auto(pid,'ufs_import');self.status.setText('AUTO A–Z · Tiếp tục nhập/đối chiếu cùng bản đã lưu.');return
                 self.status.setText('CP07 · '+rec['state']+' — không tạo lại kịch bản.');return
             return self.send_cp07(resume=True)
         if rec and rec.get('provider')=='MUSE' and rec.get('state') in ('MUSE_PENDING','MUSE_FINAL_PENDING'):return self.send_muse(resume=True)
@@ -530,6 +532,10 @@ class GatewayPanel(QWidget):
         self.apply(rec,False if rec.get('recovery_parent') or rec.get('cp07_candidate') else self.st.r8_auto_import.isChecked(),False)
     def apply(self,rec,muse,authorized):
         pid=self.st.require_pid();link.require(pid==rec['project_id'],'PROJECT_CHANGED')
+        if rec.get('cp07_candidate'):
+            from .cp07_studio_candidate import verified_draft
+            _,pinned=verified_draft(self.home,pid)
+            link.require(pinned==rec,'CP07_IMPORT_CHECKPOINT_CHANGED')
         existing=self.st.store.one('SELECT status FROM proposals WHERE project_id=? AND request_id=?',(pid,rec['request_id']))
         if existing:
             if existing['status']=='APPLIED':
@@ -538,7 +544,8 @@ class GatewayPanel(QWidget):
                     from .cp07_ufs_auto import accept_import,enabled
                     from .cp07_studio_candidate import read_owner
                     if enabled(read_owner(self.home,pid)):
-                        accept_import(self.st.store,pid);self.st.r8.set_auto(pid,'film')
+                        accept_import(self.st.store,pid)
+                        self.st.r8.set_auto(pid,'film' if self.st.r8.auto_state(pid).get('phase')=='importing' else 'hold')
                 return
             raise ValueError('REQUEST đã có proposal. Kiểm tra bản nháp hiện có; không tự áp dụng lại.')
         link.require(link.sha(Path(rec['request_path']).read_bytes())==rec['request_sha256'],'REQUEST_CHANGED')
@@ -553,6 +560,7 @@ class GatewayPanel(QWidget):
             except OSError:self.status.setText('Đã nhập vào DB; chưa cập nhật được checkpoint. Không nhập lại.');return
             self.status.setText('Đã nhập qua validator Studio.')
         def rejected(err):
+            if authorized and muse and rec.get('cp07_candidate'):self.st.r8.set_auto(pid,'hold')
             self.last_error.setText('IMPORT chưa đạt: '+str(err));self.status.setText('IMPORT chưa đạt — giữ nguyên Job, xem báo cáo.');self.st.error(err)
         self.st.r8_import(path=rec['result_path'],auto_override=muse,authorized=authorized,on_applied=success,source=({'MUSE':'MUSE2API','GPT':'GPT2API','CLAUDE':'CLAUDE','GEMINI':'GEMINI'}.get(rec.get('creative_provider'),'CP07') if rec.get('cp07_candidate') else ('MUSE2API' if rec.get('provider')=='MUSE' else 'GPT2API')),on_rejected=rejected)
     def archive(self):

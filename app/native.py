@@ -123,7 +123,7 @@ def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,re
     from .cp07_studio_candidate import assert_ufs_export
     assert_ufs_export(store.path.parent,pid,request_id,recipe_plan,recipe_policy)
     from .bridge import request_payload
-    from .asset_reuse import sync,reviewed_master,inventory as reuse_inventory
+    from .asset_reuse import sync,request_master_inventory,inventory as reuse_inventory
     sync(store,pid)
     task,context=request_payload(store,pid,'PRODUCTION_PACKAGE',user_note=user_note,request_id=request_id)
     task['requirements'].update(package_schema_version='3.0',production_package_must_include_real_images=False,production_modes=MODES)
@@ -143,14 +143,11 @@ def export_request(store,pid,path,user_note='',workflow='V6',skill_v8=False,*,re
         for obj in items:
             clean.append({f:v for f,v in obj.items() if f not in ('master_path','scene_video','storyboard_path','media_path')})
         files['context/'+k+'.json']=clean
-    inventory=[]
-    for typ,owners in [('character',store.characters(pid)),('environment',store.environments(pid))]:
-        for o in owners:
-            a=reviewed_master(store,pid,typ,o['id'])
-            if not a:continue
-            p=Path(a['local_path']);rel='assets/locked/'+a['asset_id']+p.suffix.lower();files[rel]=p
-            inventory.append({k:a[k] for k in ('asset_id','owner_type','owner_id','sha256','role')}|{'path':rel})
+    inventory,locked_files=request_master_inventory(store,pid,text_only=recipe_plan is not None)
+    files.update(locked_files)
     files['context/locked_assets.json']=inventory
+    if recipe_plan is not None:
+        task['requirements']['locked_master_transport']='LOCAL_NATIVE_REGISTRY: Use existing_id, existing_asset_id and existing_sha256 exactly as supplied. No binary image is attached to this TEXT request; never claim visual inspection. Tool verifies the physical Master again before production.'
     if workflow=='V7':
         files['context/shared_resource_inventory.json']=reuse_inventory(store,pid,inventory)
         task['shared_resource_policy']='PROJECT_MASTER_REUSE_V1'
