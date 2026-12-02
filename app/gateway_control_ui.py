@@ -10,7 +10,8 @@ from . import managed_common as m,local_gateway as local
 class ControlPanel(QWidget):
     def __init__(self,st,home):
         super().__init__(st);self.st=st;self.home=Path(home);self.busy=False;self.online=False;self.snapshot={};self.first=True
-        self.flags_path=self.home/'gateway_auto_flags.json';flags=local.auto_flags(self.flags_path)
+        from .cp07_live_profile_bridge import gateway_flags_path
+        self.flags_path=self.home/'gateway_auto_flags.json';flags=local.auto_flags(gateway_flags_path(self.home))
         v=QVBoxLayout(self);self.status=QLabel('GPT2API: chờ kiểm tra');self.status.setWordWrap(True);v.addWidget(self.status)
         self.muse_status=QLabel('Muse2API: chờ kiểm tra');self.muse_status.setWordWrap(True);v.addWidget(self.muse_status)
         self.auto_gpt=QCheckBox('Tự khởi động GPT2API khi mở Studio');self.auto_gpt.setChecked(flags['gpt']);v.addWidget(self.auto_gpt)

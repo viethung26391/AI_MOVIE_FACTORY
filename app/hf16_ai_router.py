@@ -187,7 +187,8 @@ class MuseText:
             link.save(p,merged)
             if r.get('cleanup_pending') is False:
                 if r.get('state')=='COMPLETED':return completed(p,merged)
-                failure=terminal_advisory(merged)
+                # Never infer a fresh terminal proof from stale local flags.
+                failure=terminal_advisory(dict(r,task=task))
                 if failure is not None:raise failure
             raise ValueError('MUSE_RECOVERY_PENDING_OR_UNVERIFIED_NO_RESEND')
     def reconcile_refusal(self,task,context,instruction):
@@ -246,7 +247,7 @@ class MuseText:
                 self.client._request('POST','/v1/hf16/text/jobs/'+jid+'/retry',json={'id':jid,'prompt':prompt,'prompt_sha256':sha,'account_id':account},timeout=30)
                 r=wait_status(poll,{'COMPLETED','FAILED','UNKNOWN'},timeout=1850)
             if r['state']!='COMPLETED':
-                failure=terminal_advisory(rec|r)
+                failure=terminal_advisory(dict(r,task=task))
                 if failure is not None:raise failure
                 d=r.get('error_detail') or {};reason=' · '.join(str(x) for x in (r.get('stage'),r.get('error'),('WinError '+str(d['winerror'])) if d.get('winerror') is not None else None,d.get('file')) if x)
                 raise ValueError('MUSE '+r['state']+'; '+reason+'; giữ Job '+jid[:12])

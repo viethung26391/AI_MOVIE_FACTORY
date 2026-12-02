@@ -2,6 +2,7 @@
 No cookies, Chrome directories or credential values are copied.
 """
 import os,sqlite3
+from contextlib import closing
 from pathlib import Path
 
 def source(home):
@@ -24,7 +25,7 @@ def rows(store):
     selected=source(store.path.parent)
     if selected is None:return store.login_profiles()
     _,home=selected
-    with sqlite3.connect((home/'studio.db').as_uri()+'?mode=ro',uri=True) as conn:
+    with closing(sqlite3.connect((home/'studio.db').as_uri()+'?mode=ro',uri=True)) as conn:
         conn.row_factory=sqlite3.Row
         return [dict(r) for r in conn.execute('SELECT * FROM muse_login_profiles ORDER BY created_at,id')]
 
@@ -37,3 +38,12 @@ def monitor_scope(store):
 
 def require_local(store):
     if source(store.path.parent) is not None:raise ValueError('Hồ sơ Muse dùng chung ở chế độ xem; chỉnh sửa đăng nhập/proxy trong Studio chính thức.')
+
+
+def gateway_flags_path(home):
+    """Reuse saved source flags only when the isolated studio has no override."""
+    home=Path(home)
+    own=home/'gateway_auto_flags.json'
+    if own.is_file():return own
+    selected=source(home)
+    return selected[1]/own.name if selected is not None else own

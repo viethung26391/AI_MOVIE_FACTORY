@@ -49,3 +49,33 @@ def test_profile_bridge_default_does_not_read_external_db(monkeypatch):
         path=Path('unused/studio.db')
         def login_profiles(self):return [{'id':'old'}]
     assert rows(Store())==[{'id':'old'}]
+
+
+def test_live_profile_bridge_read_only_and_scope(tmp_path,monkeypatch):
+    import sqlite3
+    from app import d_storage,workspace_paths
+    from app.cp07_live_profile_bridge import rows,monitor_scope,require_local,gateway_flags_path
+    root=tmp_path/'source';root.mkdir()
+    active=tmp_path/'02. DATA'/'LIVE_FILM';active.mkdir(parents=True)
+    live=tmp_path/'07. BACKUPS'/'MAIN_UPDATES'/'test'/'live-data';live.mkdir(parents=True)
+    muse=tmp_path/'original';muse.mkdir()
+    db=active/'studio.db'
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE muse_login_profiles(id TEXT,label TEXT,created_at TEXT)')
+        conn.execute("INSERT INTO muse_login_profiles VALUES('MPL_0123456789AB','Muse 01','1')")
+    before=db.read_bytes()
+    (active/'gateway_auto_flags.json').write_text('{"gpt":true,"muse":false}')
+    monkeypatch.setattr(d_storage,'read_policy',lambda root:dict(active_home=str(active),muse_home=str(muse)))
+    monkeypatch.setattr(workspace_paths,'read_layout',lambda root:dict(muse_home=str(muse)))
+    monkeypatch.setenv('HUNGPV_TEST_PROFILE_SOURCE_ROOT',str(root))
+    monkeypatch.setenv('HUNGPV_EXPECTED_TEST_HOME',str(live))
+    class Store:
+        path=live/'studio.db'
+        def login_profiles(self):raise AssertionError('must read source')
+    assert rows(Store())[0]['label']=='Muse 01'
+    assert monitor_scope(Store())==(active,root)
+    assert gateway_flags_path(live)==active/'gateway_auto_flags.json'
+    with pytest.raises(ValueError,match='Hồ sơ Muse'):require_local(Store())
+    assert db.read_bytes()==before and not Store.path.exists()
+    monkeypatch.setenv('HUNGPV_EXPECTED_TEST_HOME',str(active))
+    with pytest.raises(ValueError,match='TEST_PROFILE_HOME_MISMATCH'):rows(Store())

@@ -36,7 +36,7 @@ $vars = @{
     HUNGPV_MUSE_GATEWAY_HOME = $MuseHome
     HUNGPV_MUSE_KEY_SOURCE_HOME = $MuseHome
     HUNGPV_GPT_GATEWAY_ROOT = $GptRoot
-    HUNGPV_DISABLE_AUTO_GATEWAYS = $(if ($CheckOnly) {'1'} else {$null})
+    HUNGPV_DISABLE_AUTO_GATEWAYS = $(if ($CheckOnly) {'1'} else {$env:HUNGPV_DISABLE_AUTO_GATEWAYS})
     PYTHONDONTWRITEBYTECODE = '1'
     QT_QPA_PLATFORM = $null
 }
