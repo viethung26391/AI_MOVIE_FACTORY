@@ -48,7 +48,7 @@ class Workspace(QObject):
         self.shot_run=button(scope_row,'SẢN XUẤT SHOT ĐÃ CHỌN',lambda:self.choose_shot_scope(False),True)
         self.manage_muse_btn=button(scope_row,'QUẢN LÝ MUSE',lambda:self.st.safe(self.st.do_open_muse_dashboard))
         self.scope_summary=text(pv);pv.removeWidget(self.scope_summary);pv.insertWidget(3,self.scope_summary)
-        self.final=QWidget();fv=QVBoxLayout(self.final);text(fv,'03 · Xem và duyệt phim hoàn chỉnh').setObjectName('workspaceTitle');self.final_list=QListWidget();fv.addWidget(self.final_list,1);self.final_msg=text(fv);self.burn_check=QCheckBox('Xuất thêm MP4 có phụ đề gắn sẵn (theo ngôn ngữ dự án)');fv.addWidget(self.burn_check);self.burn_check.toggled.connect(self.set_burn);self.local_btn=button(fv,'DỰNG TỪ SHOT ĐÃ QC — KHÔNG GỌI GATEWAY',lambda:self.local_assemble(self.scope.currentData() or ''),True);self.repair_btn=button(fv,'KHÔI PHỤC / XUẤT LẠI THÀNH PHẨM (không gọi Muse)',self.repair_final);r=QHBoxLayout();fv.addLayout(r);self.play_btn=button(r,'Xem phim',self.play);self.approve_film=button(r,'DUYỆT PHIM',self.approve_final,True);self.open_folder=button(r,'Mở thư mục phim',self.folder);self.music_btn=button(fv,'PHỐI NHẠC NỀN — XUẤT MP4 NHÁP RIÊNG',self.music_export);self.final_list.currentItemChanged.connect(lambda *_:self.show_final());button(fv,'Làm mới danh sách phim (không gọi AI)',lambda:self.st.safe(lambda:self.refresh(True)))
+        self.final=QWidget();fv=QVBoxLayout(self.final);text(fv,'03 · Xem và duyệt phim hoàn chỉnh').setObjectName('workspaceTitle');self.final_list=QListWidget();fv.addWidget(self.final_list,1);self.final_msg=text(fv);self.burn_check=QCheckBox('Xuất thêm MP4 có phụ đề gắn sẵn (theo ngôn ngữ dự án)');fv.addWidget(self.burn_check);self.burn_check.toggled.connect(self.set_burn);self.local_btn=button(fv,'DỰNG TỪ SHOT ĐÃ QC — KHÔNG GỌI GATEWAY',lambda:self.local_assemble(self.scope.currentData() or ''),True);self.repair_btn=button(fv,'KHÔI PHỤC / XUẤT LẠI THÀNH PHẨM (không gọi Muse)',self.repair_final);r=QHBoxLayout();fv.addLayout(r);self.play_btn=button(r,'Xem phim',self.play);self.approve_film=button(r,'DUYỆT PHIM',self.approve_final,True);self.open_folder=button(r,'Mở thư mục phim',self.folder);button(fv,'Mở bộ xuất bản Skill (kiểm tra hash)',self.open_ufs_publication);self.music_btn=button(fv,'PHỐI NHẠC NỀN — XUẤT MP4 NHÁP RIÊNG',self.music_export);self.final_list.currentItemChanged.connect(lambda *_:self.show_final());button(fv,'Làm mới danh sách phim (không gọi AI)',lambda:self.st.safe(lambda:self.refresh(True)))
         self.timer=QTimer(st);self.timer.timeout.connect(self.periodic);self.timer.start(1800)
     def periodic(self):
         try:self.refresh();self.auto_tick()
@@ -612,6 +612,18 @@ class Workspace(QObject):
                         local.close()
             self.launch_worker(work,review=True)
         self.st.safe(act)
+    def open_ufs_publication(self):
+        def act():
+            from .cp07_output_collector import open_current_preview
+            from .cp07_ufs_publish import verified_publication_folder
+            row=self.selected_preview()
+            if not row:raise ValueError('Chọn bản xem CP07 đã dựng trước khi mở bộ xuất bản.')
+            pid=self.st.require_pid()
+            delivery=open_current_preview(self.st.store,self.home,pid,row['episode'],row['revision'],row['sha256'])
+            root=verified_publication_folder(self.home,pid,row['episode'],row['revision'],delivery)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(root)))
+        self.st.safe(act)
+
     def open_cp07_delivery(self,folder=False):
         def act():
             from .cp07_output_collector import open_current_preview

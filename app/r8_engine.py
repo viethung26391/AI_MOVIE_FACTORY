@@ -1251,9 +1251,14 @@ class Engine:
                         from .cp07_ufs_publish import finish as finish_publication
                         try:
                             if self.stop.is_set():raise ValueError('Dừng an toàn')
+                            from .hf15_auto import MuseTransport
+                            visual_muse=MuseTransport(self.client,scope=self.pid+'/'+ep+'/UFS_PUBLICATION_VISUAL',
+                                stop=self.stop,notify=lambda x:self.activity('MUSE_EDIT',ep,detail=x))
                             publication=finish_publication(self.store,self.home,self.pid,ep,delivery,self.production_runtime,
-                                lambda x:self.activity('MUSE_EDIT',ep,detail=x))
-                            if publication is not None:drafts[ep]['publication']=publication
+                                lambda x:self.activity('MUSE_EDIT',ep,detail=x),muse=visual_muse,stop=self.stop)
+                            if publication is not None:
+                                drafts[ep]['publication']=publication
+                                if publication.get('visual_selection',{}).get('note'):drafts[ep]['completion']='COMPLETE_WITH_NOTES'
                         except Exception as ex:
                             if self.stop.is_set():raise
                             drafts[ep]['publication']={'state':'PUBLICATION_REVIEW_REQUIRED','error_type':type(ex).__name__,'uploaded':False}

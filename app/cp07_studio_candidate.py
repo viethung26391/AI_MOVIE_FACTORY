@@ -94,6 +94,10 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_publication_visual_version' in rec:
+        from .cp07_ufs_visual import VERSION
+        if rec['ufs_publication_visual_version']!=VERSION or 'ufs_publication_version' not in rec:
+            raise RouteError('UFS_PUBLICATION_VISUAL_OWNER_INVALID')
     if 'ufs_publication_version' in rec:
         from .cp07_ufs_publish import VERSION
         if rec['ufs_publication_version']!=VERSION or 'ufs_recipe_plan' not in rec or 'ufs_review_reference_version' not in rec:
@@ -238,6 +242,8 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                 body['ufs_review_reference_version']=REVIEW_REFERENCE_VERSION
                 from .cp07_ufs_publish import VERSION as PUBLICATION_VERSION
                 body['ufs_publication_version']=PUBLICATION_VERSION
+                from .cp07_ufs_visual import VERSION as VISUAL_VERSION
+                body['ufs_publication_visual_version']=VISUAL_VERSION
             if getattr(runtime,'studio_intelligence',False):
                 body['studio_intelligence']=True
                 if runtime.policy['mode']=='MUSE ONLY' and runtime.policy['creativity']!='FAST' and not getattr(runtime,'creative_markdown',False):

@@ -100,11 +100,12 @@ def exact_file(path,raw):
     else:link.atomic(path,raw)
 
 
-def write_assets(root,delivery,context,copy):
+def write_assets(root,delivery,context,copy,*,visual=None):
     p=source_path(delivery);copy=validate_copy(copy)
     ms=delivery['primary']['duration_ms']
     if type(ms) is not int or ms<1:raise RouteError('UFS_PUBLICATION_DURATION')
-    still=frame(p,ms//3);premiere=frame(p,ms//2)
+    still=frame(p,visual['thumbnail_ms'] if visual is not None else ms//3)
+    premiere=frame(p,visual['poster_ms'] if visual is not None else ms//2)
     files={name+'_thumbnail.png':png(fit(still,size)) for name,size in SIZES.items()}
     files['premiere_poster.png']=png(poster(premiere,context['title'],context['episode'],copy['poster_hook'],
                                            context['schedule'],context['channel']))
@@ -119,7 +120,7 @@ def write_assets(root,delivery,context,copy):
     return {name:{'path':str(root/name),'sha256':link.sha(data),'bytes':len(data)} for name,data in files.items()}
 
 
-def finish(store,home,pid,ep,delivery,runtime,notify=lambda _:None):
+def finish(store,home,pid,ep,delivery,runtime,notify=lambda _:None,*,muse=None,stop=None):
     from .cp07_studio_candidate import read_owner, bound_runtime
     from .film_skill_recipe import stage_reference
     home=Path(home).resolve();pid=require_id(pid);ep=require_id(ep)
@@ -150,15 +151,43 @@ def finish(store,home,pid,ep,delivery,runtime,notify=lambda _:None):
         if p.is_symlink():raise RouteError('UFS_PUBLICATION_PATH_SCOPE')
         if not p.exists():link.save(p,intent)
         def preflight():
+            if stop is not None and stop.is_set():raise RouteError('UFS_PUBLICATION_SAFE_STOP')
             if store.project(pid)['revision']!=rev or read_owner(home,pid)!=owner:raise RouteError('UFS_PUBLICATION_OWNER_CHANGED')
             source_path(delivery)
         notify('UFS · tạo nội dung xuất bản từ tập đã dựng')
         policy=owner['policy'];core=UnifiedTextRouter(home,pid,runtime.endpoints)
         tid='UFS_PUB_'+intent['sha256']
         copy=core.run(tid,TASK,context,INSTRUCTION,mode=policy['mode'],enabled_providers=policy['enabled_providers'],priority=policy['priority'],preflight=preflight)
-        preflight();files=write_assets(root,delivery,context,copy);preflight()
+        preflight()
+        from .cp07_ufs_visual import VERSION as VISUAL_VERSION,choose
+        visual=choose(root,delivery,context,muse,stop) if owner.get('ufs_publication_visual_version')==VISUAL_VERSION else None
+        preflight();files=write_assets(root,delivery,context,copy,visual=visual);preflight()
         body={'schema':VERSION,'intent_sha256':intent['sha256'],'source_delivery_sha256':delivery['sha256'],
               'copy_sha256':digest(copy),'task_id':tid,'files':files,'schedule':context['schedule'],
               'state':'PUBLICATION_DRAFT_REVIEW_REQUIRED' if context['schedule'] or plan['recipe_id'] not in ('LATMAT_VN','PHIMBO_VN') else 'PREMIERE_SCHEDULE_PENDING',
               'approval':'NOT_GRANTED','visual_review':'NOT_PERFORMED','uploaded':False}
+        if visual is not None:body['visual_selection']=visual
         result=dict(body,sha256=digest(body));link.save(root/'manifest.json',result);return result
+
+
+def verified_publication_folder(home,pid,ep,revision,delivery):
+    """Only open a manifest bound to the exact current verified delivery."""
+    home=Path(home).resolve();pid=require_id(pid);ep=require_id(ep)
+    if type(revision) is not int or revision<0:raise RouteError('UFS_PUBLICATION_REVISION')
+    if (delivery.get('project_id'),delivery.get('episode'),delivery.get('revision'))!=(pid,ep,revision):
+        raise RouteError('UFS_PUBLICATION_DELIVERY_IDENTITY')
+    root=home/'hf16'/pid/'ufs_publication'/ep/str(revision);path=root/'manifest.json'
+    if root.resolve()!=root or path.is_symlink() or not path.is_file():
+        raise RouteError('UFS_PUBLICATION_MANIFEST_REQUIRED')
+    rec=link.load(path)
+    if (rec.get('schema')!=VERSION or rec.get('source_delivery_sha256')!=delivery.get('sha256')
+        or rec.get('sha256')!=digest({k:v for k,v in rec.items() if k!='sha256'})):
+        raise RouteError('UFS_PUBLICATION_MANIFEST_CHANGED')
+    files=rec.get('files',{})
+    required={name+'_thumbnail.png' for name in SIZES}|{'premiere_poster.png'}|{k+'.txt' for k in COPY_FIELDS[:-1]}
+    if set(files)!=required:raise RouteError('UFS_PUBLICATION_FILE_SET')
+    for name,item in files.items():
+        p=root/name
+        if str(p)!=item.get('path') or p.is_symlink() or not p.is_file() or p.stat().st_size!=item.get('bytes') or media.file_sha256(p)!=item.get('sha256'):
+            raise RouteError('UFS_PUBLICATION_FILE_CHANGED')
+    return root
