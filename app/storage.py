@@ -309,6 +309,9 @@ class Store:
         if mode not in VALID_MODES: raise ValueError('Chế độ sai')
         if not title.strip() or not idea.strip():raise ValueError('Cần nhập tên phim và ý tưởng')
         if not 1<=int(episodes)<=1000 or not 10<=int(target_sec)<=20000:raise ValueError('Số tập hoặc thời lượng không hợp lệ')
+        if ufs_setup is not None:
+            from .cp07_ufs_setup import verify_project_inputs
+            verify_project_inputs(ufs_setup['recipe_id'],ufs_setup['recipe_inputs'],episodes)
         pid='MOV_'+uuid.uuid4().hex[:10].upper()
         self.db.execute('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
             (pid,title.strip(),idea.strip(),mode,style,language,subtitles,aspect,int(episodes),int(target_sec),0,utcnow()))

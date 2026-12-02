@@ -41,7 +41,7 @@ def test_setup_write_failure_rolls_back_new_project(tmp_path,monkeypatch):
     def fail(*a):raise OSError('fixture')
     monkeypatch.setattr(s,'save_selection',fail)
     try:
-        with pytest.raises(OSError):store.create_project('Test','Idea',ufs_setup={'recipe_inputs':{},'fixture':True})
+        with pytest.raises(OSError):store.create_project('Test','Idea',ufs_setup={'recipe_id':'GENERAL_FILM','recipe_inputs':{},'fixture':True})
         assert store.projects()==[]
         assert store.many('SELECT * FROM events WHERE kind=?',('PROJECT_CREATED',))==[]
     finally:store.close()

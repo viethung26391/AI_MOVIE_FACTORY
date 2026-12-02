@@ -235,6 +235,9 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
     path=owner_path(home,pid);path.parent.mkdir(parents=True,exist_ok=True)
     current=current_path(home,pid)
     with FileLock(str(home/'r8_production.lock'),timeout=0), FileLock(str(path)+'.lock',timeout=0):
+        if selected:
+            from .cp07_ufs_setup import verify_project_inputs
+            verify_project_inputs(recipe_id,recipe_inputs or {},store.project(pid)['episodes'])
         from .cp07_ufs_batch_run import admission
         if batch_attempts is not None and not auto_az:raise RouteError('UFS_BATCH_EXPLICIT_AUTO_REQUIRED')
         batch_grant=admission(store,pid,runtime,auto_fact_repair,note,resume=resume,attempts=batch_attempts)

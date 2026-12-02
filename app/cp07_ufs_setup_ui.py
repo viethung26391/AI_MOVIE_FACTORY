@@ -88,7 +88,8 @@ class SkillFirst(QWidget):
         if not key or self.data is None:return
         for field in self.data['recipes'][key]['o_nhap']:
             fid=field['id']
-            if fid not in setup.CREATIVE_FIELDS:continue
+            # Existing project episode selector is the only count input.
+            if fid=='so_tap' or fid not in setup.CREATIVE_FIELDS:continue
             kind=field['kieu'];label=field['nhan']
             if fid=='so_bo':
                 from .cp07_ufs_batch import MAX_SERIES
