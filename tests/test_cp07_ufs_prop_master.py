@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from threading import Event
 import pytest
 from app import cp07_ufs_prop_master as p
+from app.media import file_sha256
+from PIL import Image
 
 OWNER={'sha256':'a'*64,'request_id':'REQ1','ufs_prop_master_version':p.VERSION}
 CTX={'scene_id':'SC1','known_prop_registry':[{'id':'PROP_CUP','description':'red ceramic cup'}]}
@@ -14,7 +16,7 @@ PROP={'id':'PROP_CUP','description':'red ceramic cup'}
 class Store:
     def __init__(self,path):
         self.path=path;self.db=sqlite3.connect(path);self.db.row_factory=sqlite3.Row
-        self.db.executescript('CREATE TABLE native_slots(slot_id TEXT PRIMARY KEY, project_id TEXT, request_id TEXT, asset_key TEXT, owner_type TEXT, owner_id TEXT, role TEXT, spec TEXT, selected_asset_id TEXT); CREATE TABLE asset_library(asset_id TEXT PRIMARY KEY,owner_type TEXT,owner_id TEXT,sha256 TEXT); CREATE TABLE native_attempts(job_id TEXT PRIMARY KEY,project_id TEXT,slot_id TEXT,inputs TEXT,asset_id TEXT);')
+        self.db.executescript('CREATE TABLE native_slots(slot_id TEXT PRIMARY KEY, project_id TEXT, request_id TEXT, asset_key TEXT, owner_type TEXT, owner_id TEXT, role TEXT, spec TEXT, selected_asset_id TEXT); CREATE TABLE asset_library(asset_id TEXT PRIMARY KEY,owner_type TEXT,owner_id TEXT,sha256 TEXT,local_path TEXT); CREATE TABLE native_attempts(job_id TEXT PRIMARY KEY,project_id TEXT,slot_id TEXT,inputs TEXT,asset_id TEXT);')
     def one(self,sql,args):
         r=self.db.execute(sql,args).fetchone();return dict(r) if r else None
     @contextmanager
@@ -53,6 +55,11 @@ def test_no_drop_or_reorder_existing_refs():
     with pytest.raises(ValueError,match='REFERENCE_LIMIT'):p.append_refs(base,[{'asset_id':'9'},{'asset_id':'10'}])
 
 
+def candidate(store,extension='png'):
+    path=store.path.parent/('candidate.'+extension)
+    Image.new('RGB',(96,96),'red').save(path)
+    return {'asset_id':'A','owner_type':'prop','owner_id':PROP['id'],'sha256':file_sha256(path),'local_path':str(path)}
+
 def save_review(store,slot,asset,decision='USE'):
     from app.cp07_ufs_auto_master import VERSION
     store.db.execute('INSERT OR IGNORE INTO native_attempts VALUES(?,?,?,?,?)',('JOB_'+asset['asset_id'],'P',slot['slot_id'],'{}',asset['asset_id']));store.db.commit()
@@ -65,7 +72,7 @@ def save_review(store,slot,asset,decision='USE'):
 
 def test_selection_requires_bound_ai_review(store):
     slot=p.read_slot(store,'P',OWNER,PROP,create=True)
-    asset={'asset_id':'A','owner_type':'prop','owner_id':PROP['id'],'sha256':'b'*64}
+    asset=candidate(store)
     with pytest.raises(ValueError,match='ATTEMPT_REQUIRED'):p.assert_review(store,'P',slot,asset)
     store.db.execute('INSERT INTO native_attempts VALUES(?,?,?,?,?)',('JOB_A','P',slot['slot_id'],'{}','A'));store.db.commit()
     with pytest.raises(ValueError,match='REVIEW_REQUIRED'):p.assert_review(store,'P',slot,asset)
@@ -96,8 +103,8 @@ def test_existing_engine_actions_and_no_duplicate(store,monkeypatch):
     with pytest.raises(autonomous_engine.Deferred):p.ensure_for_shot(eng,CTX,OBJ,[])
     assert len(calls)==1
     pending.clear();slot=p.read_slot(store,'P',OWNER,PROP)
-    asset={'asset_id':'A','owner_type':'prop','owner_id':PROP['id'],'sha256':'b'*64}
-    store.db.execute('INSERT INTO asset_library VALUES(?,?,?,?)',tuple(asset.values()));store.db.commit();candidates.append(asset)
+    asset=candidate(store)
+    store.db.execute('INSERT INTO asset_library VALUES(?,?,?,?,?)',tuple(asset.values()));store.db.commit();candidates.append(asset)
     save_review(store,slot,asset)
     monkeypatch.setattr(cp07_ufs_auto_master,'review_candidate',lambda *a:{'decision':'USE'})
     assert p.ensure_for_shot(eng,CTX,OBJ,[]) is None

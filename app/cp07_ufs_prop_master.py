@@ -74,7 +74,7 @@ def context(slot,asset):
 
 
 def assert_review(store,pid,slot,asset):
-    from .cp07_ufs_auto_master import VERSION as REVIEW_VERSION,validate_report
+    from .cp07_ufs_auto_master import VERSION as REVIEW_VERSION,validate_report,attachment_digest
     from .cp07_studio_candidate import read_owner
     owner=read_owner(store.path.parent,pid)
     spec=json.loads(slot['spec']);current=read_slot(store,pid,owner,spec['ufs_prop'])
@@ -87,7 +87,8 @@ def assert_review(store,pid,slot,asset):
     if p.resolve()!=p or p.is_symlink() or not p.is_file():raise RouteError('UFS_PROP_MASTER_REVIEW_REQUIRED')
     rec=link.load(p);identity=digest({'schema':REVIEW_VERSION,'context':context(slot,asset)})
     if (not isinstance(rec,dict) or rec.get('schema')!=REVIEW_VERSION or rec.get('identity')!=identity
-        or rec.get('human_approved') is not False or rec.get('attachment_sha256')!=asset['sha256']
+        or rec.get('human_approved') is not False
+        or rec.get('attachment_sha256')!=attachment_digest(asset['local_path'],root,{})
         or digest({k:v for k,v in rec.items() if k!='sha256'})!=rec.get('sha256')
         or validate_report(rec.get('report'),asset['sha256'])['decision']!='USE'):
         raise RouteError('UFS_PROP_MASTER_REVIEW_CHANGED')

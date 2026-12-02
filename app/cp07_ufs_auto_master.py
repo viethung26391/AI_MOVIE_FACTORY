@@ -18,6 +18,24 @@ def validate_report(value,sha):
     return value
 
 
+def attachment_digest(path,root,parents):
+    """Hash the actual attachment; for converted WEBP verify identical RGB pixels.
+    Never compare hashes of different file formats or trust a mutable receipt path.
+    """
+    path=Path(path);root=Path(root)
+    if parents:attachment=root/'comparison.png'
+    elif path.suffix.lower()=='.webp':attachment=root/'candidate.png'
+    else:attachment=path
+    if attachment.is_symlink() or not attachment.is_file():raise RouteError('UFS_MASTER_REVIEW_ATTACHMENT_MISSING')
+    if not parents and attachment!=path:
+        from PIL import Image,ImageChops
+        with Image.open(path) as source,Image.open(attachment) as converted:
+            a=source.convert('RGB');b=converted.convert('RGB')
+            if converted.format!='PNG' or a.size!=b.size or ImageChops.difference(a,b).getbbox() is not None:
+                raise RouteError('UFS_MASTER_REVIEW_CONVERSION_CHANGED')
+    return file_sha256(attachment)
+
+
 def review_candidate(store,pid,slot,asset,muse,stop):
     from .asset_reuse import owner
     from .canvas_actions import image_path
@@ -57,6 +75,8 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         old=link.load(p)
         if (old.get('identity')!=identity or digest({k:v for k,v in old.items() if k!='sha256'})!=old.get('sha256')):
             raise RouteError('UFS_MASTER_REVIEW_CHANGED_NO_RESEND')
+        if slot['owner_type'] in ('prop','keyframe') and old.get('attachment_sha256')!=attachment_digest(path,root,parents):
+            raise RouteError('UFS_MASTER_REVIEW_ATTACHMENT_CHANGED_NO_RESEND')
         return validate_report(old['report'],asset['sha256'])
     if stop.is_set():raise RouteError('UFS_MASTER_REVIEW_STOP')
     # Inspect the actual candidate only. Parent hashes are technical bindings,
@@ -103,11 +123,14 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         if attachment.is_symlink() or (attachment.exists() and attachment.read_bytes()!=raw):
             raise RouteError('UFS_MASTER_REVIEW_CONVERSION_CHANGED')
         if not attachment.exists():link.atomic(attachment,raw)
+    attached_sha=attachment_digest(path,root,parents)
+    if file_sha256(path)!=asset['sha256']:raise RouteError('UFS_MASTER_REVIEW_CHANGED')
     text,_=muse.run(str(attachment),prompt,'ANALYSIS',root/'muse')
     result=validate_report(parse_json(text),asset['sha256'])
     if file_sha256(path)!=asset['sha256'] or stop.is_set():raise RouteError('UFS_MASTER_REVIEW_CHANGED')
+    if attachment_digest(path,root,parents)!=attached_sha:raise RouteError('UFS_MASTER_REVIEW_ATTACHMENT_CHANGED_NO_RESEND')
     for parent,old in parents.items():
         if native.resolve(store,pid,parent)['asset_id']!=old:raise RouteError('UFS_MASTER_REVIEW_PARENT_CHANGED')
-    body={'schema':VERSION,'identity':identity,'report':result,'attachment_sha256':file_sha256(attachment),
+    body={'schema':VERSION,'identity':identity,'report':result,'attachment_sha256':attached_sha,
           'human_approved':False}
     link.save(p,dict(body,sha256=digest(body)));return result
