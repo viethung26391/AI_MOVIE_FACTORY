@@ -74,6 +74,15 @@ def main():
                 assert '40s nguồn' in creative.summary.text(),creative.summary.text()
                 creative.reserve.setValue(100);app.processEvents()
                 assert creative.bar.maximum()==60,creative.summary.text()
+                # UFS uses its own AI-selected source coverage, not legacy reserve.
+                assert creative.skill_first.recipe.count()==5
+                assert creative.skill_first.recipe.findData('GENERAL_FILM')>=0
+                creative.skill_first.recipe.setCurrentIndex(creative.skill_first.recipe.findData('GENERAL_FILM'));app.processEvents()
+                assert not creative.reserve.isEnabled()
+                assert 'AI quyết định nguồn' in creative.summary.text()
+                assert creative.bar.maximum()==1 and creative.bar.value()==0
+                creative.skill_first.recipe.setCurrentIndex(0);app.processEvents()
+                assert creative.reserve.isEnabled() and creative.bar.maximum()==60
                 shell.go(7);app.processEvents()
                 # The stack contains the QScrollArea, not its embedded Editor.
                 assert shell.stack.currentWidget() is shell.editor_scroll
