@@ -9,6 +9,13 @@ import subprocess
 REQUIRED_QC=('enabled','auto_muse_qc','unattended')
 from .workspace_paths import DEFAULT_ASR_MODEL as DEFAULT_MODEL, MODEL_FILES, asr_model_candidates
 
+def studio_model_source(source_root,home):
+    """Reuse only the validated official source for an explicitly scoped LIVE candidate."""
+    from .cp07_live_profile_bridge import source
+    original=source(home)
+    return Path(source_root).resolve() if original is None else original[0]
+
+
 def default_model(source_root):
     candidates=asr_model_candidates(source_root)
     # A completed managed install must not be hidden by a partial old model.

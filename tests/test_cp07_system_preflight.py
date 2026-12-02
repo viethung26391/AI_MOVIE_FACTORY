@@ -58,3 +58,16 @@ def test_complete_managed_default_preferred_over_partial_old(tmp_path):
     custom=install(tmp_path/'custom'/p.DEFAULT_MODEL)
     assert p.resolve_model(source,custom)==str(custom.resolve())
     assert (old/'model.bin').read_bytes()==b'fixture'
+
+
+def test_isolated_live_model_uses_verified_original_root(tmp_path,monkeypatch):
+    from app import cp07_live_profile_bridge as bridge
+    source=tmp_path/'01. Muse Video';source.mkdir()
+    candidate=tmp_path/'07. BACKUPS'/'candidate';candidate.mkdir(parents=True)
+    live=tmp_path/'07. BACKUPS'/'live-data';live.mkdir()
+    model=install(tmp_path/'06. RUNTIME'/'MODELS'/p.DEFAULT_MODEL)
+    monkeypatch.setattr(bridge,'source',lambda home:(source,tmp_path/'active'))
+    assert p.studio_model_source(candidate,live)==source
+    assert p.resolve_model(p.studio_model_source(candidate,live),candidate/'models'/p.DEFAULT_MODEL)==str(model.resolve())
+    monkeypatch.setattr(bridge,'source',lambda home:None)
+    assert p.studio_model_source(candidate,live)==candidate

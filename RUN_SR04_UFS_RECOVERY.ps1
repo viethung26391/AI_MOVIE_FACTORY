@@ -47,7 +47,12 @@ pid='MOV_932CE4F933'
 def load(p):return json.loads(p.read_text(encoding='utf-8-sig'))
 def digest(x):return hashlib.sha256(json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 cp=load(home/'gpt2api_link'/pid/'current.json')
-assert cp['project_id']==pid and cp['request_id']=='REQ_E787A4AD10134A' and cp['state']=='CP07_PENDING'
+assert cp['project_id']==pid and cp['request_id']=='REQ_E787A4AD10134A' and cp['state'] in ('CP07_PENDING','DRAFT_READY','IMPORT_PENDING','IMPORTED')
+if cp['state']!='CP07_PENDING':
+    result=Path(cp['result_path']).resolve()
+    assert home in result.parents and result.is_file()
+    assert hashlib.sha256(result.read_bytes()).hexdigest()==cp['result_sha256']
+print('CURRENT CHECKPOINT:',cp['state'])
 req=Path(cp['request_path']).resolve()
 assert home in req.parents
 assert hashlib.sha256(req.read_bytes()).hexdigest()==cp['request_sha256']=='5f917942eb83e23ac6bbbb1fe05874fc5b01177d8994bb76f42b6facdae7abf6'
@@ -64,13 +69,14 @@ for p in root.glob(base+'_SC_*.json'):
     if r.get('state')=='COMPLETED':
         assert digest(load(root/(p.stem+'.result.json')))==r['result_sha256']
         done+=1
-assert done==3,done
+assert done>=3,done
 failed=load(root/(base+'_SC_34e50cfcff06515672960cd7a91fd14e.json'))
-assert failed['state']=='UNKNOWN' and failed['provider']=='MUSE'
+assert failed['state'] in ('UNKNOWN','COMPLETED') and failed['provider']=='MUSE'
 job=load(home/'hf16'/pid/'runtime_studio'/'muse'/'2322000d259cf8c4440251533938a8cb303104c096183928a9b6a3ce58864c37.json')
-assert job['state']=='UNKNOWN' and job['stage']=='RESPONSE_RECEIVE' and job['safe_retry'] is False
+assert job['state'] in ('UNKNOWN','COMPLETED')
+if job['state']=='UNKNOWN':assert job['stage']=='RESPONSE_RECEIVE' and job['safe_retry'] is False
 assert hashlib.sha256(job['outbound_prompt'].encode()).hexdigest()==job['prompt_sha256']
-print('ORIGINAL GPT DRAFT + THREE MUSE RESULTS + SC004 UNKNOWN RECEIPT: PASS')
+print('ORIGINAL GPT DRAFT + MUSE RECEIPTS + CURRENT CHECKPOINT: PASS')
 '@ | Set-Content -LiteralPath $CheckFile -Encoding UTF8
 try {
     & $Py -B $CheckFile $Live
@@ -131,12 +137,12 @@ try {
         }
         & $Py -B $CheckFile $Live
         if ($LASTEXITCODE -ne 0) { throw 'RECEIPT CHANGED BEFORE LAUNCH' }
-        & $Py -B -c "import os; from pathlib import Path; from app.workspace_paths import configure_launch; configure_launch(Path.cwd()); from app.ui import APP_HOME; from app.cp07_live_profile_bridge import source; from app.cp07_studio_candidate import verified_checkpoint; from app.cp07_ufs_auto import enabled; assert APP_HOME.resolve()==Path(os.environ['HUNGPV_EXPECTED_TEST_HOME']).resolve(); assert source(APP_HOME) is not None; owner,rec=verified_checkpoint(APP_HOME,'MOV_932CE4F933'); assert enabled(owner); print('EXACT LIVE DATA / EXISTING PROFILES / AUTO CONSENT PASS')"
+        & $Py -B -c "import os; from pathlib import Path; from app.workspace_paths import configure_launch; configure_launch(Path.cwd()); from app.ui import APP_HOME; from app.cp07_live_profile_bridge import source; from app.cp07_studio_candidate import verified_checkpoint,verified_draft; from app.cp07_ufs_auto import enabled; from app.cp07_system_preflight import resolve_model,studio_model_source; assert APP_HOME.resolve()==Path(os.environ['HUNGPV_EXPECTED_TEST_HOME']).resolve(); assert source(APP_HOME) is not None; owner,rec=verified_checkpoint(APP_HOME,'MOV_932CE4F933'); assert enabled(owner); verified_draft(APP_HOME,'MOV_932CE4F933') if rec['state']!='CP07_PENDING' else None; print('ASR MODEL:',resolve_model(studio_model_source(Path.cwd(),APP_HOME),'')); print('EXACT LIVE DATA / EXISTING PROFILES / AUTO CONSENT PASS')"
         if ($LASTEXITCODE -ne 0) { throw 'LIVE PREFLIGHT FAILED' }
         $State.live='RESUME_PENDING';Save-State
         Write-Host 'ALL WINDOWS OFFLINE TESTS PASS - OPEN EXISTING FILM' -ForegroundColor Green
         Write-Host 'Saved automatic Gateway flags and original profile metadata are inherited. No main update.'
-        Write-Host 'If film is on HOLD, use Kich ban / GPT Gateway / Theo doi - nhan lai Job once.'
+        Write-Host 'If already imported, resume from San xuat phim / Tiep tuc. If authoring is pending, use Kich ban / GPT Gateway / Theo doi - nhan lai Job once. Never create a new film.'
         & $Py -B (Join-Path $Candidate 'launch.py')
         if ($LASTEXITCODE -ne 0) { throw 'LIVE STUDIO FAILED' }
         $State.live='GUI_CLOSED_REVIEW_REQUIRED'

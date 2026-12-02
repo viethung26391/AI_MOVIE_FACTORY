@@ -368,8 +368,8 @@ class Workspace(QObject):
         if not sc or not sh or not slots:raise ValueError('Chưa nhập và áp dụng kịch bản V7')
         if mode=='film':
             if runtime is not None:
-                from .cp07_system_preflight import inspect_local
-                local_plan=inspect_local(Path(__file__).resolve().parents[1],st.r7_model.text(),p1cfg)
+                from .cp07_system_preflight import inspect_local,studio_model_source
+                local_plan=inspect_local(studio_model_source(Path(__file__).resolve().parents[1],self.home),st.r7_model.text(),p1cfg)
             else:
                 if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):raise ValueError('Cần FFmpeg và FFprobe trong PATH trước khi sản xuất phim')
                 if not Path(st.r7_model.text().strip()).joinpath('model.bin').is_file():raise ValueError('Cần cài model Audio QC local trong Cài đặt để tự kiểm tra thoại')
