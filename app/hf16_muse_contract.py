@@ -11,7 +11,7 @@ def build(task,context,instruction):
     prompt=text_prompt(task,context,instruction)
     if prompt is not None:
         rules=technical_rules(task)
-        return prompt,{'contract':UFS_VERSION,'logical_key':identity(task,context,instruction),
+        return prompt,{'contract':context.get('_ufs_task_prompt',{}).get('schema',UFS_VERSION),'logical_key':identity(task,context,instruction),
                        'prompt_bytes':len(prompt.encode()),'input_sha256':hash_obj(context),
                        'instruction_sha256':hash_obj(instruction),'rule_count':len(rules['rules']),
                        'skill_policy':'UFS_TASK_SCOPED_GUIDANCE','rule_pack_sha256':rules['bundle_sha256']}

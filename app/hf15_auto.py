@@ -126,7 +126,7 @@ class GPTTransport:
         ufs_prompt=text_prompt(task,context,instruction)
         if ufs_prompt is not None:
             prompt=ufs_prompt;bundle=technical_rules(task)
-            skills={'task':task,'schema':UFS_VERSION,'references':[],'indexed_documents':0,'selected_sections':0}
+            skills={'task':task,'schema':context.get(KEY,{}).get('schema',UFS_VERSION),'references':[],'indexed_documents':0,'selected_sections':0}
             budget=0
         else:
             bundle={'task':'CONTEXT_PROBE','policy':'Synthetic marker test only; no film craft rules or personal data.'} if task=='CONTEXT_PROBE' else hf16.route(task)
@@ -148,6 +148,9 @@ class GPTTransport:
             ref=context.get(KEY)
             receipt['ufs_reference_sha256']=ref['sha256'] if ref is not None else context['selection_input_sha256']
             receipt['ufs_guidance_in_outbound']=canonical(ref if ref is not None else context) in prompt
+            if ref is not None and 'source_material' in ref:
+                material=ref['source_material'];receipt['ufs_source_sections']=[{k:x[k] for k in ('path','source_sha256','text_sha256','topic')} for x in material['sections']]
+                receipt['ufs_source_sections_in_outbound']=all(canonical(x) in prompt for x in material['sections'])
         if len(prompt.encode())>TEXT_LIMIT:raise ValueError('CONTEXT_PREFLIGHT: serialized prompt exceeds Studio transport limit; no submission')
         routing={'task':task,'requested_effort':effort,'reason':reason,'confirmed_effort':None,'prompt_bytes':len(prompt.encode()),'skill_budget_bytes':budget,'model':self.model}
         body={'account':self.account,'model':self.model,'project':self.pid,'effort':effort,'prompt':prompt}

@@ -81,8 +81,8 @@ def read_owner(home,pid):
             raise RouteError('CREATIVE_OUTPUT_OWNER_INVALID')
         check_policy(rec['policy'],rec.get('native_output_version')==NATIVE_VERSION,True)
     if 'ufs_prompt_engine_version' in rec:
-        from .cp07_ufs_prompt_engine import VERSION as PROMPT_VERSION
-        if rec['ufs_prompt_engine_version']!=PROMPT_VERSION or 'ufs_recipe_plan' not in rec:raise RouteError('UFS_PROMPT_ENGINE_OWNER_INVALID')
+        from .cp07_ufs_prompt_engine import VERSION as PROMPT_VERSION,SOURCE_VERSION
+        if rec['ufs_prompt_engine_version'] not in (PROMPT_VERSION,SOURCE_VERSION) or 'ufs_recipe_plan' not in rec:raise RouteError('UFS_PROMPT_ENGINE_OWNER_INVALID')
     if 'ufs_production_reference_version' in rec:
         from .film_skill_recipe import PRODUCTION_REFERENCE_VERSION
         if rec['ufs_production_reference_version']!=PRODUCTION_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec:
@@ -313,8 +313,9 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                         from .cp07_ufs_serial_author import VERSION as SERIAL_AUTHOR_VERSION
                         body['ufs_serial_author_version']=SERIAL_AUTHOR_VERSION
                 body['ufs_recipe_plan']=recipe_plan
-                from .cp07_ufs_prompt_engine import VERSION as PROMPT_VERSION
-                body['ufs_prompt_engine_version']=PROMPT_VERSION
+                from .cp07_ufs_prompt_engine import VERSION as PROMPT_VERSION,SOURCE_VERSION
+                from .cp07_ufs_setup import cache_path
+                body['ufs_prompt_engine_version']=SOURCE_VERSION if cache_path(home).is_file() else PROMPT_VERSION
                 body['ufs_production_reference_version']=PRODUCTION_REFERENCE_VERSION
                 body['ufs_media_reference_version']=MEDIA_REFERENCE_VERSION
                 body['ufs_review_reference_version']=REVIEW_REFERENCE_VERSION
