@@ -20,7 +20,8 @@ def gateway_endpoint(provider, connection_id, transport, *, ready):
     if isinstance(transport, Router):
         raise RouteError('NESTED_ROUTER_FORBIDDEN')
     return TextEndpoint(provider, connection_id, transport.model, ready, transport.run,
-                        reconcile_refusal=transport.reconcile_refusal if provider=='MUSE' and isinstance(transport,MuseText) else None)
+                        reconcile_refusal=transport.reconcile_refusal if provider=='MUSE' and isinstance(transport,MuseText) else None,
+                        recover_with_id=transport.recover_consultation if provider=='MUSE' and isinstance(transport,MuseText) else None)
 
 
 def direct_endpoint(adapter, connection_id, *, ready, envelope=None):

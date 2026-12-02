@@ -86,6 +86,21 @@ def assert_routing_policy(mode, gpt_available=False):
     if mode=='MUSE ONLY' and policy['gpt_requests_allowed']:raise ValueError('MUSE_ONLY_GPT_REQUEST_FORBIDDEN')
     return policy
 class UsageLimit(ValueError):pass
+class MuseAdvisoryUnavailable(ValueError):
+    """Verified terminal advisory receive failure; not a refusal or retry grant."""
+    def __init__(self,job_id,prompt_sha256,account_id):
+        self.job_id=job_id;self.prompt_sha256=prompt_sha256;self.account_id=account_id
+        super().__init__('MUSE_ADVISORY_RECEIVE_UNKNOWN_NO_RESEND · '+job_id[:12])
+
+def terminal_advisory(receipt):
+    if (receipt.get('task')=='SCENE_CONSULTATION' and receipt.get('state')=='UNKNOWN'
+        and receipt.get('stage')=='RESPONSE_RECEIVE' and receipt.get('error')=='MuseGenerationError'
+        and receipt.get('send_boundary') is True and receipt.get('safe_retry') is False
+        and receipt.get('cleanup_pending') is False and not receipt.get('text')
+        and not receipt.get('output_sha256') and not receipt.get('native_artifact')
+        and not receipt.get('conversation_turns') and not receipt.get('response_source')):
+        return MuseAdvisoryUnavailable(receipt['id'],receipt['prompt_sha256'],receipt.get('account_id'))
+    return None
 class MuseRefused(ValueError):
     def __init__(self,jid,response):
         self.job_id=jid;self.response=response
@@ -150,6 +165,31 @@ class MuseText:
         if matches:return self.run_prompt(matches[0],task)
         prompt,meta=build(task,context,instruction)
         return self.run_prompt(prompt,task,metadata=meta)
+    def recover_consultation(self,task_id,task,context,instruction):
+        """GET the exact original legacy text receipt, never POST or retry."""
+        if task!='SCENE_CONSULTATION':raise ValueError('MUSE_RECOVERY_SCOPE_NO_RESEND')
+        from .hf16_muse_contract import identity
+        logical=identity(task,context,instruction);matches=[]
+        for p in self.folder.glob('*.json'):
+            if p.is_symlink() or not p.is_file() or p.stat().st_size>4000000:continue
+            rec=link.load(p)
+            if rec.get('provider')=='MUSE' and rec.get('task')==task and rec.get('logical_key')==logical:matches.append(p)
+        if len(matches)!=1:raise ValueError('MUSE_RECOVERY_ORIGINAL_NOT_UNIQUE_NO_RESEND')
+        p=matches[0]
+        with FileLock(str(p)+'.lock',timeout=0):
+            rec=link.load(p);prompt=rec.get('outbound_prompt');link.require(isinstance(prompt,str),'MUSE_RECOVERY_PROMPT')
+            sha=link.sha(prompt.encode());jid=hash_obj({'project':self.pid,'task':task,'prompt_sha256':sha,'account':None,'protocol':'HF16_TEXT_V1'})
+            link.require(rec.get('logical_key')==logical and rec.get('id')==jid and p.stem==jid and rec.get('prompt_sha256')==sha,'MUSE_RECOVERY_IDENTITY')
+            if rec.get('state')=='COMPLETED':return completed(p,rec)
+            r=self.client._request('GET','/v1/hf16/text/jobs/'+jid,timeout=15)
+            link.require(r.get('id')==jid and r.get('prompt_sha256')==sha and (not rec.get('account_id') or r.get('account_id')==rec['account_id']),'MUSE_RECOVERY_REMOTE_IDENTITY')
+            merged=rec|r
+            link.save(p,merged)
+            if r.get('cleanup_pending') is False:
+                if r.get('state')=='COMPLETED':return completed(p,merged)
+                failure=terminal_advisory(merged)
+                if failure is not None:raise failure
+            raise ValueError('MUSE_RECOVERY_PENDING_OR_UNVERIFIED_NO_RESEND')
     def reconcile_refusal(self,task,context,instruction):
         """Read exact existing receipt only; never poll, submit or retry.
         Refuse ambiguous matches and changed prompt/rule versions.
@@ -206,6 +246,8 @@ class MuseText:
                 self.client._request('POST','/v1/hf16/text/jobs/'+jid+'/retry',json={'id':jid,'prompt':prompt,'prompt_sha256':sha,'account_id':account},timeout=30)
                 r=wait_status(poll,{'COMPLETED','FAILED','UNKNOWN'},timeout=1850)
             if r['state']!='COMPLETED':
+                failure=terminal_advisory(rec|r)
+                if failure is not None:raise failure
                 d=r.get('error_detail') or {};reason=' · '.join(str(x) for x in (r.get('stage'),r.get('error'),('WinError '+str(d['winerror'])) if d.get('winerror') is not None else None,d.get('file')) if x)
                 raise ValueError('MUSE '+r['state']+'; '+reason+'; giữ Job '+jid[:12])
             return completed(p,rec|r)

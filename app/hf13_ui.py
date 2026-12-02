@@ -680,7 +680,7 @@ class Shell(QWidget):
             from .cp07_unified_monitor import local_snapshot,table_rows,account_label
             all_projects=bool(self.live_scope.currentData());provider=self.live_provider.currentData()
             scope=tuple(sorted(x['id'] for x in projects if all_projects or x['id']==pid))
-            profiles=st.store.login_profiles()
+            profiles=st.muse_profile_rows()
             # Only immutable profile mapping crosses the worker boundary.
             mapped=tuple({'gateway_account_id':x.get('gateway_account_id'),'label':x.get('label')} for x in profiles)
             home=st.store.path.parent

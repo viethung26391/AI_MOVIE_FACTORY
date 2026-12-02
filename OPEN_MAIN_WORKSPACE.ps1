@@ -36,7 +36,7 @@ $vars = @{
     HUNGPV_MUSE_GATEWAY_HOME = $MuseHome
     HUNGPV_MUSE_KEY_SOURCE_HOME = $MuseHome
     HUNGPV_GPT_GATEWAY_ROOT = $GptRoot
-    HUNGPV_DISABLE_AUTO_GATEWAYS = '1'
+    HUNGPV_DISABLE_AUTO_GATEWAYS = $(if ($CheckOnly) {'1'} else {$null})
     PYTHONDONTWRITEBYTECODE = '1'
     QT_QPA_PLATFORM = $null
 }
@@ -52,7 +52,7 @@ try {
     Write-Host "SOURCE: $Root"
     Write-Host "PROJECT DATA: $DataHome"
     if (Test-Path -LiteralPath $PolicyFile -PathType Leaf) { Write-Host 'D STORAGE POLICY: ENABLED; legacy ORIGINAL archive only.' }
-    Write-Host 'Existing gateways retained; automatic gateway start disabled.'
+    Write-Host 'Existing gateways retained; normal Studio launch uses saved automatic gateway flags.'
     if (!$CheckOnly) {
         & $Py launch.py
         if ($LASTEXITCODE -ne 0) { throw 'Studio launch failed.' }

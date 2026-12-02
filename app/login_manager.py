@@ -340,11 +340,11 @@ def monitor_profile_dir(home, profile_id, *, source_root=None):
     raise LoginError('Không tìm thấy thư mục Chrome Profile tại LIVE_FILM hoặc ORIGINAL. Giữ nguyên slot, không tự tạo lại.')
 
 
-def run_monitor(profile,proxy_password,home,stop):
+def run_monitor(profile,proxy_password,home,stop,*,source_root=None):
     """Open existing Studio login profile for human viewing only; never import cookies.
     Gateway owns a different session; actual gateway window/visibility is not asserted.
     """
-    pid=profile['id'];folder=monitor_profile_dir(home,pid)
+    pid=profile['id'];folder=monitor_profile_dir(home,pid,source_root=source_root)
     proxy={'server':normalize_http_proxy(profile['proxy_server'],profile['proxy_username']),'username':profile['proxy_username'],'password':proxy_password}
     lock=Path(home)/'profile_locks'/f'{pid}.lock';lock.parent.mkdir(parents=True,exist_ok=True)
     try:

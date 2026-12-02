@@ -93,6 +93,8 @@ class ControlPanel(QWidget):
             d,err,msg=r;self.muse_status.setText(msg);self.st.load_local_muse_keys();self.st.show_gateway_state()
             if d:self.apply_snapshot(d)
             else:self.online=False;self.status.setText('GPT2API: '+(err or 'Chưa chạy; tự khởi động đang tắt'))
+            if 'có account, chưa nghiệm thu render' in msg:
+                self.st.safe(self.st.do_refresh_accounts)
         self.work(run,done)
     def start(self):self.work(local.start_gpt,self.apply_snapshot)
     def muse_start(self):

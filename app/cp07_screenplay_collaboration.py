@@ -108,7 +108,11 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
         raise RouteError('SCREENPLAY_PRO_REQUIRES_PRIORITY_SCENE')
     project={k:ctx['project'][k] for k in ('title','idea','style','mode','language','aspect','target_sec') if k in ctx['project']}
     project['request_identity']=ctx['request_identity']
-    rows=[];deferred=[]
+    rows=[];deferred=[];omitted=[]
+    from .hf16_ai_router import MuseAdvisoryUnavailable
+    from .cp07_ufs_auto import enabled as auto_enabled
+    from .cp07_studio_candidate import owner_path,read_owner
+    auto_advisory=bool(recipe_author is not None and client.policy['mode']=='GPT + MUSE' and owner_path(client.home,client.pid).is_file() and auto_enabled(read_owner(client.home,client.pid)))
     progress_file=Path(folder)/'scene_advisory_progress.json'
     for sc in scenes:
         notify('Muse · làm giàu Scene '+sc['id'])
@@ -127,9 +131,24 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
                          'recovery_sha256':recovered['sha256']})
             continue
         prompt='Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE
+        omission=Path(folder)/(base_id+'_'+stage+'.advisory_note.json')
+        if omission.exists():
+            if not auto_advisory:raise RouteError('ADVISORY_NOTE_POLICY_CHANGED')
+            note=link.load(omission);body={k:v for k,v in note.items() if k!='sha256'}
+            route=link.load(client.core.root/(base_id+'_'+stage+'.json'))
+            if omission.is_symlink() or note.get('sha256')!=digest(body) or body.get('scene_id')!=sc['id'] or body.get('draft_sha256')!=digest(draft) or body.get('route_sha256')!=digest(route) or route.get('state')!='UNKNOWN':raise RouteError('ADVISORY_NOTE_CHANGED_NO_RESEND')
+            omitted.append(note);continue
         try:
             advice,provider=dispatch_stage(client,folder,base_id,stage,
                                            'SCENE_CONSULTATION',scene_context,prompt,muse_only=True)
+        except MuseAdvisoryUnavailable as ex:
+            if not auto_advisory:raise
+            route=link.load(client.core.root/(base_id+'_'+stage+'.json'))
+            if route.get('state')!='UNKNOWN' or route.get('provider')!='MUSE' or 'pending_result_sha256' in route:raise
+            body={'schema':'UFS_ADVISORY_NOTE_V1','scene_id':sc['id'],'draft_sha256':digest(draft),'route_sha256':digest(route),'job_id':ex.job_id,'prompt_sha256':ex.prompt_sha256,'account_id':ex.account_id,'state':'UNKNOWN_NO_RESEND','note':'Muse advice unavailable after response receive error. Final GPT specialist must independently evaluate this scene using the existing draft and locks. No Muse result or approval claimed.'}
+            note=dict(body,sha256=digest(body));link.save(omission,note);omitted.append(note)
+            notify('Scene '+sc['id']+' · NOTE: Muse UNKNOWN; không gửi lại, GPT tự đánh giá khi hoàn thiện.')
+            continue
         except RouteError as ex:
             from .cp07_scene_advice_recovery import deferred_missing_artifact
             observation=deferred_missing_artifact(client.core,folder,base_id+'_'+stage,sc['id'],
@@ -158,7 +177,7 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
             **({'source_mapping':source_mapping} if source_mapping is not None else {}),
             'mode':mode,'status':'TEXT_ADVISORY_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1',
             'draft_provider':draft_provider,'gpt_draft':draft,
-            'muse_proposal':rows,'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}
+            'muse_proposal':rows,**({'advisory_notes':omitted} if omitted else {}),'final_authority':'The selected final screenplay specialist reviews the draft and scene-specific Muse suggestions; rejects irrelevant or unverified advice; preserves user locks and facts. Tool is the sole intermediary. The historical gpt_draft field names the draft, not its provider.'}
 
 
 def audit_prepared(client,folder,base_id,raw,pack,notify,*,stage='AUDIT',report_name='FACT_AUDIT_UNIFIED.json'):

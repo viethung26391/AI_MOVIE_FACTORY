@@ -1499,15 +1499,23 @@ class Studio(QMainWindow):
         self.tabs.addTab(viewport,'06. MUSE PRODUCTION')
         self.show_gateway_state()
 
+    def muse_profile_rows(self):
+        from .cp07_live_profile_bridge import rows
+        return rows(self.store)
+    def muse_profile(self,pid):
+        from .cp07_live_profile_bridge import profile
+        return profile(self.store,pid)
     def refresh_login_slots(self):
         rows=[]
-        for p in self.store.login_profiles():
+        for p in self.muse_profile_rows():
             rows.append({'id':p['id'],'label':p['label'],'server':p['proxy_server'],
                          'username':p['proxy_username'],'account':p['gateway_account_id'] or 'Chưa nhập',
                          'ip':p['last_exit_ip'] or 'Chưa thử','state':p['last_state']})
         fill_table(self.login_slots,rows,['id','label','server','username','account','ip','state'])
 
     def do_add_login_slot(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         import os
         if os.name!='nt':raise ValueError('Windows Credential Manager chỉ hỗ trợ trên Windows.')
         if not self.slot_password.text():raise ValueError('Vui lòng nhập password của HTTP proxy')
@@ -1522,6 +1530,8 @@ class Studio(QMainWindow):
         self.statusBar().showMessage('Đã thêm Muse slot '+pid+'. Nhấp đúp để mở Chrome đúng proxy.',12000)
 
     def do_import_login_slots_csv(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         import os
         if os.name!='nt':raise ValueError('Chức năng yêu cầu Windows Credential Manager.')
         path=choose_file(self,'Chọn CSV slot Muse + HTTP proxy (chứa mật khẩu)','CSV (*.csv)')
@@ -1549,7 +1559,7 @@ class Studio(QMainWindow):
     def _selected_login_slot(self):
         pid=selected_id(self.login_slots)
         if not pid:raise ValueError('Chọn tài khoản Muse trước khi mở Chrome.')
-        profile=self.store.login_profile(pid)
+        profile=self.muse_profile(pid)
         if not profile:raise ValueError('Muse Profile không tồn tại.')
         return profile
 
@@ -1558,7 +1568,7 @@ class Studio(QMainWindow):
         import threading
         from .login_manager import run_monitor
         if profile_id is None:
-            profiles=self.store.login_profiles()
+            profiles=self.muse_profile_rows()
             if not profiles:raise ValueError('Chưa có Muse Profile')
             labels=[p['label']+' · '+p['id'] for p in profiles]
             label,ok=QInputDialog.getItem(self,'Theo dõi tài khoản Muse','Chọn Profile',labels,0,False)
@@ -1566,15 +1576,19 @@ class Studio(QMainWindow):
             profile_id=profiles[labels.index(label)]['id']
         if profile_id in self.monitor_workers:
             self.info('Chrome xem tài khoản đang mở. Dùng cửa sổ hiện có hoặc đóng cửa sổ để mở lại.');return
-        p=self.store.login_profile(profile_id)
+        p=self.muse_profile(profile_id)
         if not p:raise ValueError('Profile không tồn tại')
         if any(w.isRunning() and getattr(w,'slot_id',None)==profile_id for w in self.login_workers):raise ValueError('Profile đang dùng để đăng nhập')
         if len(self.monitor_workers)>=2:raise ValueError('Tối đa 2 cửa sổ theo dõi cục bộ để giữ máy mượt')
         if not self.confirm('Mở Chrome Profile đăng nhập cục bộ để xem tài khoản. Đây không phải cửa sổ Chrome nội bộ của Muse2API. Chỉ theo dõi, không thao tác tạo/xóa Job trong khi Studio chạy. Tiếp tục?'):return
         password=read_proxy_password(profile_id);stop=threading.Event()
-        w=Runner(lambda notify:run_monitor(p,password,APP_HOME,stop),self);self.monitor_workers[profile_id]=(w,stop)
+        from .cp07_live_profile_bridge import monitor_scope
+        monitor_home,source_root=monitor_scope(self.store)
+        w=Runner(lambda notify:run_monitor(p,password,monitor_home,stop,source_root=source_root),self);self.monitor_workers[profile_id]=(w,stop)
         w.failure.connect(self.error);w.finished.connect(lambda:self.monitor_workers.pop(profile_id,None));w.finished.connect(w.deleteLater);w.start()
     def do_doubleclick_login(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         if not self.login_cookie_consent.isChecked():
             raise ValueError('Cần xác nhận cho phép đồng bộ phiên Muse vào gateway cục bộ.')
         profile=self._selected_login_slot()
@@ -1620,6 +1634,8 @@ class Studio(QMainWindow):
         self.do_refresh_accounts()
 
     def do_remove_login_slot(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         p=self._selected_login_slot()
         if any(w.isRunning() and getattr(w,'slot_id',None)==p['id'] for w in self.login_workers):
             raise ValueError('Hãy đóng Chrome login trước khi gỡ slot.')
@@ -1725,7 +1741,7 @@ class Studio(QMainWindow):
             raw=raw.get('accounts') or raw.get('items') or raw.get('data') or []
         if not isinstance(raw,list):
             raise ValueError('Muse2API trả danh sách tài khoản sai cấu trúc')
-        profiles={p['gateway_account_id']:p for p in self.store.login_profiles()
+        profiles={p['gateway_account_id']:p for p in self.muse_profile_rows()
                   if p.get('gateway_account_id')}
         result=[]
         for acct in raw[:20]:
@@ -1858,6 +1874,8 @@ class Studio(QMainWindow):
         self.run_worker(lambda:client.proxy_test(aid,proxy),done)
 
     def do_proxy_save(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         aid=self._selected_proxy_account();proxy=self._proxy_data();client=self.muse_client()
         if not self.confirm('Lưu proxy mới cho '+aid+'? Không đổi proxy khi Muse đang tạo video. '
                             'Cookie/Proxy được gateway lưu ở ổ đĩa, KHÔNG nằm trong ZIP ChatGPT.'):
@@ -1873,6 +1891,8 @@ class Studio(QMainWindow):
         self.run_worker(lambda:client.proxy_save(aid,proxy),done)
 
     def do_import_proxy_csv(self):
+        from .cp07_live_profile_bridge import require_local
+        require_local(self.store)
         path=choose_file(self,'Chọn CSV proxy riêng từng Muse','CSV (*.csv)')
         if not path:return
         account_ids=[self.proxy_accounts.item(i,0).text() for i in range(self.proxy_accounts.rowCount())

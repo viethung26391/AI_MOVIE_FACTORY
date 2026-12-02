@@ -211,7 +211,8 @@ def configure_d_storage(source_root, policy, *, install_guard=True):
     os.environ["HUNGPV_D_STORAGE_ROOT"] = str(root)
     os.environ["HUNGPV_WORKSPACE_LAYOUT_ACTIVE"] = "1"
     os.environ["HUNGPV_GATEWAY_LOG_ROOT"] = str(roots["gateway_logs"])
-    os.environ["HUNGPV_DISABLE_AUTO_GATEWAYS"] = "1"
+    # Respect explicit offline/acceptance overrides; normal launch follows saved auto flags.
+    # Storage guard remains installed and existing gateway roots stay authoritative.
     for key in ("TEMP", "TMP", "TMPDIR"):
         os.environ[key] = str(roots["runtime"])
     # Browser binaries already installed elsewhere remain readable.
