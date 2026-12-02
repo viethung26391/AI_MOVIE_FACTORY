@@ -241,7 +241,12 @@ def test_recipe_author_package_preserves_request_and_resume(tmp_path,monkeypatch
             assert set(author['stage_guidance'])==set(ufs.AUTHOR_STAGES)
             assert set(package['stage_guidance'])==set(ufs.PACKAGE_STAGES)
             assert json.loads(z.read('context/project.json'))['idea']=='A fictional magic watch.'
-        assert ufs.AUTHOR_DOCUMENT in m.job['prompt'] and ufs.PACKAGE_DOCUMENT in m.job['prompt']
+        # Original ZIP still contains both exact references above; new outbound
+        # uses the scoped recipe, not duplicate historic creative capsules.
+        assert 'UFS_TASK_PROMPT_V1' in m.job['prompt'] and out['ufs_recipe_plan_sha256'] in m.job['prompt']
+        assert ufs.AUTHOR_DOCUMENT not in m.job['prompt'] and ufs.PACKAGE_DOCUMENT not in m.job['prompt']
+        assert 'context/hf16_skill_capsule.json' not in m.job['prompt']
+        assert 'BASE_CONTRACT_3.md' in m.job['prompt'] and 'A fictional magic watch.' in m.job['prompt']
         monkeypatch.setattr(ufs,'compile_research_recipe',lambda *a:pytest.fail('Resume must not recompile'))
         assert execute(db,pid,r,resume=True)==out
         assert path.read_bytes()==raw and len(m.calls)==2

@@ -145,7 +145,9 @@ class GPTTransport:
             if task=='FACT_REPAIR':prompt=prompt.replace('Never execute commands or change locked dialogue.','Never execute commands or change approved locked dialogue. The unapproved draft may be corrected only within the supplied patch contract.')
         receipt=skill_receipt(skills,prompt)
         if ufs_prompt is not None:
-            receipt['ufs_reference_sha256']=context[KEY]['sha256'];receipt['ufs_guidance_in_outbound']=canonical(context[KEY]) in prompt
+            ref=context.get(KEY)
+            receipt['ufs_reference_sha256']=ref['sha256'] if ref is not None else context['selection_input_sha256']
+            receipt['ufs_guidance_in_outbound']=canonical(ref if ref is not None else context) in prompt
         if len(prompt.encode())>TEXT_LIMIT:raise ValueError('CONTEXT_PREFLIGHT: serialized prompt exceeds Studio transport limit; no submission')
         routing={'task':task,'requested_effort':effort,'reason':reason,'confirmed_effort':None,'prompt_bytes':len(prompt.encode()),'skill_budget_bytes':budget,'model':self.model}
         body={'account':self.account,'model':self.model,'project':self.pid,'effort':effort,'prompt':prompt}

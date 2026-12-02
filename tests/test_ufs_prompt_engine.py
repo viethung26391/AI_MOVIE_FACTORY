@@ -41,3 +41,17 @@ def test_new_task_binding_and_hash_gate(tmp_path,monkeypatch):
     with pytest.raises(RouteError,match='BINDING_CHANGED'):bind(tmp_path,'P','SCENE_CONSULTATION',{'scene':'new'},'native advice',{'ufs_prompt_binding':binding})
     payload[KEY]['task']='SCREENPLAY'
     with pytest.raises(RouteError):active('SCENE_CONSULTATION',payload)
+
+
+def test_concept_exact_input_suffix():
+    from app.cp07_ufs_prompt_engine import text_prompt
+    from app.hf15_auto import canonical
+    ctx={'recipe_id':'HH3D_US','concept_guidance':'Choose an original world','allowed_choices':[{'id':'WIN_01'}],'selection_input_sha256':'a'*64}
+    prompt=text_prompt('UFS_CONCEPT_SELECTION',ctx,'Choose one')
+    assert prompt.endswith('\nDATA:\n'+canonical(ctx))
+    assert '\nTASK: UFS_CONCEPT_SELECTION\nChoose one\n' in prompt
+
+def test_all_routed_text_tasks_have_recipe_mapping():
+    from app.cp07_ufs_prompt_engine import STAGES
+    from app.hf16_ai_router import TASK_CAPABILITIES
+    assert {k for k,v in TASK_CAPABILITIES.items() if v['kind']=='TEXT'}==set(STAGES)|{'UFS_CONCEPT_SELECTION'}

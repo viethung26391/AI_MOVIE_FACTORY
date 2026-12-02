@@ -21,11 +21,14 @@ def test_terminal_advisory_is_not_retry_grant():
     assert err.job_id=='job' and rec['state']=='UNKNOWN' and rec['safe_retry'] is False
 
 def test_ufs_scene_prompt_replaces_legacy_rules():
-    ctx={'ufs_scene_reference':{'recipe_id':'GENERAL_FILM','screenplay':{'guidance_en':'Preserve cause and effect.'}},'scene':{'script':'Robot'}}
+    from app.cp07_ufs_prompt_engine import VERSION,KEY
+    from app.cp07_unified_router import digest
+    ref={'schema':VERSION,'task':'SCENE_CONSULTATION','recipe_id':'GENERAL_FILM','A':{'screenplay':{'guidance_en':'Preserve cause and effect.'}}}
+    ctx={KEY:dict(ref,sha256=digest(ref)),'scene':{'script':'Robot'}}
     prompt,meta=build('SCENE_CONSULTATION',ctx,'Native JSON contract')
-    assert meta['contract']=='UFS_SCENE_TEXT_V1' and meta['rule_count']==0
+    assert meta['contract']==VERSION and meta['skill_policy']=='UFS_TASK_SCOPED_GUIDANCE'
     assert 'Preserve cause and effect.' in prompt and 'Native JSON contract' in prompt
-    assert 'MUSE_TEXT_CONTRACT_FIX01D' not in prompt
+    assert 'MUSE_TEXT_CONTRACT_FIX01D' not in prompt and 'STORY.01' not in prompt and 'LOCK.01' in prompt
 
 def test_existing_consultation_recovery_only_get(tmp_path):
     ctx={'scene':{'id':'S1'}};task='SCENE_CONSULTATION';instruction='Advice'
