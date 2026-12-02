@@ -90,7 +90,8 @@ class GatewayPanel(QWidget):
             if owner_path(self.home,pid).is_file():
                 from .cp07_unified_router import digest
                 body={'schema':'CP07_AUTHORING_FAILURE_V1','project_id':pid,'stage':label,'error_type':type(err).__name__,'detail':clean_progress_detail(err)[:800]}
-                link.save(owner_path(self.home,pid).parent/'last_authoring_failure.json',dict(body,sha256=digest(body)))
+                try:link.save(owner_path(self.home,pid).parent/'last_authoring_failure.json',dict(body,sha256=digest(body)))
+                except (OSError,ValueError,TypeError):self.status.setText(str(err)+' — Không lưu được chẩn đoán; không tự gửi lại.')
         try:self.st.tracked_worker('GPT2API',label,pid,fn,ok,fail=fail)
         except Exception:self.inflight=False;raise
     def catalog(self):

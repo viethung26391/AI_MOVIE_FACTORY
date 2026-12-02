@@ -62,12 +62,24 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         t=MuseText(st.muse_client(),home,pid,root/'muse')
         add('MUSE',t,{'base':t.client.base},lambda t=t:bool(t.check()))
     if 'GPT' in providers:
+        # Read-only catalog refresh, never start/restart the gateway or select a
+        # different model. A bound project still uses its exact locked identity.
+        if not panel.accounts or not panel.managed_ready:
+            from . import managed_common
+            panel.apply_managed_catalog(managed_common.status())
         if previous is not None:
             from .cp07_mega05_fix02b import locked_gpt_selection
             from .gpt_gateway_link import EFFORTS
             a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
         else:
             a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
+            if not m:
+                from .hf14_policy import DEFAULT_MODEL
+                desired=panel.prefs.get('model',DEFAULT_MODEL)
+                eligible=[row for row in panel.accounts if row.get('connected') and desired in [item[0] for item in row.get('models',[])]]
+                if eligible:
+                    panel.account.setCurrentIndex(panel.account.findData(eligible[0]['id']))
+                    panel.models();a=panel.account.currentData();m=panel.model.currentData()
             if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL · Kiểm tra / nạp tài khoản GPT và chọn đúng model; không tự đổi model.')
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))

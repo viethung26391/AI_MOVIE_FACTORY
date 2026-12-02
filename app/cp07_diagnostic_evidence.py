@@ -57,7 +57,7 @@ def collect(home,pid,add,missing,*,client_factory=local_getter):
                     raise ValueError('CANDIDATE_IDENTITY')
                 add('cp07/candidate.json',fields(owner,'project_id request_id sha256 policy studio_intelligence native_output_version creative_output_version draft_context_version'))
                 add('cp07/checkpoint.json',fields(cp,'project_id request_id base_revision state terminal_refusal request_sha256 result_sha256 evidence_sha256 creative_provider routing validation_error'))
-                failure=owner_path(home,pid).parent/'last_authoring_failure.json'
+                failure=op.parent/'last_authoring_failure.json'
                 if failure.is_file() and not failure.is_symlink() and failure.stat().st_size<=4096:
                     record=link.load(failure);body={k:v for k,v in record.items() if k!='sha256'}
                     if body.get('project_id')==pid and body.get('schema')=='CP07_AUTHORING_FAILURE_V1' and record.get('sha256')==digest(body):
@@ -71,10 +71,15 @@ def collect(home,pid,add,missing,*,client_factory=local_getter):
                 # Extract only text from known members; never include binary media or raw archive.
                 import io,zipfile
                 with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                    allowed={'task.json','context/project.json','context/hf16_rule_bundle.json','context/hf16_skill_capsule.json'}
+                    allowed={'task.json','context/project.json','context/hf16_rule_bundle.json','context/hf16_skill_capsule.json','context/ufs_recipe_author.json','context/ufs_recipe_package.json'}
                     for n in sorted(allowed.intersection(z.namelist())):
                         if z.getinfo(n).file_size<=2_000_000:
                             add('cp07/request/'+n,z.read(n))
+                normal=folder/'ufs_draft_normalization.json'
+                if normal.is_file() and not normal.is_symlink():
+                    proof=load(normal,4*1024*1024);body={k:v for k,v in proof.items() if k!='sha256'}
+                    if proof.get('schema')=='UFS_DRAFT_NORMALIZATION_V1' and proof.get('sha256')==digest(body) and digest(proof.get('normalized_draft'))==proof.get('normalized_sha256'):
+                        add('cp07/ufs_draft_normalization.json',proof)
                 packpath=folder/'research_pack.json'
                 if packpath.exists():
                     from . import hf16_research as research

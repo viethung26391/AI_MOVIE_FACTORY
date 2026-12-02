@@ -697,7 +697,7 @@ class Shell(QWidget):
             for x in st.store.progress_rows('',100):
                 if x['project_id'] in scope and (self.live_tool_rows.isChecked() or provider=='UNASSIGNED'):
                     other.append(dict(project=x['project_id'],kind='TOOL · '+x['category']+' · '+x['item_id'],
-                        profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x['stage'],id=x['work_id'],provider='UNASSIGNED'))
+                        profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x['stage']+(' · '+str(x.get('detail') or '')[:500] if x['state']=='FAILED' else ''),id=x['work_id'],provider='UNASSIGNED'))
             for project in projects:
                 project_id=project['id']
                 if project_id not in scope:continue
