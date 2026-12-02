@@ -702,6 +702,9 @@ def append_media_reference(prompt, owner, task):
     serialized = json.dumps(dict(body, sha256=digest(body)), ensure_ascii=False,
                             sort_keys=True, allow_nan=False)
     require(len(serialized.encode('utf-8')) <= 16000, 'RECIPE_MEDIA_REFERENCE_LIMIT')
+    if owner.get('ufs_prompt_engine_version')=='UFS_TASK_PROMPT_V1':
+        from .cp07_ufs_prompt_engine import media_prompt
+        return media_prompt(prompt,plan,task,MEDIA_STAGES[task])
     return prompt + '\n\nUFS RECIPE CRAFT GUIDANCE (advisory only; the approved shot, locked dialogue, duration, native asset IDs and supplied reference images take precedence):\n' + serialized
 
 

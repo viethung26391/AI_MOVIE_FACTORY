@@ -137,6 +137,12 @@ class RuntimeEndpoints:
 
     def envelope(self,provider):
         def build(task,ctx,instruction):
+            from .cp07_ufs_prompt_engine import envelope
+            ufs=envelope(task,ctx,instruction)
+            if ufs is not None:
+                if len(canonical(ufs).encode())>hf16_fix01.TEXT_LIMIT:raise RouteError('UFS_TEXT_PREFLIGHT_LIMIT')
+                if 'series_envelope_limit_bytes' in ctx and len(canonical(ufs).encode())>ctx['series_envelope_limit_bytes']:raise RouteError('UFS_SERIES_PREFLIGHT_LIMIT')
+                return ufs
             # Preserve exact compiler contract. The package prompt already
             # carries the exported request's workflow and skill documents.
             if task in ('SHOT_DIRECTION','DIRECTION_FIX') and 'series_context' in ctx and 'series_envelope_limit_bytes' in ctx:

@@ -167,7 +167,8 @@ class UnifiedTextRouter:
     """
     def __init__(self, home, project_id, endpoints):
         self.project_id = require_id(project_id)
-        self.root = Path(home) / 'hf16' / project_id / 'unified_text_v1'
+        self.home = Path(home)
+        self.root = self.home / 'hf16' / project_id / 'unified_text_v1'
         self.root.mkdir(parents=True, exist_ok=True)
         self.endpoints = dict(endpoints)
         for provider, endpoint in self.endpoints.items():
@@ -196,9 +197,12 @@ class UnifiedTextRouter:
             if preflight is not None:preflight()
             if receipt.is_symlink() or result_path.is_symlink():raise RouteError('TASK_RECEIPT_LINK_NO_RESEND')
             prior = link.load(receipt) if receipt.exists() else None
+            if prior is not None and prior.get('identity') != identity:
+                raise RouteError('TASK_ID_PAYLOAD_MISMATCH')
+            from .cp07_ufs_prompt_engine import bind
+            # Preserve original route identity; the outbound snapshot is separately bound.
+            context,instruction,prompt_binding=bind(self.home,self.project_id,plan['task'],context,instruction,prior)
             if prior is not None:
-                if prior.get('identity') != identity:
-                    raise RouteError('TASK_ID_PAYLOAD_MISMATCH')
                 state = prior.get('state')
                 if 'pending_result_sha256' in prior:
                     checksum=pending_binding(prior,task_id,plan)
@@ -279,6 +283,7 @@ class UnifiedTextRouter:
             rec = {'schema': 'CP07_UNIFIED_TEXT_V1', 'identity': identity,
                    'task_id': task_id, 'plan': plan, 'state': 'WAITING_PROVIDER',
                    'decisions': []}
+            if prompt_binding is not None:rec['ufs_prompt_binding']=prompt_binding
             link.save(receipt, rec)
             for provider in plan['order']:
                 endpoint = self.endpoints.get(provider)
