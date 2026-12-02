@@ -107,14 +107,53 @@ def resume_pending(panel,pid):
         panel.active=None;panel.auto=None
         panel.status.setText('CP07 · '+rec['state']+' — giữ nguyên yêu cầu đã lưu.')
         panel.last_error.setText(rec.get('validation_error',''))
-        if rec.get('state')=='DRAFT_READY' and options['auto_az']:st.r8.set_auto(pid,'ufs_import')
+        if options['auto_az'] and st.r8.auto_state(pid).get('phase')=='ufs_authoring':st.r8.set_auto(pid,'ufs_import' if rec.get('state')=='DRAFT_READY' else 'hold')
+    if options['auto_az']:st.r8.set_auto(pid,'ufs_authoring')
     panel.run(pid,'CP07 · Khôi phục AUTO Skill',work,done)
+
+
+def resume_batch(panel,pid):
+    from .cp07_ufs_batch_run import read_grant,next_member
+    from .cp07_ufs_resume import runtime_binding,verify_runtime
+    from .cp07_ufs_setup import load_selection
+    from .cp07_ufs_choice import intent_path
+    from .cp07_studio_candidate import owner_path,verified_draft
+    from .cp07_ufs_auto import script_ready
+    panel.ready();st=panel.st;home=Path(panel.home).resolve()
+    got=read_grant(st.store,pid)
+    if got is None:raise RouteError('UFS_BATCH_GRANT_REQUIRED')
+    manifest,grant=got
+    if next_member(st.store,manifest,grant)!=pid:raise RouteError('UFS_BATCH_ACTIVE_MEMBER_REQUIRED · Dùng Tiếp tục AUTO trong bộ sản xuất.')
+    has_owner=owner_path(home,pid).is_file()
+    if not has_owner and intent_path(home,pid).exists():return resume_pending(panel,pid)
+    config=grant['config'];previous=runtime_binding(config)
+    if legacy_direct(previous):raise RouteError('UFS_BATCH_LEGACY_DIRECT_NOT_ALLOWED')
+    models={p:config['connections'][p]['model_id'] for p in DIRECT if p in config['policy']['enabled_providers']}
+    runtime=assemble_runtime(panel,home,pid,config['policy'],models,previous=previous,**config['runtime_flags']);verify_runtime(config,runtime)
+    panel.cp07_sessions[pid]=runtime
+    rec=panel.record(pid)
+    if has_owner and rec and rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
+        verified_draft(home,pid)
+        st.r8.set_auto(pid,'film' if rec['state']=='IMPORTED' and script_ready(st.store,pid) else 'ufs_import');return
+    options={'resume':True,'auto_fact_repair':config['auto_fact_repair']} if has_owner else dict(load_selection(home,pid),auto_az=True,auto_fact_repair=config['auto_fact_repair'],note=grant['first_note'] if manifest['members'][0]['project_id']==pid else '')
+    db=st.store.path
+    def work(notify):
+        from .storage import Store
+        local=Store(db,recover_progress=False)
+        try:return execute(local,pid,runtime,notify,**options)
+        finally:local.close()
+    def done(rec):
+        panel.active=None;panel.auto=None;panel.status.setText('AUTO lô · '+rec['state']);panel.last_error.setText(rec.get('validation_error',''))
+        if st.r8.auto_state(pid).get('phase')=='ufs_authoring':st.r8.set_auto(pid,'ufs_import' if rec.get('state')=='DRAFT_READY' else 'hold')
+    st.r8.set_auto(pid,'ufs_authoring');panel.run(pid,'CP07 · AUTO lô phim',work,done)
 
 
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
     from .cp07_ufs_choice import intent_path
     from .cp07_studio_candidate import owner_path
+    from .cp07_ufs_batch_run import read_grant
+    if not bind_only and read_grant(st.store,pid) is not None:return resume_batch(panel,pid)
     pending=intent_path(home,pid)
     if not owner_path(home,pid).exists() and (pending.exists() or pending.is_symlink()):
         if bind_only:raise RouteError('UFS_PENDING_CONCEPT_USE_RESUME')
@@ -279,7 +318,14 @@ def launch(panel,*,resume=False,bind_only=False):
         recipe_options={'recipe_bundle':state['raw'],'recipe_id':key,'recipe_inputs':{field:choice.currentData()} if field else {}}
     from .cp07_ufs_auto import requested,enabled
     auto_az=bool(recipe_options and requested(recipe_options.get('recipe_inputs')))
-    if auto_az and not st.confirm('Cho phép AUTO A–Z cho đúng dự án này: AI biên kịch, kiểm định, nhập, Muse tạo và kiểm tra Master/ảnh/video, dựng phim và chuẩn bị bộ xuất bản. Tool giữ giới hạn tài nguyên và các cổng kỹ thuật, không tự đăng phim. Có thể tạm dừng. Bạn đồng ý?'):return
+    from .cp07_ufs_batch import read_member
+    batch=read_member(st.store,pid) if auto_az else None;batch_attempts=None
+    if batch is not None:
+        manifest,member=batch
+        if member['index']!=1:raise RouteError('UFS_BATCH_START_FIRST_REQUIRED')
+        batch_attempts=st.r8.quality_attempts.value()
+        if not st.confirm('AUTO A–Z toàn bộ lô '+str(len(manifest['members']))+' bộ / '+str(manifest['total_episodes'])+' tập. Dùng đúng AI/model và giới hạn hiện có; tối đa '+str(batch_attempts)+' lần mỗi tài nguyên, ngân sách lượt gửi theo công thức hiện có của từng dự án. Ghi chú riêng của bộ đầu không chuyển sang bộ sau. Chỉ chuyển bộ khi đủ đầu ra đã xác minh. Không tự đăng hoặc mua thêm credit. Đồng ý chạy cả lô?'):return
+    elif auto_az and not st.confirm('Cho phép AUTO A–Z cho đúng dự án này: AI biên kịch, kiểm định, nhập, Muse tạo và kiểm tra Master/ảnh/video, dựng phim và chuẩn bị bộ xuất bản. Tool giữ giới hạn tài nguyên và các cổng kỹ thuật, không tự đăng phim. Có thể tạm dừng. Bạn đồng ý?'):return
     providers=chosen_providers()
     policy=normalize(mode.currentText(),enabled_providers=sorted(providers),priority=[x.strip().upper() for x in priority.text().split(',')],creativity=level.currentText())
     chosen_models={p:models[p].currentData() for p in providers&DIRECT}
@@ -299,14 +345,15 @@ def launch(panel,*,resume=False,bind_only=False):
     def work(notify):
         from .storage import Store
         local=Store(db,recover_progress=False)
-        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair,**(dict(recipe_options,auto_az=True) if auto_az else recipe_options))
+        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair,batch_attempts=batch_attempts,**(dict(recipe_options,auto_az=True) if auto_az else recipe_options))
         finally:local.close()
     panel_auto_repair=panel.auto_repair.isChecked()
     def done(rec):
         panel.active=None;panel.auto=None
         panel.status.setText('CP07 · '+rec['state']+' — '+('Nhập ZIP đã nhận để kiểm định.' if rec['state']=='DRAFT_READY' else 'Giữ checkpoint.'))
         panel.last_error.setText(rec.get('validation_error',''))
-        if rec.get('state')=='DRAFT_READY' and (auto_az or (previous and enabled(previous))):
-            st.r8.set_auto(pid,'ufs_import')
-            panel.status.setText('AUTO A–Z · Đã nhận kịch bản; chờ kiểm định và nhập tự động.')
+        if (auto_az or (previous and enabled(previous))) and st.r8.auto_state(pid).get('phase')=='ufs_authoring':
+            st.r8.set_auto(pid,'ufs_import' if rec.get('state')=='DRAFT_READY' else 'hold')
+            if rec.get('state')=='DRAFT_READY':panel.status.setText('AUTO A–Z · Đã nhận kịch bản; chờ kiểm định và nhập tự động.')
+    if auto_az or (previous and enabled(previous)):st.r8.set_auto(pid,'ufs_authoring')
     panel.run(pid,'CP07 · Multi-AI screenplay',work,done)

@@ -83,6 +83,7 @@ class GatewayPanel(QWidget):
         def ok(value):
             self.inflight=False;done(value)
         def fail(err):
+            if self.st.r8 and self.st.r8.auto_state(pid).get('phase')=='ufs_authoring':self.st.r8.set_auto(pid,'hold')
             self.inflight=False;self.status.setText(str(err)+' — Không tự gửi lại.');self.last_error.setText('Lỗi gần nhất: '+str(err));self.active=None;self.auto=None
         try:self.st.tracked_worker('GPT2API',label,pid,fn,ok,fail=fail)
         except Exception:self.inflight=False;raise

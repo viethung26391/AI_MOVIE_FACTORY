@@ -377,6 +377,9 @@ class Workspace(QObject):
         old=eng.read_json(eng.checkpoint(self.home,pid));_,all_sh,all_slots=p.scope('');base_slots=[s for s in all_slots if not pro_master.is_sheet(s)];budget=max(1,3*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
         auto=shot_ids is None and self.auto_enabled(pid) and pro_master.gpt_ready(st.store,pid);draft_sheets=mode=='master' and pro_master.gpt_ready(st.store,pid)
         attempts=self.quality_attempts.value()
+        from .cp07_ufs_batch_run import read_grant
+        batch_grant=read_grant(st.store,pid) if runtime is not None else None
+        if batch_grant is not None:attempts=batch_grant[1]['attempts']
         if auto and mode=='film' and not getattr(runtime,'studio_intelligence',False) and not pro_master.all_ready(st.store,pid):raise ValueError('Cần duyệt toàn bộ Master đúng phiên bản trước khi làm phim')
         budget=max(budget,attempts*(len(base_slots)+2*len({(s['owner_type'],s['owner_id']) for s in base_slots if asset_reuse.is_master(s)})+len(all_sh)))
         if not resume and not authorized and not st.confirm(f"{('Tạo Master' if mode=='master' else ('Sản xuất '+str(len(shot_ids))+' Shot đã chọn (dựng preview, không xuất toàn phim)' if shot_ids is not None else 'Tạo full film'))} bằng Muse thật?\nHF16 nhận chỉ đạo từ AI dự án, Tool kiểm định kỹ thuật trước khi tạo video. Lệnh này cho phép gửi ảnh tham chiếu và (với sản xuất phim) video của đúng dự án tới Muse để tạo media/QC. Chỉ tạo phần thiếu; tối đa {budget} lượt gửi tích lũy toàn dự án, tối đa {attempts} lần mỗi tài nguyên. Không tự gửi lại job chưa rõ kết quả." + ("\nTool sẽ tự bật QC Muse và Unattended bắt buộc của CP07; giữ nguyên các cài đặt khác." if qc_changes else "")):return
@@ -416,7 +419,14 @@ class Workspace(QObject):
                     engine=eng.Engine(local,home,pid,ep,mode,client,model,cap,stop,notify,budget=budget,allow_refs=allow,regen_owner=regen,resume=resume,professional=True,parallel=True,auto_draft=(auto or draft_sheets),max_attempts=attempts,direction_gpt=direction_gpt,shot_ids=shot_ids,autonomous=True,refresh_qc=refresh_qc,production_runtime=runtime)
                     if runtime is not None:engine.state['muse_preflight']=report
                     if local_report is not None:engine.state['system_preflight']=local_report
-                    return engine.run()
+                    result=engine.run()
+                    if batch_grant is not None and mode=='film' and not ep and shot_ids is None and result.get('status')=='COMPLETE' and not stop.is_set():
+                        from .cp07_ufs_batch_run import complete
+                        try:result['ufs_batch_result']=complete(local,pid)
+                        except (OSError,ValueError,TypeError,KeyError) as ex:
+                            result.update(status='REVIEW_REQUIRED',message='AUTO lô · Giữ phim; chưa đủ đầu ra: '+clean_progress_detail(ex))
+                        eng.atomic_json(engine.path,result)
+                    return result
                 finally:
                     local.close();client.session.close()
         self.launch_worker(work)
@@ -539,6 +549,10 @@ class Workspace(QObject):
         self.batch_ids=[]
         if w:w.deleteLater()
         self.st.set_r8_busy(False);self.st.safe(self.st.refresh_all);self.st.safe(lambda:self.refresh(True))
+        batch=self.snapshot.get('ufs_batch_result') or {}
+        if phase=='film' and pid and self.snapshot.get('status')=='COMPLETE' and batch.get('next_project_id'):
+            target=batch['next_project_id'];self.set_auto(target,'ufs_author')
+            if self.st.pid==pid:self.st.safe(lambda:self.st.refresh_projects(select=target))
     def pause(self):
         # Pause queued automatic transitions too; retain checkpoints for explicit resume.
         for pid in set([self.st.pid,self.active_pid,*self.batch_ids,*self.auto_queue]):
@@ -548,6 +562,16 @@ class Workspace(QObject):
         self.batch_ids=[]
     def resume(self):
         pid=self.st.pid;state=eng.read_json(eng.checkpoint(self.home,pid));auto=self.auto_state(pid)
+        from .cp07_ufs_batch_run import read_grant,next_member
+        try:
+            got=read_grant(self.st.store,pid)
+            if got is not None:
+                target=next_member(self.st.store,*got)
+                if target is None:self.st.statusBar().showMessage('AUTO lô · Đủ bộ đầu ra nội bộ đã xác minh.',15000);return
+                self.set_auto(target,'ufs_author')
+                if target!=pid:self.st.refresh_projects(select=target)
+                return
+        except (OSError,ValueError,KeyError,TypeError) as ex:self.st.error(ex);return
         from .cp07_studio_candidate import owner_path,read_owner
         from .cp07_ufs_auto import enabled,script_ready
         if owner_path(self.home,pid).is_file() and enabled(read_owner(self.home,pid)) and auto.get('enabled') and auto.get('phase') in ('ufs_import','importing','hold') and not script_ready(self.st.store,pid):
@@ -680,7 +704,7 @@ class Workspace(QObject):
     def auto_enabled(self,pid):return bool(self.auto_state(pid).get('enabled'))
     def set_auto(self,pid,phase):
         eng.atomic_json(self.auto_path(pid),{'enabled':True,'phase':phase})
-        if phase in ('master','advance','film','ufs_import'):self.auto_queue[pid]=phase
+        if phase in ('master','advance','film','ufs_import','ufs_author'):self.auto_queue[pid]=phase
         else:self.auto_queue.pop(pid,None)
     def auto_tick(self):
         if self.busy() or self.st.workers or self.st.login_workers or not self.st.pid:return
@@ -688,6 +712,9 @@ class Workspace(QObject):
         if not phase:return
         self.auto_queue.pop(pid,None)
         try:
+            if phase=='ufs_author':
+                from .cp07_studio_ui import resume_batch
+                resume_batch(self.st.gpt_panel,pid);return
             if phase=='ufs_import':
                 from .cp07_studio_candidate import verified_draft
                 from .cp07_ufs_auto import enabled,accept_import

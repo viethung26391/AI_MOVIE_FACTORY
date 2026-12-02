@@ -203,7 +203,7 @@ def check_intelligence_owner(owner,runtime):
     if owner.get('creative_output_version')!=(CREATIVE_VERSION if getattr(runtime,'creative_markdown',False) else None):
         raise RouteError('CREATIVE_OUTPUT_OWNER_CHANGED')
 
-def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True,recipe_bundle=None,recipe_id=None,recipe_inputs=None,auto_az=False):
+def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True,recipe_bundle=None,recipe_id=None,recipe_inputs=None,auto_az=False,batch_attempts=None):
     home=Path(store.path.parent).resolve();require_id(pid)
     if runtime.home!=home or runtime.pid!=pid:raise RouteError('CP07_STUDIO_SCOPE_MISMATCH')
     selected=recipe_bundle is not None or recipe_id is not None or recipe_inputs is not None
@@ -215,6 +215,10 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
     path=owner_path(home,pid);path.parent.mkdir(parents=True,exist_ok=True)
     current=current_path(home,pid)
     with FileLock(str(home/'r8_production.lock'),timeout=0), FileLock(str(path)+'.lock',timeout=0):
+        from .cp07_ufs_batch_run import admission
+        if batch_attempts is not None and not auto_az:raise RouteError('UFS_BATCH_EXPLICIT_AUTO_REQUIRED')
+        batch_grant=admission(store,pid,runtime,auto_fact_repair,note,resume=resume,attempts=batch_attempts)
+        if batch_grant is not None and not (auto_az or resume):raise RouteError('UFS_BATCH_AUTO_REQUIRED')
         if resume:
             owner=read_owner(home,pid)
             check_intelligence_owner(owner,runtime)
@@ -416,6 +420,8 @@ def verify_production_inputs(store,pid,runtime,mode):
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
     if not script_ready(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
+    from .cp07_ufs_batch_run import production_admission
+    production_admission(store,pid,runtime,owner)
     return runtime
 
 
