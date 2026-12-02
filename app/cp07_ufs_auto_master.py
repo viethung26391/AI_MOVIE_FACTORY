@@ -80,10 +80,11 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         if not attachment.exists():link.atomic(attachment,raw)
     prompt=('Review actual attached image or labeled comparison. First panel is CANDIDATE; '
             'other panels are locked references, if present. Evaluate usefulness as the named Master or sheet, '
-            'identity, wardrobe, landmarks, composition and required view variety. For a physical prop, check exact authored shape, materials, color, markings and clean reference composition; not a character sheet. Do not invent unseen detail. '
+            'identity, wardrobe, landmarks, composition and required view variety. Do not invent unseen detail. '
             'Return JSON only: candidate_sha256 (echo supplied candidate ID), decision USE, REPAIR or UNCERTAIN, '
             'reason. USE only if suitable for its actual role; REPAIR for concrete significant defect; UNCERTAIN '
             'if evidence insufficient. Do not claim human approval.\n'+json.dumps(ctx,sort_keys=True,ensure_ascii=False,separators=(',',':')))
+    if slot['owner_type']=='prop':prompt='For a physical prop, evaluate exact authored shape, materials, color, markings and clean reference composition, not a character sheet. '+prompt
     if path.suffix.lower()=='.webp' and attachment==path:
         # HF15 gateway supports PNG, not WEBP. Deterministically convert.
         from PIL import Image

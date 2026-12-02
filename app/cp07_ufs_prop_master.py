@@ -122,7 +122,7 @@ def ensure_for_shot(engine,ctx,obj,base):
     """One existing R8 action per scheduler pass. None = work performed; caller
     must not submit the dependent frame/video until all prop slots are locked.
     """
-    from . import native,autonomous_engine
+    from . import native,hf16_autonomous as autonomous_engine
     from .cp07_studio_candidate import read_owner
     from .cp07_ufs_auto_master import review_candidate
     from .hf15_auto import MuseTransport

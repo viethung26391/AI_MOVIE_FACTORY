@@ -78,7 +78,7 @@ def test_selection_requires_bound_ai_review(store):
 
 
 def test_existing_engine_actions_and_no_duplicate(store,monkeypatch):
-    from app import cp07_ufs_auto_master,autonomous_engine,native
+    from app import cp07_ufs_auto_master,hf16_autonomous as autonomous_engine,native
     def resolve(st,pid,sid):
         slot=native.get_slot(st,pid,sid);asset=st.one('SELECT * FROM asset_library WHERE asset_id=?',(slot['selected_asset_id'],))
         p.assert_review(st,pid,slot,asset);return asset
