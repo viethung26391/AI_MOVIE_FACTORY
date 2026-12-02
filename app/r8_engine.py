@@ -175,6 +175,10 @@ class Engine:
         self.auto_draft=bool(auto_draft);self.max_attempts=max(1,min(30,int(max_attempts)));self.factory_scope=bool(factory_scope)
         self.professional=professional;self.parallel=parallel;self.asr_worker=ASRWorker() if parallel else None;self.local_attempts={};self.qc_rechecks=set();self.executor=ThreadPoolExecutor(max_workers=min(self.capacity,20),thread_name_prefix="MuseSubmit") if parallel else None;self.inflight={};self.configured_capacity=self.capacity;self.pool_checked=-1e20;self.pool_count=None;self.wait_limit=wait_limit;self.subtitle_retries=set();self.poll_at={};self.failures={};self.retry_after={};self.local_errors={};self.media_reviewed=set();self.idle_since=time.monotonic();self.initial_revision=store.project(pid)['revision'];self.state['paid_submits']=self.project_submits()
     def review_ufs_master(self,slot,candidates):
+        # Existing synchronous path remains for non-production fixtures and
+        # legacy clients. Actual UFS production uses independent QC workers.
+        if self.parallel and self.ufs_auto and isinstance(self.client,MuseClient):
+            return self.review_master_async(slot,candidates)
         from .cp07_ufs_auto_master import review_candidate
         from .hf15_auto import MuseTransport
         muse=MuseTransport(self.client,scope=self.pid+'/UFS_MASTER_REVIEW',stop=self.stop,notify=lambda x:self.activity('MASTER_QC',slot['slot_id'],detail=x))
@@ -188,6 +192,47 @@ class Engine:
             except Exception as ex:
                 self.local_errors[slot['slot_id']]='Master QC cần đối soát: '+clean_progress_detail(ex)[:200];return 'UNCERTAIN'
         return 'REPAIR'
+
+    def review_master_async(self,slot,candidates):
+        from .cp07_master_qc_worker import review_batch,verify_use
+        sid=slot['slot_id']
+        if not hasattr(self,'master_qc_futures'):
+            self.master_qc_futures={};self.master_qc_executor=ThreadPoolExecutor(
+                max_workers=min(10,self.configured_capacity),thread_name_prefix='MuseMasterQC')
+            self.master_qc_debit=0
+        current=self.master_qc_futures.get(sid)
+        if current is not None:
+            future,signature=current
+            if not future.done():return 'WAITING'
+            del self.master_qc_futures[sid]
+            try:
+                if signature!=[(a['asset_id'],a['sha256']) for a in candidates]:
+                    raise ValueError('Master candidates changed during QC; preserve evidence')
+                verdict,aid=future.result()
+                if verdict=='USE':verdict=verify_use(self.store,self.pid,slot,candidates,aid,self.stop)
+                self.activity('MASTER_QC',sid,detail=verdict)
+                return verdict
+            except Exception as ex:
+                self.local_errors[sid]='Master QC cần đối soát: '+clean_progress_detail(ex)[:200]
+                return 'UNCERTAIN'
+        if sid in self.local_errors:return 'UNCERTAIN'
+        if self.check_stop():return 'UNCERTAIN'
+        # Count outstanding admissions conservatively between health snapshots.
+        # Gateway independently enforces actual account lease/cooldown.
+        if self.scene_pool is None or self.scene_pool['free'].get('text',0)<=self.scene_pool_admissions+self.master_qc_debit:
+            self.resource_wait=True;return 'WAITING'
+        if len(self.master_qc_futures)>=max(1,self.capacity):
+            self.resource_wait=True;return 'WAITING'
+        client=self.client.fork()
+        try:
+            future=self.master_qc_executor.submit(review_batch,self.store.path,self.pid,dict(slot),
+                [dict(a) for a in candidates],client,self.stop)
+        except Exception:
+            client.session.close();raise
+        self.master_qc_futures[sid]=(future,[(a['asset_id'],a['sha256']) for a in candidates])
+        self.master_qc_debit+=1
+        self.activity('MASTER_QC',sid,detail='QUEUED · independent QC worker')
+        return 'WAITING'
 
     def regen_done(self,target,name):
         if self.batch_regen:
@@ -264,7 +309,7 @@ class Engine:
                 if scene_id:
                     active_scenes={x[0] for x in self.store.db.execute(
                         "SELECT DISTINCT s.scene_id FROM muse_jobs j JOIN shots s ON j.project_id=s.project_id AND j.shot_id=s.id WHERE j.project_id=? AND j.kind='video' AND LOWER(j.status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed')",(self.pid,))}
-                reason=admission(self.scene_pool,kind,self.scene_pool_admissions,scene_id,active_scenes)
+                reason=admission(self.scene_pool,kind,self.scene_pool_admissions+getattr(self,'master_qc_debit',0),scene_id,active_scenes)
                 if reason=='SCENE_VIDEO_ALREADY_ACTIVE':
                     # An unresolved job locks its scene, not the account pool.
                     # Existing reconciliation decides whether to wait or review.
@@ -286,7 +331,7 @@ class Engine:
         active=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed')")['n']
         if self.autonomous:
             active=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed') AND (provider_jobid!='' OR LOWER(status)='submitting')")['n']
-        if active>=self.capacity:
+        if active+len(getattr(self,'master_qc_futures',{}))>=self.capacity:
             known=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('started','queued','pending','running','processing','in_progress','completed','unknown') AND provider_jobid!=''")['n']
             return False,'Đang chờ suất Muse' if known else 'Job chưa rõ kết quả đang giữ suất Muse' 
         return True,''
@@ -381,6 +426,7 @@ class Engine:
         if self.autonomous:
             if time.monotonic()-self.pool_checked<5:return
             self.pool_checked=time.monotonic()
+            if hasattr(self,'master_qc_futures'):self.master_qc_debit=sum(not f.running() and not f.done() for f,_ in self.master_qc_futures.values())
             try:
                 if self.shared_muse_health is not None:
                     from .cp07_shared_muse_health import legacy_view
@@ -643,7 +689,7 @@ class Engine:
         if extra:prompt+='\nAdditional multi-view reference sheets are identity/layout guidance only. Render ONE clean cinematic frame (or the requested storyboard), not a copy of the reference grid.'
         from .film_skill_recipe import media_prompt_for_project
         task={'character':'MASTER_IMAGE','environment':'MASTER_IMAGE','storyboard':'STORYBOARD_IMAGE','keyframe':'KEYFRAME_IMAGE'}.get(s['owner_type'])
-        if task is not None:prompt=media_prompt_for_project(self.store,self.pid,prompt,task)
+        if task is not None:prompt=media_prompt_for_project(self.store,self.pid,prompt,task,target=s['slot_id'])
         self.submit(s['slot_id'],'image',prompt,[refs[x] for x in keys],spec['aspect_ratio'],inputs={k:a['asset_id'] for k,a in refs.items()})
     def _video(self,sh):
         refs=native.shot_assets(self.store,self.pid,sh)
@@ -681,7 +727,7 @@ class Engine:
         if sh['status']=='QC_FAIL' and sh['qc_note'].startswith('R8 kỹ thuật tự động'):
             prompt+='\nTECHNICAL RETRY: Match the full locked dialogue once, with clear foreground speech and natural pace. No missing words, no extra speech; preserve the reference images, intended action and requested clip duration.'
         from .film_skill_recipe import media_prompt_for_project
-        prompt=media_prompt_for_project(self.store,self.pid,prompt,'SHOT_VIDEO')
+        prompt=media_prompt_for_project(self.store,self.pid,prompt,'SHOT_VIDEO',target=sh['id'])
         self.submit(sh['id'],'video',prompt,refs,self.store.project(self.pid)['aspect'],sh['duration_sec'])
     def _qc(self,sh,refresh=False):
         if file_sha256(sh['media_path'])!=sh['media_hash']:raise ValueError('Video gốc bị thay đổi')
@@ -1024,6 +1070,7 @@ class Engine:
                 if not native_cand:need_review.append(name);continue
                 verdict=self.review_ufs_master(slot,native_cand)
                 if verdict=='USE':return 'WORK',[]
+                if verdict=='WAITING':waiting=True;continue
                 if verdict!='REPAIR':errors.append(name+' — Master QC chưa xác nhận');continue
             if (self.mode!='master' and not self.ufs_auto) or ((self.batch_regen or self.regen_owner) and not regen):continue
             if slot['slot_id'] in self.local_errors:errors.append(self.local_errors[slot['slot_id']]);continue
@@ -1056,6 +1103,7 @@ class Engine:
                     if p.owners[s['owner_id']]['status']!='APPROVED':continue
                     verdict=self.review_ufs_master(s,candidates)
                     if verdict=='USE':return 'WORK',[]
+                    if verdict=='WAITING':waiting=True;continue
                     if verdict!='REPAIR':errors.append(name+' — Master QC chưa xác nhận');continue
                 if p.owners[s['owner_id']]['status']!='APPROVED':
                     if not self.auto_draft:continue
@@ -1389,6 +1437,7 @@ class Engine:
     def run(self):
         try:return self._run()
         finally:
+            if getattr(self,'master_qc_executor',None):self.master_qc_executor.shutdown(wait=True,cancel_futures=False)
             if self.recovery_executor:self.recovery_executor.shutdown(wait=True,cancel_futures=True)
             if self.asr_worker:self.asr_worker.close()
             if self.executor:

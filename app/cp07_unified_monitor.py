@@ -62,10 +62,11 @@ def table_rows(projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stal
     names={p['id']:p['title'] for p in projects}
     scope=set(names) if all_projects else {pid} if pid in names else set()
     rows=[]
-    def add(project,kind,profile,status,jid,ai,source):
+    def add(project,kind,profile,status,jid,ai,source,meta=None):
         if (project not in scope and not (all_projects and source=='GPT_GATEWAY' and project not in names)) or (provider!='ALL' and provider!=ai):return
         title=names.get(project,project or '—')
-        rows.append((project,ai,source,(title,kind,profile,status,jid)))
+        from .cp07_monitor_time import timing
+        rows.append((project,ai,source,(title,kind,profile,status,jid),timing(meta or {})))
     # Filter using project ID, never a title that may be shared by two projects.
     seen=set()
     for j in gpt.get('jobs',[]):
@@ -74,18 +75,28 @@ def table_rows(projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stal
         seen.add(jid)
         r=job_rows(dict(gpt,jobs=[j]),projects)
         if r:
-            x=r[0];add(j.get('project'),x[1],x[2],('[CŨ] ' if gpt_stale else '')+x[3],x[4],'GPT','GPT_GATEWAY')
+            x=r[0];add(j.get('project'),x[1],x[2],('[CŨ] ' if gpt_stale else '')+x[3],x[4],'GPT','GPT_GATEWAY',j)
     for x in local.get('jobs',[]):
-        add(x['project'],x['kind'],x['profile'],('[CŨ] ' if local_stale else '')+x['status'],x['id'],x['provider'],'LOCAL_RECEIPT')
+        add(x['project'],x['kind'],x['profile'],('[CŨ] ' if local_stale else '')+x['status'],x['id'],x['provider'],'LOCAL_RECEIPT',x)
     for x in other:
-        add(x['project'],x['kind'],x['profile'],x['status'],x['id'],x['provider'],'LOCAL_MEDIA')
+        add(x['project'],x['kind'],x['profile'],x['status'],x['id'],x['provider'],'LOCAL_MEDIA',x)
     def order(item):
-        project,ai,source,r=item
+        project,ai,source,r,times=item
         state=str(r[3]).removeprefix('[CŨ] ').split(' · ',1)[0].upper()
-        if state in ('RUNNING','QUEUED','SUBMIT_PENDING','SEND_CLAIMED','WAITING_PROVIDER','SENT_CONFIRMED','PROCESSING','DOWNLOADING'):rank=0
+        if state in ('RUNNING','QUEUED','SUBMIT_PENDING','SEND_CLAIMED','WAITING_PROVIDER','SENT_CONFIRMED','PROCESSING','DOWNLOADING','STARTED','PENDING','IN_PROGRESS','SUBMITTING'):rank=0
         elif state in ('FAILED','UNKNOWN','REFUSED') or any(x in str(r[3]) for x in ('REFUSED','INTEGRITY_ERROR','RECEIPT_CONFLICT','INVALID_JSON','RESPONSE_REVIEW_REQUIRED')):rank=1
         else:rank=2
         return (project!=pid,rank)
     # Stable order; no fabricated times, no cross-layer deduplication.
     rows.sort(key=order)
-    return [r for _,_,_,r in rows]
+    return [r for _,_,_,r,_ in rows]
+
+def table_rows_with_times(*args):
+    # Preserve the existing public five-field contract for other consumers.
+    projects,pid,all_projects,provider,gpt,gpt_stale,local,local_stale,other=args
+    from .cp07_monitor_time import timing
+    meta={}
+    for row in gpt.get('jobs',[])+local.get('jobs',[])+other:
+        key=row.get('id')
+        if key:meta[key]=timing(row)
+    return [r+meta.get(r[4],('—','—','—')) for r in table_rows(*args)]

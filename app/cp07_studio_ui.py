@@ -70,7 +70,11 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         if previous is not None:
             from .cp07_mega05_fix02b import locked_gpt_selection
             from .gpt_gateway_link import EFFORTS
-            a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
+            try:a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
+            except RouteError:
+                from . import managed_common
+                panel.apply_managed_catalog(managed_common.status())
+                a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
         else:
             a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
             if not m:

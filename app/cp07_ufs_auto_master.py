@@ -125,6 +125,22 @@ def review_candidate(store,pid,slot,asset,muse,stop):
         if not attachment.exists():link.atomic(attachment,raw)
     attached_sha=attachment_digest(path,root,parents)
     if file_sha256(path)!=asset['sha256']:raise RouteError('UFS_MASTER_REVIEW_CHANGED')
+    from .cp07_ufs_setup import cache_path
+    from .cp07_studio_candidate import read_owner
+    prompt_record=root/'prompt_binding.json'
+    if prompt_record.exists():
+        old=link.load(prompt_record)
+        if (old.get('identity')!=identity or old.get('attachment_sha256')!=attached_sha or
+            digest({k:v for k,v in old.items() if k!='sha256'})!=old.get('sha256')):
+            raise RouteError('UFS_MASTER_REVIEW_PROMPT_CHANGED_NO_RESEND')
+        prompt=old['prompt']
+    elif cache_path(store.path.parent).is_file() and not any((root/'muse').glob('*.json')):
+        from .cp07_ufs_prompt_engine import source_media_prompt
+        prompt=source_media_prompt(store.path.parent,pid,read_owner(store.path.parent,pid),prompt,
+                                    'MASTER_REVIEW',('masters','qc','continuity'),review=True)
+        body={'identity':identity,'attachment_sha256':attached_sha,'prompt':prompt}
+        link.save(prompt_record,dict(body,sha256=digest(body)))
+    # Existing legacy job without a snapshot continues its exact original prompt.
     text,_=muse.run(str(attachment),prompt,'ANALYSIS',root/'muse')
     result=validate_report(parse_json(text),asset['sha256'])
     if file_sha256(path)!=asset['sha256'] or stop.is_set():raise RouteError('UFS_MASTER_REVIEW_CHANGED')

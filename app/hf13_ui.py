@@ -536,7 +536,7 @@ class Shell(QWidget):
         filters.addWidget(self.live_provider)
         self.live_tool_rows=QCheckBox('Hiện tiến trình kỹ thuật Tool');self.live_tool_rows.setChecked(False);filters.addWidget(self.live_tool_rows);filters.addStretch()
         split=QSplitter(Qt.Horizontal);split.setChildrenCollapsible(False);v.addWidget(split,1)
-        self.jobs=QTableWidget(0,5);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.jobs.horizontalHeader().setMinimumSectionSize(80);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.jobs=QTableWidget(0,8);self.jobs.setHorizontalHeaderLabels(['Dự án / Shot','Loại','Model / Profile','Trạng thái','Job ID','Tạo/Bắt đầu (ICT)','Kết thúc (ICT)','Cập nhật (ICT)']);self.jobs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);self.jobs.horizontalHeader().setMinimumSectionSize(80);self.jobs.setEditTriggers(QTableWidget.NoEditTriggers);self.jobs.setSelectionBehavior(QAbstractItemView.SelectRows);self.jobs.setSelectionMode(QAbstractItemView.SingleSelection)
         self.jobs.setColumnWidth(0,155);self.jobs.setColumnWidth(1,215);self.jobs.setColumnWidth(2,175);self.jobs.setColumnWidth(3,260);self.jobs.setColumnHidden(4,True);self.jobs.setWordWrap(True);split.addWidget(self.jobs)
         self.jobs.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.live_details=QTabWidget();self.live_research=ResearchPanel(st);self.live_reader=MonitorPane(st);self.live_details.addTab(self.live_research,'Nghiên cứu dự án');self.live_details.addTab(self.live_reader,'Chi tiết Job GPT');split.addWidget(self.live_details);self.live_details.setMinimumWidth(250);split.setStretchFactor(0,7);split.setStretchFactor(1,3);split.setSizes([900,400])
@@ -615,13 +615,15 @@ class Shell(QWidget):
     def select_live_job(self):
         row=self.jobs.currentRow();kind=self.jobs.item(row,1) if row>=0 else None;item=self.jobs.item(row,4) if row>=0 else None
         self.live_reader.set_job(item.text() if kind and item and kind.text().startswith('GPT ·') and not kind.text().startswith(('GPT · ROUTER ·','GPT · EXCHANGE ·')) else None)
-        if kind and item and kind.text().startswith('MUSE TEXT'):
+        if kind and item and kind.text().startswith(('MUSE MEDIA','image ·','video ·')):
+            self.live_details.setCurrentWidget(self.gateway_live)
+        elif kind and item and kind.text().startswith('MUSE TEXT'):
             self.muse_receipts.show_job(item.text());self.live_details.setCurrentWidget(self.muse_receipts)
         elif kind and any(kind.text().startswith(p+' · '+layer+' ·') for p in ('GPT','MUSE','CLAUDE','GEMINI','UNASSIGNED') for layer in ('ROUTER','EXCHANGE')):
             self.live_reader.set_job(None);self.live_details.setCurrentWidget(self.multi_ai)
     def open_selected_job(self):
         row=self.jobs.currentRow();kind=self.jobs.item(row,1) if row>=0 else None
-        if kind and (kind.text().startswith('MUSE TEXT') or any(kind.text().startswith(p+' · '+layer+' ·') for p in ('GPT','MUSE','CLAUDE','GEMINI','UNASSIGNED') for layer in ('ROUTER','EXCHANGE'))):
+        if kind and (kind.text().startswith(('MUSE TEXT','MUSE MEDIA','image ·','video ·')) or any(kind.text().startswith(p+' · '+layer+' ·') for p in ('GPT','MUSE','CLAUDE','GEMINI','UNASSIGNED') for layer in ('ROUTER','EXCHANGE'))):
             self.select_live_job();return
         self.open_selected_gpt()
     def open_selected_gpt(self):
@@ -677,7 +679,7 @@ class Shell(QWidget):
         if self.stack.currentIndex()==5:
             from .production_control import identity
             from .hf15_auto import receipt_rows
-            from .cp07_unified_monitor import local_snapshot,table_rows,account_label
+            from .cp07_unified_monitor import local_snapshot,table_rows_with_times,account_label
             all_projects=bool(self.live_scope.currentData());provider=self.live_provider.currentData()
             scope=tuple(sorted(x['id'] for x in projects if all_projects or x['id']==pid))
             profiles=st.muse_profile_rows()
@@ -701,15 +703,15 @@ class Shell(QWidget):
             for project in projects:
                 project_id=project['id']
                 if project_id not in scope:continue
-                extra=receipt_rows(home/'hf15'/project_id)+receipt_rows(home/'fix01j'/project_id)
+                extra=receipt_rows(home/'hf15'/project_id)+receipt_rows(home/'fix01j'/project_id)+receipt_rows(home/'hf16'/project_id/'ufs_master_review')
                 for x in extra[:100]:
                     other.append(dict(project=project_id,kind='MUSE MEDIA · '+x.get('mode','MEDIA'),
                         profile=account_label(mapped,x.get('account_id')),status=x['state']+' · '+x.get('stage',''),
-                        id=x['id'],provider='MUSE'))
+                        id=x['id'],provider='MUSE',**{k:x.get(k) for k in ('created_at','started_at','completed_at','finished_at','updated_at')}))
                 for j in st.store.jobs(project_id)[:50]:
                     other.append(dict(project=project_id,kind=j['kind']+' · '+j['shot_id'],
-                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='MUSE'))
-            rows=table_rows(projects,pid,all_projects,provider,self.gpt_jobs_poll.snapshot,self.gpt_jobs_poll.stale,
+                        profile=identity(st.store,j['id'])['profile_label'],status=j['status'],id=j['id'],provider='MUSE',created_at=j['created_at'],updated_at=j['updated_at']))
+            rows=table_rows_with_times(projects,pid,all_projects,provider,self.gpt_jobs_poll.snapshot,self.gpt_jobs_poll.stale,
                 data,self.unified_poll.stale,other)
             sig=(pid,tuple(rows))
             if sig!=self.monitor_signature:

@@ -708,7 +708,7 @@ def append_media_reference(prompt, owner, task):
     return prompt + '\n\nUFS RECIPE CRAFT GUIDANCE (advisory only; the approved shot, locked dialogue, duration, native asset IDs and supplied reference images take precedence):\n' + serialized
 
 
-def media_prompt_for_project(store, pid, prompt, task):
+def media_prompt_for_project(store, pid, prompt, task, *, target=None):
     from .cp07_studio_candidate import owner_path, read_owner
     from . import gpt_gateway_link as link
     home = store.path.parent
@@ -718,7 +718,29 @@ def media_prompt_for_project(store, pid, prompt, task):
     candidate = link.load(marker)
     if 'ufs_media_reference_version' not in candidate:
         return prompt
-    return append_media_reference(prompt, read_owner(home, pid), task)
+    owner=read_owner(home,pid)
+    from .cp07_ufs_setup import cache_path
+    if target is not None and cache_path(home).is_file():
+        from .hf16_legacy_recovery import evidence
+        jobs=store.many('SELECT * FROM muse_jobs WHERE project_id=? AND shot_id=? ORDER BY created_at,id',(pid,target))
+        unresolved=[j for j in jobs if j['status'].lower()!='downloaded']
+        if not unresolved:
+            from .cp07_ufs_prompt_engine import source_media_prompt
+            return source_media_prompt(home,pid,owner,prompt,task,MEDIA_STAGES[task])
+        # For an existing non-downloaded attempt use the exact same generation
+        # family. The existing input/hash guard still rejects any drift.
+        marked=[]
+        for job in unresolved:
+            receipt=home/'hf16'/pid/'muse_prompt_receipts'/(job['id']+'.json')
+            row=link.load(receipt) if receipt.is_file() else {}
+            text=row.get('prompt','')
+            if row.get('prompt_sha256')!=evidence(home,pid,job).get('prompt_sha256'):raise ValueError('MEDIA_PROMPT_RECEIPT_MISMATCH')
+            marked.append('UFS_MEDIA_SOURCE_V2' in text)
+        if all(marked):
+            from .cp07_ufs_prompt_engine import source_media_prompt
+            return source_media_prompt(home,pid,owner,prompt,task,MEDIA_STAGES[task])
+        if any(marked):raise ValueError('MIXED_MEDIA_PROMPT_HISTORY_NO_RESEND')
+    return append_media_reference(prompt, owner, task)
 
 
 # Review guidance is versioned separately to preserve the exact QC/editor

@@ -60,7 +60,27 @@ def sections(text):
         if len(part)>=45:
             part=part[:1800]
             yield a,a+len(part),part
-def select(source,recipe_id,stages,genre,*,budget=24000):
+def useful(part):
+    # Strictly omit document-routing boilerplate and incompatible legacy
+    # prescriptions rather than ask the model to resolve a contradiction.
+    t=' '.join(part.casefold().split())
+    if t.startswith(('load this file','owns:','---','name:','description:','metadata:')):return False
+    if re.search(r'\b(?:one|single|only one)\s+speaker\s+per\s+(?:clip|shot)\b',t):return False
+    if re.search(r'\b(?:mandatory|must|always|fixed|required)\b.{0,60}\b(?:dialogue percentage|speech quota|[0-9]+ seconds per (?:shot|clip))\b',t):return False
+    return len(words(t))>=10
+
+def complete_sections(doc):
+    for m in re.finditer(r'\S[\s\S]*?(?=\n\s*\n|\Z)',doc):
+        a,b=m.span();part=doc[a:b].rstrip()
+        if len(part)>2400:
+            # Choose complete list items or sentences, never a mid-word slice.
+            for match in re.finditer(r'[^\n]+(?:\n(?![-*] |\d+\. )[^\n]+)*',part):
+                value=match.group().rstrip()
+                if len(value)<=2400 and useful(value):
+                    start=a+match.start();yield start,start+len(value),value
+        elif useful(part):yield a,a+len(part),part
+
+def select(source,recipe_id,stages,genre,*,budget=24000,quality=False):
     recipe.require(type(budget) is int and 4000<=budget<=48000,'UFS_RETRIEVAL_BUDGET')
     topics=list(dict.fromkeys(n for s in stages for n in STAGE_TOPICS[s]))
     relevant=words(genre.get('retrieval_terms',''))
@@ -72,7 +92,7 @@ def select(source,recipe_id,stages,genre,*,budget=24000):
         if Path(path).name.casefold().startswith(('license','licence','sha256','notice')):continue
         doc=text_of(path,raw)
         inventory.append({'path':path,'sha256':recipe.sha(raw),'group':group})
-        for a,b,part in sections(doc):
+        for a,b,part in (complete_sections(doc) if quality else sections(doc)):
             terms=words(part);path_terms=words(path)
             row={'group':group,'path':path,'source_sha256':recipe.sha(raw),'extracted_text_sha256':recipe.sha(doc.encode()),
                  'start_char':a,'end_char':b,'text':part,'text_sha256':recipe.sha(part.encode()),
@@ -80,7 +100,7 @@ def select(source,recipe_id,stages,genre,*,budget=24000):
             for topic in (topics if group=='B' else (group,)):
                 key=words(TOPICS.get(topic,' '.join(stages)))
                 hits=len(key&terms)+2*len(key&path_terms)
-                if group=='B' and not hits:continue
+                if group=='B' and (not hits or (quality and not key&terms)):continue
                 score=hits*4+len(relevant&terms)
                 groups.setdefault(topic,[]).append((score,path,a,row))
     rows=[];seen=set();used=0
@@ -90,7 +110,7 @@ def select(source,recipe_id,stages,genre,*,budget=24000):
     for depth in range(3):
         for key in keys:
             for _,path,a,row in groups[key]:
-                ident=(path,a)
+                ident=row['text_sha256'] if quality else (path,a)
                 if ident in seen:continue
                 cost=len(recipe.strict_json.__name__)+len(row['text'].encode())+len(path.encode())+650
                 if used+cost>budget:continue
@@ -103,18 +123,18 @@ def select(source,recipe_id,stages,genre,*,budget=24000):
             'topic_coverage':{k:sum(x['topic']==k for x in rows) for k in keys},
             'budget_bytes':budget,'estimated_delivery_bytes':used,
             'limitations':'Selected passages only. Not verified creative application, upstream license, or full-document delivery.'}
-def from_bundle(raw,recipe_id,stages,genre,*,budget=24000):
+def from_bundle(raw,recipe_id,stages,genre,*,budget=24000,quality=False):
     report=recipe.audit_bundle(raw)['report']
     outer=recipe.archive(raw,('.md','.txt','.zip'))
     source=recipe.archive(outer[recipe.SOURCE],('.md','.txt','.json','.docx'))
-    output=select(source,recipe_id,stages,genre,budget=budget)
+    output=select(source,recipe_id,stages,genre,budget=budget,quality=quality)
     output['bundle_sha256']=report['bundle_sha256'];output['source_archive_sha256']=report['source_sha256']
     return output
-def load(home,plan,task,stages,context,pid):
+def load(home,plan,task,stages,context,pid,*,quality=False):
     from .cp07_ufs_setup import cache_path,scoped
     from .hf16_genres import profile
     p=scoped(cache_path(home));raw=recipe.read_pinned_bundle(p)
     genre=profile(context,home,pid)
-    out=from_bundle(raw,plan['recipe_id'],stages,genre,budget=36000 if task=='SCREENPLAY_PACKAGE' else 16000)
+    out=from_bundle(raw,plan['recipe_id'],stages,genre,budget=36000 if task=='SCREENPLAY_PACKAGE' else 16000,quality=quality)
     recipe.require(out['source_archive_sha256']==plan['source_archive_sha256'],'UFS_SOURCE_PLAN_MISMATCH')
     return genre,out

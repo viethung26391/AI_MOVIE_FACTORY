@@ -440,7 +440,7 @@ def receipt_rows(root):
             if f.stat().st_size>2000000:continue
             r=g.load(f)
             if r.get('id')!=f.stem or r.get('state') not in ('SUBMIT_PENDING','QUEUED','RUNNING','COMPLETED','FAILED','UNKNOWN'):continue
-            row={k:r[k] for k in ('id','input_sha256','mode','state','stage','account_id','error','updated_at','assistant_bubbles','json_links','audio_links','valid_json','stop_visible','correction_count','response_source','approval_domain','recovery_attempts') if k in r}
+            row={k:r[k] for k in ('id','input_sha256','mode','state','stage','account_id','error','created_at','started_at','finished_at','completed_at','updated_at','assistant_bubbles','json_links','audio_links','valid_json','stop_visible','correction_count','response_source','approval_domain','recovery_attempts') if k in r}
             # Restrict externally generated fields to safe token formats. Never export prompt, text, path or cookies.
             for k in ('mode','stage','account_id','error','response_source'):
                 if k in row and (not isinstance(row[k],str) or not re.fullmatch(r'[A-Za-z0-9_]{1,100}',row[k])):row.pop(k)
