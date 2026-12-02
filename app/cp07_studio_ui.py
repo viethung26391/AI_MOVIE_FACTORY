@@ -68,7 +68,7 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
             a,m,e=locked_gpt_selection(previous,panel.accounts,EFFORTS)
         else:
             a=panel.account.currentData();m=panel.model.currentData();e=panel.effort.currentText()
-            if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL')
+            if not a or not m:raise RouteError('CP07_CHOOSE_GPT_ACCOUNT_MODEL · Kiểm tra / nạp tài khoản GPT và chọn đúng model; không tự đổi model.')
         t=GPTTransport(panel.client(),a,m,e,pid,root/'gpt')
         add('GPT',t,{'account':a,'model':m,'effort':e},lambda t=t:gpt_ready(t))
     if not legacy:

@@ -695,7 +695,7 @@ class Studio(QMainWindow):
         self.progress_table=table(['Công việc','Đối tượng','Muse','Bước đang làm','Trạng thái','%','Đã xử lý','Cập nhật']);self.progress_table.setMinimumHeight(90);lv.addWidget(self.progress_table,1)
         vertical.addWidget(log);vertical.setStretchFactor(0,2);vertical.setStretchFactor(1,2)
         split.addWidget(right);split.setStretchFactor(0,2);split.setStretchFactor(1,3);split.setSizes([480,720]);self.tabs.addTab(main,'01. DỰ ÁN')
-    def create_project(self):
+    def create_project(self,*,skill_first=None):
         idea=self.project_idea.toPlainText().strip()
         if not idea:raise ValueError('Nhập ý tưởng phim trước')
         from .hf16_fix01l_input import project_input
@@ -705,7 +705,8 @@ class Studio(QMainWindow):
         title=self.project_title.text().strip() or 'Phim mới '+uuid.uuid4().hex[:6].upper()
         if self.director_options.isChecked():
             idea+='\n\nĐỊNH HƯỚNG ĐẠO DIỄN: '+self.director_emotion.currentText()+'; kết thúc: '+self.director_ending.currentText()+'; sáng tạo: '+self.director_freedom.currentText()+'; '+self.director_extra.toPlainText().strip()
-        prepared=self.ufs_first.prepare(self.store.path.parent) if not self.legacy_workspace else None
+        first=skill_first if skill_first is not None else self.ufs_first
+        prepared=first.prepare(self.store.path.parent) if not self.legacy_workspace else None
         from .cp07_ufs_batch import count
         if prepared is not None and count(prepared['recipe_inputs'])>1:
             rows=self.ufs_first.batch_rows(prepared,title,idea,self.project_ep.value())
@@ -715,7 +716,7 @@ class Studio(QMainWindow):
                 dialogue_mode=self.dialogue_mode.currentData(),buffer_percent=100/3 if self.hf12_buffer.value()==33 else self.hf12_buffer.value())
             self.refresh_projects(select=batch['members'][0]['project_id'])
             self.info('Đã tạo lô '+batch['batch_id']+' · '+str(len(batch['members']))+' bộ / '+str(batch['total_episodes'])+' tập. Chưa gửi AI.')
-            return
+            return batch['members'][0]['project_id']
         pid=self.store.create_project(title,idea,self.project_mode.currentText(),
               self.project_style.currentText().strip(),self.project_lang.currentData(),self.project_sub.currentData(),self.project_aspect.currentText(),
               self.project_ep.value(),self.project_dur.value(),**({'ufs_setup':prepared} if prepared is not None else {}))
@@ -728,6 +729,7 @@ class Studio(QMainWindow):
                 configure_j(self.store.path.parent,pid,{'enabled':True,'shot_expansion':True})
         self.refresh_projects(select=pid)
         self.info('Đã tạo dự án '+pid)
+        return pid
     def r7_change_policy(self):
         pid=self.require_pid();pol=dialogue_r7.policy(self.store,pid);modes=list(dialogue_r7.MODES)
         dlg=QDialog(self);dlg.setWindowTitle('Chính sách thoại cho REQUEST mới');form=QFormLayout(dlg)

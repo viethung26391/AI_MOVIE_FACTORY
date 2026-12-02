@@ -55,6 +55,23 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
     ctx['facts']=pack['facts']
     instruction=AUTHORITY+'\n'+legacy.DRAFT_CONTRACT
     draft_ctx=ctx
+    # Version only a new ordinary UFS draft. Existing dispatch claims must
+    # replay the original exact context and instruction (including old Skill).
+    if recipe_author is not None and not serial_author and getattr(client,'draft_context_version',None) is None and getattr(client,'creative_output_version',None) is None:
+        prompt_marker=Path(folder)/'ufs_author_prompt_v2.json'
+        draft_claim=Path(folder)/(base_id+'_DRAFT.dispatch.json')
+        binding={'schema':'UFS_AUTHOR_PROMPT_V2','recipe_plan_sha256':recipe_author['recipe_plan_sha256']}
+        if prompt_marker.is_symlink():raise RouteError('UFS_AUTHOR_PROMPT_LINK')
+        if prompt_marker.exists() or (not draft_claim.exists() and not (client.core.root/(base_id+'_DRAFT.json')).exists()):
+            if prompt_marker.exists():
+                if link.load(prompt_marker)!=binding:raise RouteError('UFS_AUTHOR_PROMPT_CHANGED_NO_RESEND')
+            else:link.save(prompt_marker,binding)
+            instruction+='\nUNIFIED FILM SKILL PRO: Apply the selected UFS author reference as the primary creative method for this task. Legacy craft examples are advisory only; retain all approved locks, safety and native technical contracts. Return script and continuity as nonempty strings; structured planning may be encoded as JSON inside those strings. Every overview field is a nonempty string; priority is a JSON boolean. Preserve all creative details.'
+            draft_ctx=dict(ctx,request_documents=dict(ctx['request_documents']))
+            # The transport adds its task-specific rule/craft capsule once.
+            # Avoid a second embedded copy on this new request only.
+            for n in ('context/hf16_rule_bundle.json','context/hf16_skill_capsule.json'):
+                draft_ctx['request_documents'].pop(n,None)
     if not serial_author and getattr(client,'draft_context_version',None) is not None:
         from .cp07_screenplay_context import compact,VERSION
         if client.draft_context_version!=VERSION or client.policy['mode']!='MUSE ONLY':
@@ -78,7 +95,11 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
         draft,draft_provider,source_mapping=creative_draft(client,folder,base_id,raw,ctx,notify)
     else:
         draft,draft_provider=dispatch_stage(client,folder,base_id,'DRAFT','SCREENPLAY',draft_ctx,instruction)
-    draft=legacy.validate_draft(draft)
+    if recipe_author is not None:
+        from .cp07_ufs_draft_normalize import prepare
+        # Router has already verified the original completed receipt. Preserve it.
+        draft=prepare(folder,draft)
+    else:draft=legacy.validate_draft(draft)
     if serial_proof is not None and mode=='FAST':
         return {'mode':mode,'status':'AUTHORED_DRAFT_ONLY','pipeline':'CP07_UNIFIED_SPECIALIST_V1','draft_provider':draft_provider,
                 'gpt_draft':draft,'muse_proposal':[],'serial_draft':serial_proof,'final_authority':AUTHORITY}

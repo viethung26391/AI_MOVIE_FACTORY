@@ -56,7 +56,12 @@ def collect(home,pid,add,missing,*,client_factory=local_getter):
                     or cp.get('project_id')!=pid or cp.get('request_id')!=owner['request_id']):
                     raise ValueError('CANDIDATE_IDENTITY')
                 add('cp07/candidate.json',fields(owner,'project_id request_id sha256 policy studio_intelligence native_output_version creative_output_version draft_context_version'))
-                add('cp07/checkpoint.json',fields(cp,'project_id request_id base_revision state terminal_refusal request_sha256 result_sha256 evidence_sha256 creative_provider routing'))
+                add('cp07/checkpoint.json',fields(cp,'project_id request_id base_revision state terminal_refusal request_sha256 result_sha256 evidence_sha256 creative_provider routing validation_error'))
+                failure=owner_path(home,pid).parent/'last_authoring_failure.json'
+                if failure.is_file() and not failure.is_symlink() and failure.stat().st_size<=4096:
+                    record=link.load(failure);body={k:v for k,v in record.items() if k!='sha256'}
+                    if body.get('project_id')==pid and body.get('schema')=='CP07_AUTHORING_FAILURE_V1' and record.get('sha256')==digest(body):
+                        add('cp07/last_authoring_failure.json',record)
                 folder=base/'prepared_screenplay_pilot'/require_id(owner['request_id'])
                 raw=read(folder/'REQUEST.zip',4*1024*1024)
                 m=link.inspect(raw,'REQUEST')

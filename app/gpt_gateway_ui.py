@@ -85,6 +85,12 @@ class GatewayPanel(QWidget):
         def fail(err):
             if self.st.r8 and self.st.r8.auto_state(pid).get('phase')=='ufs_authoring':self.st.r8.set_auto(pid,'hold')
             self.inflight=False;self.status.setText(str(err)+' — Không tự gửi lại.');self.last_error.setText('Lỗi gần nhất: '+str(err));self.active=None;self.auto=None
+            from .progress import clean_progress_detail
+            from .cp07_studio_candidate import owner_path
+            if owner_path(self.home,pid).is_file():
+                from .cp07_unified_router import digest
+                body={'schema':'CP07_AUTHORING_FAILURE_V1','project_id':pid,'stage':label,'error_type':type(err).__name__,'detail':clean_progress_detail(err)[:800]}
+                link.save(owner_path(self.home,pid).parent/'last_authoring_failure.json',dict(body,sha256=digest(body)))
         try:self.st.tracked_worker('GPT2API',label,pid,fn,ok,fail=fail)
         except Exception:self.inflight=False;raise
     def catalog(self):
@@ -136,7 +142,9 @@ class GatewayPanel(QWidget):
         from PySide6.QtWidgets import QInputDialog
         from .hf16_ai_router import MODES,policy,set_policy
         self.ready();pid=self.st.require_pid()
-        from .cp07_studio_candidate import assert_legacy_allowed
+        from .cp07_studio_candidate import assert_legacy_allowed,owner_path,ufs_owned
+        if owner_path(self.home,pid).exists():return self.bind_cp07()
+        if ufs_owned(self.home,pid):return self.send_cp07()
         assert_legacy_allowed(self.home,pid)
         mode,ok=QInputDialog.getItem(self,'AI dự án','Chọn nhà cung cấp AI cho '+pid,list(MODES),MODES.index(policy(self.home,pid)),False)
         if ok:set_policy(self.home,pid,mode);self.status.setText('AI dự án: '+mode)
@@ -147,8 +155,11 @@ class GatewayPanel(QWidget):
         from .cp07_studio_ui import launch
         return launch(self,resume=resume)
     def send(self,recover=False):
-        from .cp07_studio_candidate import assert_legacy_allowed
-        assert_legacy_allowed(self.home,self.st.require_pid())
+        from .cp07_studio_candidate import assert_legacy_allowed,ufs_owned,owner_path
+        pid=self.st.require_pid()
+        if owner_path(self.home,pid).exists():return self.resume()
+        if ufs_owned(self.home,pid):return self.send_cp07()
+        assert_legacy_allowed(self.home,pid)
         from .hf16_ai_router import policy
         if policy(self.home,self.st.require_pid())=='MUSE ONLY':
             if recover:raise ValueError('Dùng Theo dõi / nhận lại Job Muse để phục hồi')

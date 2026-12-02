@@ -115,3 +115,37 @@ def test_missing_native_scene_only_defers_independent_scene_not_final_package(tm
     assert progress['state']=='INCOMPLETE' and progress['completed_scene_ids']==['S02']
     assert progress['deferred'][0]['scene_id']==failed and not progress['final_package_authorized']
     assert not db.proposals(pid)
+
+
+def test_ufs_normalization_lossless_and_idempotent(tmp_path):
+    import json
+    from app.cp07_ufs_draft_normalize import prepare
+    from app.cp07_unified_router import digest
+    draft=copy.deepcopy(DRAFT)
+    for i in range(4):
+        row=copy.deepcopy(draft['scenes'][0])
+        row.update(id='SC%03d'%i,script={'story':'Ốc','timeline_s':[0,11],'shots':[{'id':'SH1','dialogue':[],'duration':5.5}]},continuity={'entrance':'a','exit':'b','references':['PROP']})
+        if i==0:draft['scenes']=[]
+        draft['scenes'].append(row)
+    before=digest(draft)
+    got=prepare(tmp_path,draft)
+    assert digest(draft)==before
+    assert len(got['scenes'])==4
+    for raw,row in zip(draft['scenes'],got['scenes']):
+        assert json.loads(row['script'])==raw['script']
+        assert json.loads(row['continuity'])==raw['continuity']
+        assert row['id']==raw['id'] and row['priority']==raw['priority']
+    assert prepare(tmp_path,draft)==got
+    report=link.load(tmp_path/'ufs_draft_normalization.json')
+    assert report['raw_sha256']==before and report['normalized_sha256']==digest(got)
+    assert len(report['converted_fields'])==8
+    draft['scenes'][0]['script']['story']='changed'
+    with pytest.raises(RouteError,match='CHANGED_NO_RESEND'):prepare(tmp_path,draft)
+
+@pytest.mark.parametrize('bad',[None,False,3,{},[],''])
+def test_ufs_normalization_rejects_invalid_scene(tmp_path,bad):
+    from app.cp07_ufs_draft_normalize import prepare
+    draft=copy.deepcopy(DRAFT)
+    draft['scenes'][0]['script']=bad
+    with pytest.raises(ValueError,match='Cinema draft scene invalid'):prepare(tmp_path,draft)
+    assert not (tmp_path/'ufs_draft_normalization.json').exists()

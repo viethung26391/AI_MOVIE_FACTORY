@@ -452,6 +452,9 @@ class Creative(QWidget):
     """Separate new-project form. Submit through existing validated create_project."""
     def __init__(self,st,go):
         super().__init__();self.st=st;self.go=go;root=QVBoxLayout(self);scroll,v=scroll_page();root.addWidget(scroll);heading(v,'Creative Studio','01 / NEW MOVIE  ·  Chỉ cần ý tưởng, định dạng và thời lượng')
+        from .cp07_ufs_setup_ui import SkillFirst
+        self.skill_first=SkillFirst(self,home=st.store.path.parent,store=st.store)
+        skill=panel(v,'00  Chọn Skill trước khi nhập ý tưởng');skill.addWidget(self.skill_first)
         h=QHBoxLayout();v.addLayout(h);a=panel(h,'01  Câu chuyện');self.name=QLineEdit();self.name.setPlaceholderText('Tên phim (có thể để trống)');a.addWidget(self.name);self.idea=QPlainTextEdit();self.idea.setMinimumHeight(170);self.idea.setPlaceholderText('Kể câu chuyện bằng tiếng Việt...');a.addWidget(self.idea);self.extra=QPlainTextEdit();self.extra.setMaximumHeight(90);self.extra.setPlaceholderText('Yêu cầu sáng tạo bổ sung (tùy chọn)');a.addWidget(self.extra);a.addStretch()
         b=panel(h,'02  Phong cách & định dạng');g=QGridLayout();b.addLayout(g);self.fields={}
         for i,(text,attr) in enumerate([('Phong cách','project_style'),('Chế độ','project_mode'),('Khung hình','project_aspect'),('Ngôn ngữ thoại','project_lang'),('Phụ đề','project_sub'),('Lời thoại','dialogue_mode')]):
@@ -469,12 +472,16 @@ class Creative(QWidget):
             self.genre_hint.setText('Đề xuất Skill: '+p['label']+' · '+', '.join(PROFILES[k][0] for k in p['secondary'])+'\n'+', '.join(x.split('/')[-1] for x in p['preferred_sources'][:5])+'\nChỉ là ưu tiên; Tool chọn tài liệu theo từng nhiệm vụ, GPT quyết định sáng tạo.')
         self.genre.currentIndexChanged.connect(genre_hint);self.idea.textChanged.connect(genre_hint);self.fields['project_style'].currentTextChanged.connect(genre_hint);self.fields['project_mode'].currentTextChanged.connect(genre_hint);genre_hint()
         b.addWidget(label('Thể loại độc lập với phong cách và định dạng; Tự động không cần thao tác thêm.','hf13Muted'))
-        h=QHBoxLayout();v.addLayout(h);a=panel(h,'03  Thời lượng');g=QGridLayout();a.addLayout(g);self.seconds=QSpinBox();self.seconds.setRange(10,20000);self.seconds.setValue(30);self.seconds.setSuffix(' s/tập');self.episodes=QSpinBox();self.episodes.setRange(1,1000);self.episodes.setValue(1);self.reserve=QSpinBox();self.reserve.setRange(0,100);self.reserve.setValue(100);self.reserve.setSuffix(' %');
-        for i,(s,w) in enumerate([('Thành phẩm',self.seconds),('Số tập',self.episodes),('Dự phòng (100 = gấp đôi Shot)',self.reserve)]):g.addWidget(label(s),i,0);g.addWidget(w,i,1)
-        b=panel(h,'KẾ HOẠCH QUAY DỰ KIẾN');self.summary=label('','hf13Title');b.addWidget(self.summary);self.bar=QProgressBar();b.addWidget(self.bar);b.addWidget(label('100%: gấp đôi Shot 10s, thành phẩm 100–200%; chỉ giữ khoảng lặng có chủ đích, không kéo chậm.','hf13Muted'))
+        h=QHBoxLayout();v.addLayout(h);a=panel(h,'03  Thời lượng');g=QGridLayout();a.addLayout(g);self.seconds=QSpinBox();self.seconds.setRange(10,20000);self.seconds.setValue(30);self.seconds.setSuffix(' s/tập');self.episodes=QSpinBox();self.episodes.setRange(1,1000);self.episodes.setValue(1);self.reserve=QSpinBox();self.reserve.setRange(0,100);self.reserve.setValue(33);self.reserve.setSuffix(' %');
+        for i,(s,w) in enumerate([('Thành phẩm',self.seconds),('Số tập',self.episodes),('Dự phòng — chỉ luồng cũ',self.reserve)]):g.addWidget(label(s),i,0);g.addWidget(w,i,1)
+        b=panel(h,'KẾ HOẠCH QUAY DỰ KIẾN');self.summary=label('','hf13Title');b.addWidget(self.summary);self.bar=QProgressBar();b.addWidget(self.bar);b.addWidget(label('Skill UFS: AI tự quyết định thời lượng nguồn. Dự phòng chỉ áp dụng luồng cũ.','hf13Muted'))
         for w in (self.seconds,self.episodes,self.reserve):w.valueChanged.connect(self.update_plan)
-        self.update_plan();v.addWidget(label('GPT: English-first, text-only hiện tại. Muse: tạo media; phân tích MP4/nhạc độc lập chưa nghiệm thu.','hf13Muted'));h=QHBoxLayout();v.addLayout(h);button(h,'Cấu hình Classic / nâng cao',lambda:go(0));button(h,'Tạo dự án và mở Kịch bản GPT',self.create,True);v.addStretch()
+        self.skill_first.recipe.currentIndexChanged.connect(self.update_plan)
+        self.update_plan();v.addWidget(label('Tool điều phối AI; kết quả phải qua Validator và QC.','hf13Muted'));h=QHBoxLayout();v.addLayout(h);button(h,'Cấu hình Classic / nâng cao',lambda:go(0));button(h,'Tạo dự án và mở thiết lập sản xuất',self.create,True);v.addStretch()
     def update_plan(self,*_):
+        if self.skill_first.recipe.currentData() is not None:
+            self.reserve.setEnabled(False);self.summary.setText(f'Mục tiêu {self.seconds.value()}s · AI quyết định nguồn');self.bar.setRange(0,1);self.bar.setValue(0);self.bar.setFormat('AUTO SMART · chưa lập kế hoạch quay');return
+        self.reserve.setEnabled(True)
         p=d.duration_plan(self.seconds.value(),100/3 if self.reserve.value()==33 else self.reserve.value());
         if self.reserve.value()==100:
             import math
@@ -491,7 +498,11 @@ class Creative(QWidget):
                 src=getattr(st,attr)
                 if src.isEditable():src.setCurrentText(cb.currentText())
                 else:src.setCurrentIndex(cb.currentIndex())
-            st.project_dur.setValue(self.seconds.value());st.project_ep.setValue(self.episodes.value());st.hf12_buffer.setValue(self.reserve.value());st.create_project();self.go(0);st.tabs.widget(0).setCurrentIndex(1)
+            st.project_dur.setValue(self.seconds.value());st.project_ep.setValue(self.episodes.value());st.hf12_buffer.setValue(33 if self.skill_first.recipe.currentData() is not None else self.reserve.value())
+            pid=st.create_project(skill_first=self.skill_first)
+            if not pid:return
+            self.go(0);st.tabs.widget(0).setCurrentIndex(1)
+            if self.skill_first.recipe.currentData() is not None:st.gpt_panel.send_cp07()
         self.st.safe(act)
 
 class Shell(QWidget):
