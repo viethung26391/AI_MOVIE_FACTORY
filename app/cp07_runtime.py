@@ -63,7 +63,10 @@ class RuntimeEndpoints:
                             if type(value) is not bool:raise RouteError('INVALID_READINESS_RESULT')
                             return value and health.ready('text')
                         ready=observed_ready
-                self.endpoints[provider]=gateway_endpoint(provider,cid,t,ready=ready)
+                # The gateway retains actual leases. Only verified Muse clients
+                # with a shared health reader get independent worker sessions.
+                limit=10 if provider=='MUSE' and shared_muse_health and callable(getattr(t.client,'fork',None)) else 1
+                self.endpoints[provider]=gateway_endpoint(provider,cid,t,ready=ready,parallel_limit=limit)
             else:
                 if not isinstance(t,ClaudeTextAdapter if provider=='CLAUDE' else GeminiTextAdapter) or t.project_id!=pid or t.ledger.root.resolve()!=self.home/'ai_exchanges'/pid:
                     raise RouteError('RUNTIME_DIRECT_PROJECT_MISMATCH')
@@ -167,10 +170,16 @@ class RuntimeEndpoints:
             endpoints['MUSE']=adapter(self.muse_transport.client,self.home,self.pid).endpoint(old.connection_id,old.model_id,old.ready)
             version=VERSION
         from .cp07_creative_workflow import VERSION as CREATIVE_VERSION
-        return PreparedScreenplayEndpoint(self.home,self.pid,endpoints,**self.policy,
+        result=PreparedScreenplayEndpoint(self.home,self.pid,endpoints,**self.policy,
                  acquire_research=acquire_research,auto_fact_repair=auto_fact_repair,research_get=research_get,
                  draft_context_version=draft_context_version,native_output_version=version,
                  creative_output_version=CREATIVE_VERSION if self.creative_markdown else None)
+        if self.muse_health is not None and not self.native_screenplay:
+            def capacity():
+                view=self.muse_health.refresh()['observation']
+                return 0 if view is None else view['free']['text']
+            result.muse_parallel_capacity=capacity
+        return result
     def direction(self,*,series=None):
         from .cp07_direction_bridge import DirectionEndpointRouter
         return DirectionEndpointRouter(self.home,self.pid,self.endpoints,series=series,**self.args())

@@ -34,6 +34,17 @@ def dispatch_stage(client,folder,base_id,stage,task,context,instruction,*,muse_o
     return result,link.load(receipt)['provider']
 
 
+def advisory_workers(client,count,recipe_author):
+    """Admit only independent advisory work using observed free Muse capacity."""
+    if recipe_author is None or count<2:return 1
+    endpoint=client.core.endpoints.get('MUSE')
+    observe=getattr(client,'muse_parallel_capacity',None)
+    if endpoint is None or endpoint.parallel_limit<2 or not callable(observe):return 1
+    free=observe()
+    if type(free) is not int or free<1:return 1
+    return min(10,count,free,endpoint.parallel_limit)
+
+
 def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
     mode=client.policy['creativity']
     if mode=='FAST' and not serial_author:
@@ -114,8 +125,7 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
     from .cp07_studio_candidate import owner_path,read_owner
     auto_advisory=bool(recipe_author is not None and client.policy['mode']=='GPT + MUSE' and owner_path(client.home,client.pid).is_file() and auto_enabled(read_owner(client.home,client.pid)))
     progress_file=Path(folder)/'scene_advisory_progress.json'
-    for sc in scenes:
-        notify('Muse · làm giàu Scene '+sc['id'])
+    def consult(sc):
         scene_context={'project':project,'user_note':ctx.get('user_note',''),'story':draft['overview']['story'],
                        'scene':sc,'facts':pack['facts']}
         if recipe_author is not None:
@@ -125,11 +135,9 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
         stage='SC_'+digest(sc['id'])[:32]
         recovered=recovered_advice(client.core.root,folder,base_id+'_'+stage,sc['id'])
         if recovered is not None:
-            notify('Scene '+sc['id']+' · USER_SUPPLIED_ADVICE · original Muse receipt UNKNOWN; no resend')
-            rows.append({'scene_id':sc['id'],'provider':'USER_SUPPLIED','advice':recovered['advice'],
+            return 'ADVICE',{'scene_id':sc['id'],'provider':'USER_SUPPLIED','advice':recovered['advice'],
                          'note':'User-provided advisory text, not a verified Gateway result. Original Muse job remains UNKNOWN.',
-                         'recovery_sha256':recovered['sha256']})
-            continue
+                         'recovery_sha256':recovered['sha256']}
         prompt='Enrich the existing draft scene. Preserve story, facts, identities and continuity; suggestions only, no independent screenplay.\n'+legacy.ADVICE
         omission=Path(folder)/(base_id+'_'+stage+'.advisory_note.json')
         if omission.exists():
@@ -137,7 +145,7 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
             note=link.load(omission);body={k:v for k,v in note.items() if k!='sha256'}
             route=link.load(client.core.root/(base_id+'_'+stage+'.json'))
             if omission.is_symlink() or note.get('sha256')!=digest(body) or body.get('scene_id')!=sc['id'] or body.get('draft_sha256')!=digest(draft) or body.get('route_sha256')!=digest(route) or route.get('state')!='UNKNOWN':raise RouteError('ADVISORY_NOTE_CHANGED_NO_RESEND')
-            omitted.append(note);continue
+            return 'NOTE',note
         try:
             advice,provider=dispatch_stage(client,folder,base_id,stage,
                                            'SCENE_CONSULTATION',scene_context,prompt,muse_only=True)
@@ -146,25 +154,33 @@ def collaborate(client,folder,base_id,raw,pack,notify,*,serial_author=False):
             route=link.load(client.core.root/(base_id+'_'+stage+'.json'))
             if route.get('state')!='UNKNOWN' or route.get('provider')!='MUSE' or 'pending_result_sha256' in route:raise
             body={'schema':'UFS_ADVISORY_NOTE_V1','scene_id':sc['id'],'draft_sha256':digest(draft),'route_sha256':digest(route),'job_id':ex.job_id,'prompt_sha256':ex.prompt_sha256,'account_id':ex.account_id,'state':'UNKNOWN_NO_RESEND','note':'Muse advice unavailable after response receive error. Final GPT specialist must independently evaluate this scene using the existing draft and locks. No Muse result or approval claimed.'}
-            note=dict(body,sha256=digest(body));link.save(omission,note);omitted.append(note)
-            notify('Scene '+sc['id']+' · NOTE: Muse UNKNOWN; không gửi lại, GPT tự đánh giá khi hoàn thiện.')
-            continue
+            note=dict(body,sha256=digest(body));link.save(omission,note)
+            return 'NOTE',note
         except RouteError as ex:
             from .cp07_scene_advice_recovery import deferred_missing_artifact
             observation=deferred_missing_artifact(client.core,folder,base_id+'_'+stage,sc['id'],
                                                   scene_context,prompt,ex)
             if observation is None:raise
-            deferred.append(observation)
-            # Persist only structural progress. The original task receipts are
-            # authoritative and remain UNKNOWN; no substitute advice.
+            return 'DEFERRED',observation
+        return 'ADVICE',{'scene_id':sc['id'],'provider':provider,'advice':legacy.validate_advice(advice)}
+    # Reuse the existing bounded scheduler; workers have distinct HTTP sessions
+    # and per-scene claims. The main worker alone projects results in story order.
+    from .cp07_series_advice import ordered_batches
+    workers=advisory_workers(client,len(scenes),recipe_author)
+    notify('Muse · tham vấn '+str(len(scenes))+' Scene · tối đa '+str(workers)+' song song theo health')
+    for kind,value in ordered_batches(scenes,workers,consult):
+        if kind=='ADVICE':
+            rows.append(value);notify('Muse · nhận tham vấn '+value['scene_id'])
+        elif kind=='NOTE':
+            omitted.append(value);notify('Scene '+value['scene_id']+' · NOTE: Muse UNKNOWN; không gửi lại, GPT tự đánh giá khi hoàn thiện.')
+        else:
+            deferred.append(value)
             link.save(progress_file,{'schema':'CP07_SCENE_ADVISORY_PROGRESS_V1',
                  'draft_sha256':digest(draft),'state':'INCOMPLETE',
                  'required_scene_ids':[v['id'] for v in scenes],
                  'completed_scene_ids':[v['scene_id'] for v in rows],
                  'deferred':deferred,'final_package_authorized':False})
-            notify('Scene '+sc['id']+' · UNKNOWN, không gửi lại; tiếp tục Scene độc lập.')
-            continue
-        rows.append({'scene_id':sc['id'],'provider':provider,'advice':legacy.validate_advice(advice)})
+            notify('Scene '+value['scene_id']+' · UNKNOWN, không gửi lại; tiếp tục Scene độc lập.')
     if deferred or progress_file.exists():
         link.save(progress_file,{'schema':'CP07_SCENE_ADVISORY_PROGRESS_V1',
              'draft_sha256':digest(draft),'state':'INCOMPLETE' if deferred else 'ALL_ADVICE_RECEIVED',

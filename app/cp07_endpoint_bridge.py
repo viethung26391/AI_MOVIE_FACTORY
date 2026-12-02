@@ -9,7 +9,7 @@ from .ai_provider_adapters import ClaudeTextAdapter, GeminiTextAdapter
 from . import cp07_credit_guard as credit
 
 
-def gateway_endpoint(provider, connection_id, transport, *, ready):
+def gateway_endpoint(provider, connection_id, transport, *, ready, parallel_limit=1):
     """Preserve GPTTransport/MuseText's exact task/context/instruction contract."""
     if provider not in ('GPT', 'MUSE') or not callable(getattr(transport, 'run', None)):
         raise RouteError('INVALID_GATEWAY_ENDPOINT')
@@ -19,9 +19,28 @@ def gateway_endpoint(provider, connection_id, transport, *, ready):
     from .hf16_ai_router import Router,MuseText
     if isinstance(transport, Router):
         raise RouteError('NESTED_ROUTER_FORBIDDEN')
+    if type(parallel_limit) is not int or not 1<=parallel_limit<=10:raise RouteError('GATEWAY_PARALLEL_LIMIT')
+    muse=provider=='MUSE' and isinstance(transport,MuseText)
+    if parallel_limit>1:
+        if not muse or not callable(getattr(transport.client,'fork',None)):raise RouteError('MUSE_PARALLEL_SESSION_REQUIRED')
+        from threading import Lock
+        ready_lock=Lock()
+        def observed_ready():
+            with ready_lock:return ready()
+        def with_fork(method,*args):
+            client=transport.client.fork()
+            if client is transport.client:raise RouteError('MUSE_PARALLEL_SESSION_REQUIRED')
+            try:
+                worker=MuseText(client,transport.home,transport.pid,transport.folder)
+                return getattr(worker,method)(*args)
+            finally:client.session.close()
+        return TextEndpoint(provider,connection_id,transport.model,observed_ready,
+                            lambda *a:with_fork('run',*a),parallel_limit=parallel_limit,
+                            reconcile_refusal=lambda *a:with_fork('reconcile_refusal',*a),
+                            recover_with_id=lambda *a:with_fork('recover_consultation',*a))
     return TextEndpoint(provider, connection_id, transport.model, ready, transport.run,
-                        reconcile_refusal=transport.reconcile_refusal if provider=='MUSE' and isinstance(transport,MuseText) else None,
-                        recover_with_id=transport.recover_consultation if provider=='MUSE' and isinstance(transport,MuseText) else None)
+                        reconcile_refusal=transport.reconcile_refusal if muse else None,
+                        recover_with_id=transport.recover_consultation if muse else None)
 
 
 def direct_endpoint(adapter, connection_id, *, ready, envelope=None):

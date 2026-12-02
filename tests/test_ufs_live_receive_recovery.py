@@ -79,3 +79,33 @@ def test_live_profile_bridge_read_only_and_scope(tmp_path,monkeypatch):
     assert db.read_bytes()==before and not Store.path.exists()
     monkeypatch.setenv('HUNGPV_EXPECTED_TEST_HOME',str(active))
     with pytest.raises(ValueError,match='TEST_PROFILE_HOME_MISMATCH'):rows(Store())
+
+
+@pytest.mark.parametrize('free,count,limit,recipe,want',[(4,4,10,True,4),(10,20,10,True,10),(2,20,1,True,1),(0,4,10,True,1),(10,4,10,False,1)])
+def test_advisory_workers_bound(free,count,limit,recipe,want):
+    from types import SimpleNamespace
+    from app.cp07_screenplay_collaboration import advisory_workers
+    c=SimpleNamespace(core=SimpleNamespace(endpoints={'MUSE':SimpleNamespace(parallel_limit=limit)}),muse_parallel_capacity=lambda:free)
+    assert advisory_workers(c,count,{'recipe_id':'GENERAL_FILM'} if recipe else None)==want
+
+def test_parallel_muse_gateway_uses_forked_sessions(tmp_path,monkeypatch):
+    from app.cp07_endpoint_bridge import gateway_endpoint
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    seen=[];closed=[];barrier=Barrier(2)
+    class Session:
+        def __init__(self,key):self.key=key
+        def close(self):closed.append(self.key)
+    class Client:
+        def __init__(self,key='parent'):self.session=Session(key)
+        def fork(self):return Client(object())
+    t=MuseText(Client(),tmp_path,'P',tmp_path/'muse')
+    def run(self,task,ctx,instruction):
+        seen.append(self.client.session.key);barrier.wait(timeout=5)
+        return ctx
+    monkeypatch.setattr(MuseText,'run',run)
+    e=gateway_endpoint('MUSE','M1',t,ready=lambda:True,parallel_limit=2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(e.run,'SCENE_CONSULTATION',{'scene':i},'Advice') for i in range(2)]
+        assert [x.result() for x in futures]==[{'scene':0},{'scene':1}]
+    assert len(set(seen))==2 and 'parent' not in seen and set(closed)==set(seen)
