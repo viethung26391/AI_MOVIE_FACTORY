@@ -53,6 +53,17 @@ def context_for(store,pid,sh, _memo=None):
     # registry write or alias inference from an unrelated project. The same-scene
     # predecessor chain carries its verified registry forward.
     registry={}
+    from .cp07_studio_candidate import owner_path,read_owner
+    marker=owner_path(store.path.parent,pid)
+    if marker.is_file():
+        from . import gpt_gateway_link as link
+        if link.load(marker).get('ufs_prop_registry_version'):
+            from .cp07_ufs_props import previous
+            rows,receipt=previous(store,pid,sc['episode_id'],read_owner(store.path.parent,pid))
+            registry.update({x['id']:x for x in rows})
+            if receipt:
+                context['ufs_prop_registry']={'sha256':receipt['sha256'],'basis':'PLANNED_VALIDATED_DIRECTION_NOT_VISUAL_MASTER',
+                    'episode':receipt['episode'],'ambiguous_alias_groups':receipt['alias_groups'],'missing_shots':receipt['missing_shots']}
     if prev and contract.get('boundary'):
         registry.update({x['id']:x for x in prev_ctx.get('known_prop_registry',[])})
         for prop in obj.get('props',[]):registry.setdefault(prop['id'],{'id':prop['id'],'description':prop['description'],'source_shot':prev['id'],'input_sha256':prev_ctx['input_sha256']})

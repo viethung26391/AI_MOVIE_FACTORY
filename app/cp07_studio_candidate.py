@@ -94,6 +94,10 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_prop_registry_version' in rec:
+        from .cp07_ufs_props import VERSION
+        if rec['ufs_prop_registry_version']!=VERSION or 'ufs_serial_continuity_version' not in rec:
+            raise RouteError('UFS_PROP_REGISTRY_OWNER_INVALID')
     if 'ufs_serial_continuity_version' in rec:
         from .cp07_ufs_episode_context import VERSION
         if rec['ufs_serial_continuity_version']!=VERSION or 'ufs_serial_version' not in rec or not rec.get('studio_intelligence'):
@@ -280,6 +284,8 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     body['ufs_serial_publication_required']=True
                     from .cp07_ufs_episode_context import VERSION as CONTINUITY_VERSION
                     body['ufs_serial_continuity_version']=CONTINUITY_VERSION
+                    from .cp07_ufs_props import VERSION as PROP_VERSION
+                    body['ufs_prop_registry_version']=PROP_VERSION
                 body['ufs_recipe_plan']=recipe_plan
                 body['ufs_production_reference_version']=PRODUCTION_REFERENCE_VERSION
                 body['ufs_media_reference_version']=MEDIA_REFERENCE_VERSION

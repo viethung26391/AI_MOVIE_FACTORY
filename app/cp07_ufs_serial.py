@@ -53,7 +53,7 @@ def read_receipt(home,pid,ep):
     if not p.exists():return None
     rec=link.load(p)
     required={'schema','project_id','episode','owner_sha256','render_revision','draft_sha256','delivery_sha256','music_requested','burn','completion','sha256'}
-    if (not isinstance(rec,dict) or set(rec) not in (required,required|{'publication_sha256'})
+    if (not isinstance(rec,dict) or set(rec) not in (required,required|{'publication_sha256'},required|{'publication_sha256','prop_registry_sha256'})
         or rec['schema']!=VERSION or (rec['project_id'],rec['episode'])!=(pid,ep)
         or type(rec['render_revision']) is not int or rec['render_revision']<0
         or any(type(rec[k]) is not bool for k in ('music_requested','burn'))
@@ -85,6 +85,9 @@ def verify_delivery(store,home,pid,ep,owner,rec):
     if owner.get('ufs_serial_publication_required'):
         if publication_hash(home,pid,ep,rec['render_revision'],delivery)!=rec.get('publication_sha256'):
             raise RouteError('UFS_SERIAL_PUBLICATION_CHANGED')
+    if owner.get('ufs_prop_registry_version'):
+        from .cp07_ufs_props import read
+        read(home,pid,ep,rec)
     return delivery
 
 
@@ -107,6 +110,9 @@ def record_delivery(store,home,pid,ep,owner,result):
           'completion':'COMPLETE_WITH_NOTES' if result.get('completion')!='DRAFT_REVIEWED' else 'DRAFT_REVIEWED'}
     if owner.get('ufs_serial_publication_required'):
         body['publication_sha256']=publication_hash(home,pid,ep,delivery['revision'],delivery)
+    if owner.get('ufs_prop_registry_version'):
+        from .cp07_ufs_props import freeze
+        body['prop_registry_sha256']=freeze(store,pid,ep,owner,body['draft_sha256'])
     rec=dict(body,sha256=digest(body));verify_delivery(store,home,pid,ep,owner,rec)
     old=read_receipt(home,pid,ep)
     if old is not None and old!=rec:raise RouteError('UFS_SERIAL_RECEIPT_CHANGED')
