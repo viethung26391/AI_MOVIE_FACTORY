@@ -23,7 +23,8 @@ def current_path(home,pid):
 
 def assert_legacy_allowed(home,pid):
     from .cp07_ufs_choice import intent_path
-    if owner_path(home,pid).exists() or intent_path(home,pid).exists() or intent_path(home,pid).is_symlink():
+    from .cp07_ufs_setup import selection_path
+    if selection_path(home,pid).exists() or selection_path(home,pid).is_symlink() or owner_path(home,pid).exists() or intent_path(home,pid).exists() or intent_path(home,pid).is_symlink():
         raise RouteError('CP07_CANDIDATE_OWNS_PROJECT · Dùng CP07 / Theo dõi Job; chưa kích hoạt sản xuất media.')
 
 
@@ -181,6 +182,10 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
             if rec.get('result_path') or rec.get('terminal_refusal'):return rec  # retain reviewed terminal result; no resend
         else:
             ensure_fresh(store,pid,allow_auto_intent=True)
+            from .cp07_ufs_setup import load_selection
+            first=load_selection(home,pid)
+            if first is not None and first!={'recipe_bundle':recipe_bundle,'recipe_id':recipe_id,'recipe_inputs':recipe_inputs}:
+                raise RouteError('UFS_SETUP_SELECTION_CHANGED')
             from .cp07_ufs_choice import intent_path,resolve as resolve_auto
             pending=intent_path(home,pid)
             if pending.exists() and not selected:raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')

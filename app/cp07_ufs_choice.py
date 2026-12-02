@@ -23,7 +23,7 @@ def request_context(plan):
     preview=plan['preview'];inputs=preview['existing_inputs'];p=inputs['project']
     # Only creative inputs, never the entire DB/configuration or local asset paths.
     creative={k:p[k] for k in ('title','idea','style','mode','language','aspect','target_sec') if k in p}
-    fields={x['id']:x.get('loai') for x in preview.get('fields',[])}
+    fields={x['id']:x.get('kieu') for x in preview.get('fields',[])}
     specific={k:v for k,v in preview['recipe_inputs'].items()
               if fields.get(k) in ('text','textarea','chon_nhanh','integer','existing_genre_registry','existing_ratio_selector')
               and (isinstance(v,str) or type(v) is int)}
@@ -97,8 +97,8 @@ def verify_pending_history(home,pid,intent):
             if not isinstance(prompt,str):raise RouteError('UFS_AUTO_OTHER_RUNTIME_HISTORY')
             if p.parent.name=='gpt':
                 if (old.get('reasoning_route',{}).get('task')!=TASK or old.get('idem')!=p.stem
-                    or ('\\nTASK: '+TASK+'\\n'+INSTRUCTION+'\\n') not in prompt
-                    or not prompt.endswith('\\nDATA:\\n'+serialized)):
+                    or ('\nTASK: '+TASK+'\n'+INSTRUCTION+'\n') not in prompt
+                    or not prompt.endswith('\nDATA:\n'+serialized)):
                     raise RouteError('UFS_AUTO_OTHER_RUNTIME_HISTORY')
             else:
                 key=digest({'task':TASK,'context':ctx,'instruction':INSTRUCTION})

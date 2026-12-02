@@ -602,6 +602,9 @@ class Studio(QMainWindow):
         self.project_selector=combo([])
         self.project_selector.currentIndexChanged.connect(self.change_project)
         
+        from .cp07_ufs_setup_ui import SkillFirst
+        self.ufs_first=SkillFirst(self);skill_group=QGroupBox('00  •  CHỌN SKILL TRƯỚC KHI NHẬP Ý TƯỞNG');sv=QVBoxLayout(skill_group);sv.addWidget(self.ufs_first);v.addWidget(skill_group)
+        self.ufs_first.setEnabled(not self.legacy_workspace)
         f=QFormLayout();self.project_title=QLineEdit();self.project_title.setPlaceholderText('Tên phim mới')
         self.project_idea=QPlainTextEdit();self.project_idea.setPlaceholderText('Kể ý tưởng phim của bạn. Có thể chỉ một câu.');self.project_idea.setMinimumHeight(140)
         self.input_source=QComboBox()
@@ -690,9 +693,13 @@ class Studio(QMainWindow):
         title=self.project_title.text().strip() or 'Phim mới '+uuid.uuid4().hex[:6].upper()
         if self.director_options.isChecked():
             idea+='\n\nĐỊNH HƯỚNG ĐẠO DIỄN: '+self.director_emotion.currentText()+'; kết thúc: '+self.director_ending.currentText()+'; sáng tạo: '+self.director_freedom.currentText()+'; '+self.director_extra.toPlainText().strip()
+        prepared=self.ufs_first.prepare(self.store.path.parent) if not self.legacy_workspace else None
         pid=self.store.create_project(title,idea,self.project_mode.currentText(),
               self.project_style.currentText().strip(),self.project_lang.currentData(),self.project_sub.currentData(),self.project_aspect.currentText(),
               self.project_ep.value(),self.project_dur.value())
+        if prepared is not None:
+            from .cp07_ufs_setup import save_selection
+            save_selection(self.store.path.parent,pid,prepared)
         dialogue_r7.set_policy(self.store,pid,self.dialogue_mode.currentData(),allow_exception=True)
         if not self.legacy_workspace:
             from .hf12_director import configure

@@ -91,6 +91,8 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
     previous=read_owner(home,pid) if resume or bind_only else None
+    from .cp07_ufs_setup import load_selection
+    first=load_selection(home,pid) if previous is None else None
     if previous is None:ensure_fresh(st.store,pid,allow_auto_intent=True)
     legacy=legacy_direct(previous)
     dlg=QDialog(panel);dlg.setWindowTitle('CP07 · Kịch bản Multi-AI (nghiệm thu)')
@@ -159,7 +161,14 @@ def launch(panel,*,resume=False,bind_only=False):
         plan=previous.get('ufs_recipe_plan')
         if plan:recipe.setCurrentIndex(recipe.findData(plan['recipe_id']));bundle.setText('Đã khóa theo dự án')
         recipe.setEnabled(False)
-    refresh_recipe()
+    if first is not None:
+        recipe.setCurrentIndex(recipe.findData(first['recipe_id']))
+        state.update(raw=first['recipe_bundle'],library=None)
+        bundle.setText('Đã chọn tại Tạo dự án; khóa theo dự án')
+        recipe.setEnabled(False);browse.setEnabled(False);choice.setEnabled(False)
+        choice.clear();choice.addItem(str(first['recipe_inputs']),None)
+        intelligence.setChecked(True);intelligence.setEnabled(False)
+    else:refresh_recipe()
     keys={};base=None;output=None
     if legacy:
         for p in sorted(legacy):
@@ -230,8 +239,8 @@ def launch(panel,*,resume=False,bind_only=False):
     buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
     buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject);v.addWidget(buttons)
     if dlg.exec()!=QDialog.Accepted:return
-    recipe_options={}
-    if previous is None and recipe.currentData() is not None:
+    recipe_options=first or {}
+    if first is None and previous is None and recipe.currentData() is not None:
         key=recipe.currentData()
         if state['raw'] is None:raise RouteError('UFS_RECIPE_BUNDLE_REQUIRED')
         field={'HH3D_US':'cong_thuc','LATMAT_VN':'motif','PHIMBO_VN':'drama_engine'}.get(key)
