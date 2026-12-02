@@ -603,7 +603,7 @@ class Studio(QMainWindow):
         self.project_selector.currentIndexChanged.connect(self.change_project)
         
         from .cp07_ufs_setup_ui import SkillFirst
-        self.ufs_first=SkillFirst(self,home=self.store.path.parent);skill_group=QGroupBox('00  •  CHỌN SKILL TRƯỚC KHI NHẬP Ý TƯỞNG');sv=QVBoxLayout(skill_group);sv.addWidget(self.ufs_first);v.addWidget(skill_group)
+        self.ufs_first=SkillFirst(self,home=self.store.path.parent,store=self.store);skill_group=QGroupBox('00  •  CHỌN SKILL TRƯỚC KHI NHẬP Ý TƯỞNG');sv=QVBoxLayout(skill_group);sv.addWidget(self.ufs_first);v.addWidget(skill_group)
         self.ufs_first.setEnabled(not self.legacy_workspace)
         f=QFormLayout();self.project_title=QLineEdit();self.project_title.setPlaceholderText('Tên phim mới')
         self.project_idea=QPlainTextEdit();self.project_idea.setPlaceholderText('Kể ý tưởng phim của bạn. Có thể chỉ một câu.');self.project_idea.setMinimumHeight(140)

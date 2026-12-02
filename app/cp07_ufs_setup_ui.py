@@ -1,12 +1,13 @@
 """Skill First controls in the actual create-project form."""
-from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog,QGroupBox,QPlainTextEdit,QLabel
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget,QFormLayout,QComboBox,QLineEdit,QPushButton,QFileDialog,QGroupBox,QPlainTextEdit,QLabel,QDialog,QVBoxLayout,QListWidget,QListWidgetItem,QDialogButtonBox
 from . import cp07_ufs_setup as setup, film_skill_recipe as r
 
 
 class SkillFirst(QWidget):
-    def __init__(self,parent=None,home=None):
+    def __init__(self,parent=None,home=None,store=None):
         super().__init__(parent)
-        self.raw=None;self.data=None;self.widgets={}
+        self.raw=None;self.data=None;self.widgets={};self.store=store;self.ref_selections={}
         form=QFormLayout(self)
         self.recipe=QComboBox();self.recipe.setObjectName('ufsFirstRecipe')
         self.recipe.addItem('Giữ quy trình hiện tại',None)
@@ -17,6 +18,8 @@ class SkillFirst(QWidget):
         self.choice=QComboBox();self.choice.setObjectName('ufsFirstChoice')
         form.addRow('Skill A',self.recipe);form.addRow('Nguồn Skill',self.path);form.addRow('',self.browse)
         form.addRow('Nhóm concept (3D Mỹ)',self.group);form.addRow('Công thức',self.choice)
+        self.references=QPushButton('Chọn Master đã duyệt từ dự án cũ');form.addRow('Master/DNA',self.references)
+        self.references.clicked.connect(self.pick_references)
         self.extra=QGroupBox('Tùy chọn theo Skill');self.extra_form=QFormLayout(self.extra);form.addRow(self.extra)
         self.recipe.currentIndexChanged.connect(self.refresh)
         self.group.currentIndexChanged.connect(self.refresh_choices)
@@ -49,7 +52,34 @@ class SkillFirst(QWidget):
         if key=='HH3D_US' and self.data:
             for group in self.data['library_data']['hh3d_concept_map']:self.group.addItem(group,group)
         self.group.blockSignals(False);self.group.setEnabled(key=='HH3D_US' and self.data is not None)
-        self.refresh_choices();self.refresh_fields()
+        self.refresh_choices();self.refresh_fields();self.refresh_references()
+
+    def refresh_references(self):
+        from .cp07_ufs_master_seed import FIELDS
+        key=self.recipe.currentData();self.references.setEnabled(self.store is not None and key in FIELDS and self.data is not None)
+        self.references.setText('Master đã duyệt · '+str(len(self.ref_selections.get(key,[])))+' đã chọn')
+
+    def pick_references(self):
+        from .cp07_ufs_master_seed import FIELDS
+        key=self.recipe.currentData()
+        if self.store is None or key not in FIELDS:return
+        dlg=QDialog(self);dlg.setWindowTitle('Dùng lại ảnh Master đã duyệt và Voice DNA');dlg.resize(700,500);v=QVBoxLayout(dlg)
+        info=QLabel('Chỉ dùng ảnh đã duyệt. Tool sao chép đúng bytes và khóa SHA-256 vào dự án mới. Hồ sơ nhân vật/giọng nói đi kèm; dự án gốc giữ nguyên.');info.setWordWrap(True);v.addWidget(info)
+        items=QListWidget();v.addWidget(items);previous=set(self.ref_selections.get(key,[]))
+        for project in self.store.projects():
+            pid=project['id'];kinds=[('character',self.store.characters(pid))]
+            if key=='LATMAT_VN':kinds.append(('environment',self.store.environments(pid)))
+            for kind,owners in kinds:
+                for owner in owners:
+                    if owner['status']!='APPROVED' or not owner['master_path']:continue
+                    if not any(a['approved'] and a['local_path']==owner['master_path'] for a in self.store.assets(pid,kind,owner['id'])):continue
+                    identity=(pid,kind,owner['id']);item=QListWidgetItem(project['title']+' · '+kind+' · '+owner['name'])
+                    item.setData(Qt.UserRole,identity);item.setCheckState(Qt.Checked if identity in previous else Qt.Unchecked);items.addItem(item)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);v.addWidget(buttons)
+        buttons.accepted.connect(dlg.accept);buttons.rejected.connect(dlg.reject)
+        if dlg.exec()==QDialog.DialogCode.Accepted:
+            self.ref_selections[key]=[tuple(items.item(i).data(Qt.UserRole)) for i in range(items.count()) if items.item(i).checkState()==Qt.Checked]
+            self.refresh_references()
 
     def refresh_fields(self):
         while self.extra_form.rowCount():self.extra_form.removeRow(0)
@@ -96,4 +126,7 @@ class SkillFirst(QWidget):
         for fid,w in self.widgets.items():
             value=w.currentData() if isinstance(w,QComboBox) else w.toPlainText().strip() if isinstance(w,QPlainTextEdit) else w.text().strip()
             if value not in (None,'','AUTO'):inputs[fid]=value
+        from .cp07_ufs_master_seed import FIELDS,normalize_selection
+        selections=self.ref_selections.get(key,[])
+        if selections:inputs[FIELDS[key]]=normalize_selection(self.store,key,selections)
         return setup.prepare(home,self.raw,key,inputs)

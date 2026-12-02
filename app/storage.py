@@ -313,6 +313,8 @@ class Store:
                 # is not bound to another randomly generated project ID.
                 from .cp07_ufs_setup import save_selection
                 save_selection(self.path.parent,pid,ufs_setup)
+                from .cp07_ufs_master_seed import seed_new_project
+                seed_new_project(self,pid,ufs_setup)
         return pid
     def delete_project(self, pid, backup_dir):
         """Conservative, recoverable project deletion; leave media paths and Muse accounts untouched.

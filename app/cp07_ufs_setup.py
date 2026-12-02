@@ -47,6 +47,8 @@ def prepare(home,raw,recipe_id,inputs):
     r.preview_selection(data,recipe_id,{},inputs)
     if CREATIVE_FIELDS & inputs.keys():validate_creative_fields(data,recipe_id,inputs)
     r.catalog_choice(recipe_id,data['library_data'],inputs)
+    from .cp07_ufs_master_seed import selected_rows
+    selected_rows(recipe_id,inputs)
     p=scoped(cache_path(home))
     if p.exists():
         if r.read_pinned_bundle(p)!=raw:raise RouteError('UFS_SETUP_CACHE_CHANGED')
@@ -74,4 +76,6 @@ def load_selection(home,pid):
     r.preview_selection(data,rec['recipe_id'],{},rec['recipe_inputs'])
     if CREATIVE_FIELDS & rec['recipe_inputs'].keys():validate_creative_fields(data,rec['recipe_id'],rec['recipe_inputs'])
     r.catalog_choice(rec['recipe_id'],data['library_data'],rec['recipe_inputs'])
+    from .cp07_ufs_master_seed import selected_rows
+    selected_rows(rec['recipe_id'],rec['recipe_inputs'])
     return {'recipe_bundle':raw,'recipe_id':rec['recipe_id'],'recipe_inputs':rec['recipe_inputs']}

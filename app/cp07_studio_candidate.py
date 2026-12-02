@@ -126,8 +126,14 @@ def ensure_fresh(store,pid,*,allow_auto_intent=False):
         verify_pending_history(home,pid,auto_intent)
     project=store.project(pid)
     if (not project or project['revision'] not in (0,1) or store.scenes(pid) or store.shots(pid)
-        or store.jobs(pid) or store.proposals(pid) or store.characters(pid)
-        or store.environments(pid) or store.assets(pid)):
+        or store.jobs(pid) or store.proposals(pid)):
+        raise RouteError('CP07_NEW_PROJECT_ONLY')
+    from .cp07_ufs_setup import load_selection
+    from .cp07_ufs_master_seed import selected_rows,verify_initial_registry
+    setup=load_selection(home,pid)
+    seeds=selected_rows(setup['recipe_id'],setup['recipe_inputs']) if setup else []
+    if seeds:verify_initial_registry(store,pid,seeds)
+    elif store.characters(pid) or store.environments(pid) or store.assets(pid):
         raise RouteError('CP07_NEW_PROJECT_ONLY')
     if store.one('SELECT request_id FROM package_requests WHERE project_id=?',(pid,)):
         raise RouteError('CP07_EXISTING_REQUEST_RECONCILE')
@@ -144,6 +150,7 @@ def ensure_fresh(store,pid,*,allow_auto_intent=False):
         and store.one('SELECT min_percent FROM r7_coverage_policy WHERE project_id=?',(pid,))):
         raise RouteError('CP07_NEW_PROJECT_ONLY')
     for table in ('ai_exchanges','approvals','native_slots','native_attempts','r7_voice','r7_audio','r7_repairs'):
+        if table=='r7_voice' and seeds:continue  # exact voice rows already verified above
         if store.one('SELECT 1 AS present FROM '+table+' WHERE project_id=? LIMIT 1',(pid,)):
             raise RouteError('CP07_EXISTING_HISTORY_RECONCILE')
     # A valid QC settings file alone is initialization, not execution history.
