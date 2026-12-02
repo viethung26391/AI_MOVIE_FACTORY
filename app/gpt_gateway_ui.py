@@ -392,6 +392,9 @@ class GatewayPanel(QWidget):
                         self.st.r8.set_auto(pid,'ufs_import');self.status.setText('AUTO A–Z · Tiếp tục nhập/đối chiếu cùng bản đã lưu.');return
                 self.status.setText('CP07 · '+rec['state']+' — không tạo lại kịch bản.');return
             return self.send_cp07(resume=True)
+        from .cp07_ufs_choice import intent_path
+        pending=intent_path(self.home,pid)
+        if pending.exists() or pending.is_symlink():return self.send_cp07()
         if rec and rec.get('provider')=='MUSE' and rec.get('state') in ('MUSE_PENDING','MUSE_FINAL_PENDING'):return self.send_muse(resume=True)
         if not rec:raise ValueError('Chưa có Job GPT cho dự án này.')
         if rec['state']=='RESEARCH_PENDING':

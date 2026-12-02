@@ -245,6 +245,14 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     author_input_snapshot(store.project(pid),note,runtime.policy),recipe_inputs)
                 if auto_az:body['ufs_auto_version']=AUTO_VERSION
                 if recipe_plan['catalog_selection']['state']=='AI_PROPOSAL_REQUIRED':
+                    if first is None:
+                        # A late Skill selection must have the same durable input
+                        # as Skill First before any concept send can be claimed.
+                        if pending.exists():raise RouteError('UFS_RECOVERY_ORIGINAL_SETUP_REQUIRED_NO_RESEND')
+                        from .cp07_ufs_setup import prepare,save_selection
+                        from .cp07_ufs_master_seed import selected_rows
+                        if selected_rows(recipe_id,recipe_inputs or {}):raise RouteError('UFS_SEED_REQUIRES_PROJECT_CREATION')
+                        save_selection(home,pid,prepare(home,recipe_bundle,recipe_id,recipe_inputs or {}))
                     config={k:body[k] for k in ('policy','connections','legacy','auto_fact_repair')}
                     config['runtime_flags']={k:bool(getattr(runtime,k,False)) for k in ('studio_intelligence','native_screenplay','creative_markdown')}
                     if auto_az:config['ufs_auto_version']=AUTO_VERSION

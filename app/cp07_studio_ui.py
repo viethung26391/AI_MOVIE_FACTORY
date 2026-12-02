@@ -88,8 +88,37 @@ def assemble_runtime(panel,home,pid,policy,models,*,previous=None,legacy_values=
         add('GEMINI',t,{'model':m,'output':output},lambda:True)
     return RuntimeEndpoints(home,pid,policy,cfg,blocked_direct=blocked,shared_muse_health=studio_intelligence,studio_intelligence=studio_intelligence,native_screenplay=native_screenplay,creative_markdown=creative_markdown)
 
+def resume_pending(panel,pid):
+    from .cp07_ufs_resume import recovery_options,runtime_binding,verify_runtime
+    st=panel.st;home=Path(panel.home).resolve()
+    options,config=recovery_options(st.store,pid)
+    previous=runtime_binding(config)
+    if legacy_direct(previous):raise RouteError('UFS_RECOVERY_LEGACY_DIRECT_RECONNECT_REQUIRED')
+    models={p:config['connections'][p]['model_id'] for p in DIRECT if p in config['policy']['enabled_providers']}
+    runtime=assemble_runtime(panel,home,pid,config['policy'],models,previous=previous,**config['runtime_flags'])
+    verify_runtime(config,runtime)
+    panel.cp07_sessions[pid]=runtime;db=st.store.path
+    def work(notify):
+        from .storage import Store
+        local=Store(db,recover_progress=False)
+        try:return execute(local,pid,runtime,notify,**options)
+        finally:local.close()
+    def done(rec):
+        panel.active=None;panel.auto=None
+        panel.status.setText('CP07 · '+rec['state']+' — giữ nguyên yêu cầu đã lưu.')
+        panel.last_error.setText(rec.get('validation_error',''))
+        if rec.get('state')=='DRAFT_READY' and options['auto_az']:st.r8.set_auto(pid,'ufs_import')
+    panel.run(pid,'CP07 · Khôi phục AUTO Skill',work,done)
+
+
 def launch(panel,*,resume=False,bind_only=False):
     panel.ready();st=panel.st;pid=st.require_pid();home=Path(panel.home).resolve()
+    from .cp07_ufs_choice import intent_path
+    from .cp07_studio_candidate import owner_path
+    pending=intent_path(home,pid)
+    if not owner_path(home,pid).exists() and (pending.exists() or pending.is_symlink()):
+        if bind_only:raise RouteError('UFS_PENDING_CONCEPT_USE_RESUME')
+        return resume_pending(panel,pid)
     previous=read_owner(home,pid) if resume or bind_only else None
     from .cp07_ufs_setup import load_selection
     first=load_selection(home,pid) if previous is None else None
@@ -144,7 +173,7 @@ def launch(panel,*,resume=False,bind_only=False):
                 for row in result['choices']:choice.addItem(row['id']+' — '+row['label'],row['id'])
         browse.setEnabled(previous is None and key is not None)
         choice.setEnabled(previous is None and key is not None and state['raw'] is not None)
-        if key:intelligence.setChecked(True)
+        if key and previous is None:intelligence.setChecked(True)
     def pick_bundle():
         from .film_skill_recipe import read_pinned_bundle,audit_bundle
         path,_=QFileDialog.getOpenFileName(dlg,'Chọn UNIFIED FILM SKILL PRO','','ZIP (*.zip)')
@@ -159,8 +188,9 @@ def launch(panel,*,resume=False,bind_only=False):
     recipe.currentIndexChanged.connect(lambda _:refresh_recipe());browse.clicked.connect(pick_bundle)
     if previous:
         plan=previous.get('ufs_recipe_plan')
+        recipe.blockSignals(True)
         if plan:recipe.setCurrentIndex(recipe.findData(plan['recipe_id']));bundle.setText('Đã khóa theo dự án')
-        recipe.setEnabled(False)
+        recipe.blockSignals(False);recipe.setEnabled(False)
     if first is not None:
         recipe.setCurrentIndex(recipe.findData(first['recipe_id']))
         state.update(raw=first['recipe_bundle'],library=None)
