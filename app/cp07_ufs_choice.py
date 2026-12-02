@@ -137,7 +137,8 @@ def verify_owner(home,pid,owner):
     source=recipe.verify_auto_selection(plan)
     intent=read_intent(home,pid)
     if (intent['context']!=request_context(source)
-        or any(intent['config'].get(k)!=owner[k] for k in ('policy','connections','auto_fact_repair','legacy'))):
+        or any(intent['config'].get(k)!=owner[k] for k in ('policy','connections','auto_fact_repair','legacy'))
+        or intent['config'].get('ufs_auto_version')!=owner.get('ufs_auto_version')):
         raise RouteError('UFS_AUTO_OWNER_SCOPE')
     rec=checked_receipt(home,pid,intent)
     path=router_root(home,pid)/(TASK+'.result.json')

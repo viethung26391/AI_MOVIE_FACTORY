@@ -94,6 +94,9 @@ def read_owner(home,pid):
         if (rec['ufs_review_reference_version']!=REVIEW_REFERENCE_VERSION or
             rec.get('ufs_media_reference_version')!=MEDIA_REFERENCE_VERSION or 'ufs_recipe_plan' not in rec):
             raise RouteError('UFS_REVIEW_REFERENCE_OWNER_INVALID')
+    if 'ufs_auto_version' in rec:
+        from .cp07_ufs_auto import VERSION,enabled
+        if rec['ufs_auto_version']!=VERSION or not enabled(rec):raise RouteError('UFS_AUTO_OWNER_INVALID')
     if 'ufs_publication_visual_version' in rec:
         from .cp07_ufs_visual import VERSION
         if rec['ufs_publication_visual_version']!=VERSION or 'ufs_publication_version' not in rec:
@@ -193,10 +196,13 @@ def check_intelligence_owner(owner,runtime):
     if owner.get('creative_output_version')!=(CREATIVE_VERSION if getattr(runtime,'creative_markdown',False) else None):
         raise RouteError('CREATIVE_OUTPUT_OWNER_CHANGED')
 
-def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True,recipe_bundle=None,recipe_id=None,recipe_inputs=None):
+def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_fact_repair=True,recipe_bundle=None,recipe_id=None,recipe_inputs=None,auto_az=False):
     home=Path(store.path.parent).resolve();require_id(pid)
     if runtime.home!=home or runtime.pid!=pid:raise RouteError('CP07_STUDIO_SCOPE_MISMATCH')
     selected=recipe_bundle is not None or recipe_id is not None or recipe_inputs is not None
+    from .cp07_ufs_auto import requested,VERSION as AUTO_VERSION
+    if type(auto_az) is not bool or (auto_az and (not selected or resume or not requested(recipe_inputs))):
+        raise RouteError('UFS_AUTO_EXPLICIT_CONSENT_REQUIRED')
     if selected and (resume or not isinstance(recipe_bundle,bytes) or recipe_id is None):
         raise RouteError('UFS_RECIPE_SELECTION_REQUIRES_NEW_OWNER')
     path=owner_path(home,pid);path.parent.mkdir(parents=True,exist_ok=True)
@@ -237,9 +243,11 @@ def execute(store,pid,runtime,notify=lambda _:None,*,resume=False,note='',auto_f
                     raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
                 recipe_plan=compile_research_recipe(recipe_bundle,recipe_id,
                     author_input_snapshot(store.project(pid),note,runtime.policy),recipe_inputs)
+                if auto_az:body['ufs_auto_version']=AUTO_VERSION
                 if recipe_plan['catalog_selection']['state']=='AI_PROPOSAL_REQUIRED':
                     config={k:body[k] for k in ('policy','connections','legacy','auto_fact_repair')}
                     config['runtime_flags']={k:bool(getattr(runtime,k,False)) for k in ('studio_intelligence','native_screenplay','creative_markdown')}
+                    if auto_az:config['ufs_auto_version']=AUTO_VERSION
                     recipe_plan=resolve_auto(home,pid,runtime,recipe_plan,config,notify)
                 elif pending.exists():raise RouteError('UFS_AUTO_INTENT_REQUIRES_ORIGINAL_SELECTION')
                 author_documents(recipe_plan)  # fail before the immutable author owner
@@ -376,7 +384,7 @@ def bound_runtime(home,pid,runtime):
 
 def verify_production_inputs(store,pid,runtime,mode):
     """Read-only project binding and import checks, not permission to dispatch."""
-    from .hf14_policy import script_approval
+    from .cp07_ufs_auto import script_ready
     home=store.path.parent
     bound_runtime(home,pid,runtime)
     owner,rec=verified_draft(home,pid)
@@ -384,7 +392,7 @@ def verify_production_inputs(store,pid,runtime,mode):
     if rec['state']!='IMPORTED':raise RouteError('CP07_IMPORT_REQUIRED')
     from .cp07_revision_chain import verify_chain
     verify_chain(store,pid)
-    if not script_approval(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
+    if not script_ready(store,pid):raise RouteError('CP07_SCRIPT_APPROVAL_REQUIRED')
     return runtime
 
 

@@ -379,6 +379,13 @@ class Studio(QMainWindow):
             hp.write(APP_HOME/'hf14'/pid/'script_pending.json',{'auto_after_review':bool(auto)})
             self.r8.auto_queue.pop(pid,None)
             from .r8_engine import atomic_json
+            from .cp07_ufs_auto import enabled,accept_import
+            from .cp07_studio_candidate import owner_path,read_owner
+            if authorized and auto and owner_path(self.store.path.parent,pid).is_file() and enabled(read_owner(self.store.path.parent,pid)):
+                accept_import(self.store,pid)
+                self.r8.set_auto(pid,'film')
+                self.statusBar().showMessage('AUTO A–Z · Kịch bản qua kiểm định; tiếp tục sản xuất.',15000)
+                return
             atomic_json(self.r8.auto_path(pid),{'enabled':False,'phase':'script_review'})
             self.hf14_screenplay.refresh(True);self.workspace_groups[0].setCurrentWidget(self.hf14_screenplay)
             self.info('Đã nhập hợp lệ. Đọc và duyệt kịch bản trước khi tạo Master.\nBáo cáo: '+out)

@@ -128,6 +128,8 @@ class Engine:
         self.direction_gpt=direction_gpt;self.direction_cache={};self.direction_errors={};self.direction_contexts={};self.shot_ids=None if shot_ids is None else list(shot_ids);self.smart=mode=='film' and direction_gpt is not None
         if self.shot_ids is not None and not self.smart:raise ValueError('Shot scope requires HF16 direction and film mode')
         self.store=store;self.home=Path(home);self.pid=pid;self.ep=ep;self.mode=mode;self.client=client;self.model=model;self.capacity=max(1,int(capacity));self.stop=stop or threading.Event();self.notify=notify or (lambda x:None);self.allow_refs=allow_refs;self.regen_owner=regen_owner
+        from .cp07_ufs_auto import auto_master_enabled
+        self.ufs_auto=bool(production_runtime is not None and mode in ('master','film') and autonomous and auto_master_enabled(store,pid))
         self.path=checkpoint(home,pid) if mode!='export' else Path(home)/'r8'/pid/'export_run.json'
         from .hf16_cp07_recovery import load_resume_checkpoint
         old=load_resume_checkpoint(self.path,pid,ep,mode,self.shot_ids) if resume else read_json(self.path)
@@ -158,6 +160,21 @@ class Engine:
         self.batch_regen=isinstance(self.regen_owner,list);self.regen_targets=set(self.regen_owner) if self.batch_regen else set()
         self.auto_draft=bool(auto_draft);self.max_attempts=max(1,min(30,int(max_attempts)));self.factory_scope=bool(factory_scope)
         self.professional=professional;self.parallel=parallel;self.asr_worker=ASRWorker() if parallel else None;self.local_attempts={};self.qc_rechecks=set();self.executor=ThreadPoolExecutor(max_workers=min(self.capacity,20),thread_name_prefix="MuseSubmit") if parallel else None;self.inflight={};self.configured_capacity=self.capacity;self.pool_checked=-1e20;self.pool_count=None;self.wait_limit=wait_limit;self.subtitle_retries=set();self.poll_at={};self.failures={};self.retry_after={};self.local_errors={};self.media_reviewed=set();self.idle_since=time.monotonic();self.initial_revision=store.project(pid)['revision'];self.state['paid_submits']=self.project_submits()
+    def review_ufs_master(self,slot,candidates):
+        from .cp07_ufs_auto_master import review_candidate
+        from .hf15_auto import MuseTransport
+        muse=MuseTransport(self.client,scope=self.pid+'/UFS_MASTER_REVIEW',stop=self.stop,notify=lambda x:self.activity('MASTER_QC',slot['slot_id'],detail=x))
+        for a in candidates:
+            if self.check_stop():return 'UNCERTAIN'
+            try:
+                result=review_candidate(self.store,self.pid,slot,a,muse,self.stop)
+                if result['decision']=='USE':
+                    native.select_candidate(self.store,self.pid,slot['slot_id'],a['asset_id']);return 'USE'
+                if result['decision']=='UNCERTAIN':return 'UNCERTAIN'
+            except Exception as ex:
+                self.local_errors[slot['slot_id']]='Master QC cần đối soát: '+clean_progress_detail(ex)[:200];return 'UNCERTAIN'
+        return 'REPAIR'
+
     def regen_done(self,target,name):
         if self.batch_regen:
             self.regen_targets.discard(target);self.regen_owner=sorted(self.regen_targets)
@@ -943,8 +960,14 @@ class Engine:
             cand=[a for x in group for a in self.candidates(x) if Path(a['local_path']).is_file()]
             if not cand:cand=[a for a in self.store.assets(self.pid,typ,oid) if a['role'] in ('master','muse_download','selected_master') and Path(a['local_path']).is_file()]
             regen=self.regen_owner==oid or (self.batch_regen and oid in self.regen_targets)
-            if (cand or (o['master_path'] and Path(o['master_path']).is_file())) and not regen:need_review.append(name);continue
-            if self.mode!='master' or ((self.batch_regen or self.regen_owner) and not regen):continue
+            if (cand or (o['master_path'] and Path(o['master_path']).is_file())) and not regen:
+                if not self.ufs_auto:need_review.append(name);continue
+                native_cand=self.candidates(slot)
+                if not native_cand:need_review.append(name);continue
+                verdict=self.review_ufs_master(slot,native_cand)
+                if verdict=='USE':return 'WORK',[]
+                if verdict!='REPAIR':errors.append(name+' — Master QC chưa xác nhận');continue
+            if (self.mode!='master' and not self.ufs_auto) or ((self.batch_regen or self.regen_owner) and not regen):continue
             if slot['slot_id'] in self.local_errors:errors.append(self.local_errors[slot['slot_id']]);continue
             ok,why=self.can_submit(slot['slot_id'])
             if not ok:errors.append(name+' — '+why);continue
@@ -969,7 +992,13 @@ class Engine:
                     if not waiting:errors.append(name+' — còn job chưa giải quyết')
                     continue
                 requested=self.regen_owner==sid or (self.batch_regen and sid in self.regen_targets)
-                if self.candidates(s) and not requested:need_review.append(name);continue
+                candidates=self.candidates(s)
+                if candidates and not requested:
+                    if not self.ufs_auto:need_review.append(name);continue
+                    if p.owners[s['owner_id']]['status']!='APPROVED':continue
+                    verdict=self.review_ufs_master(s,candidates)
+                    if verdict=='USE':return 'WORK',[]
+                    if verdict!='REPAIR':errors.append(name+' — Master QC chưa xác nhận');continue
                 if p.owners[s['owner_id']]['status']!='APPROVED':
                     if not self.auto_draft:continue
                     try:pro_master.draft_anchor(self.store,self.pid,s)

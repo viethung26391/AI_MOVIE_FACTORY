@@ -12,7 +12,7 @@ SCHEMA='UFS_PROJECT_SETUP_V1'
 LABELS=(('Hoạt hình 3D Mỹ','HH3D_US'),('Lật mặt Việt Nam','LATMAT_VN'),
         ('Phim bộ Việt Nam','PHIMBO_VN'),('Phim tổng hợp','GENERAL_FILM'))
 FIELDS={'HH3D_US':'cong_thuc','LATMAT_VN':'motif','PHIMBO_VN':'drama_engine'}
-CREATIVE_FIELDS=frozenset(('phong_cach_may_quay','style_id','audio_mode','nhan_tap','vung_giong','bien_the','visual_style','ten_kenh','lich_chieu'))
+CREATIVE_FIELDS=frozenset(('che_do_chay','phong_cach_may_quay','style_id','audio_mode','nhan_tap','vung_giong','bien_the','visual_style','ten_kenh','lich_chieu'))
 
 
 def validate_creative_fields(data,recipe_id,inputs):

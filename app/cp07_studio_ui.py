@@ -247,6 +247,9 @@ def launch(panel,*,resume=False,bind_only=False):
         if field and choice.currentData() is None:raise RouteError('UFS_RECIPE_EXPLICIT_CHOICE_REQUIRED')
         if not intelligence.isChecked():raise RouteError('UFS_RECIPE_REQUIRES_STUDIO_INTELLIGENCE')
         recipe_options={'recipe_bundle':state['raw'],'recipe_id':key,'recipe_inputs':{field:choice.currentData()} if field else {}}
+    from .cp07_ufs_auto import requested,enabled
+    auto_az=bool(recipe_options and requested(recipe_options.get('recipe_inputs')))
+    if auto_az and not st.confirm('Cho phép AUTO A–Z cho đúng dự án này: AI biên kịch, kiểm định, nhập, Muse tạo và kiểm tra Master/ảnh/video, dựng phim và chuẩn bị bộ xuất bản. Tool giữ giới hạn tài nguyên và các cổng kỹ thuật, không tự đăng phim. Có thể tạm dừng. Bạn đồng ý?'):return
     providers=chosen_providers()
     policy=normalize(mode.currentText(),enabled_providers=sorted(providers),priority=[x.strip().upper() for x in priority.text().split(',')],creativity=level.currentText())
     chosen_models={p:models[p].currentData() for p in providers&DIRECT}
@@ -266,11 +269,14 @@ def launch(panel,*,resume=False,bind_only=False):
     def work(notify):
         from .storage import Store
         local=Store(db,recover_progress=False)
-        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair,**recipe_options)
+        try:return execute(local,pid,runtime,notify,resume=resume,note=note,auto_fact_repair=panel_auto_repair,**(dict(recipe_options,auto_az=True) if auto_az else recipe_options))
         finally:local.close()
     panel_auto_repair=panel.auto_repair.isChecked()
     def done(rec):
         panel.active=None;panel.auto=None
         panel.status.setText('CP07 · '+rec['state']+' — '+('Nhập ZIP đã nhận để kiểm định.' if rec['state']=='DRAFT_READY' else 'Giữ checkpoint.'))
         panel.last_error.setText(rec.get('validation_error',''))
+        if rec.get('state')=='DRAFT_READY' and (auto_az or (previous and enabled(previous))):
+            st.r8.set_auto(pid,'ufs_import')
+            panel.status.setText('AUTO A–Z · Đã nhận kịch bản; chờ kiểm định và nhập tự động.')
     panel.run(pid,'CP07 · Multi-AI screenplay',work,done)

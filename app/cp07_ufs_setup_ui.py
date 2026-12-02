@@ -91,7 +91,11 @@ class SkillFirst(QWidget):
             if fid not in setup.CREATIVE_FIELDS:continue
             kind=field['kieu'];label=field['nhan']
             if kind=='chon_nhanh':
-                w=QComboBox();w.addItem('AI tự chọn','AUTO')
+                w=QComboBox()
+                if fid=='che_do_chay':
+                    for title,value in [('AUTO A–Z','AUTO_AZ'),('Duyệt từng bước','STEP_REVIEW')]:w.addItem(title,value)
+                    w.setObjectName('ufsField_'+fid);self.extra_form.addRow(label,w);self.widgets[fid]=w;continue
+                w.addItem('AI tự chọn','AUTO')
                 for value in field['lua_chon']:
                     if value=='AUTO':continue
                     if isinstance(value,list):w.addItem(str(value[1]),value[0])

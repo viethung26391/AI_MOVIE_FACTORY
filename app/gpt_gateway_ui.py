@@ -384,6 +384,10 @@ class GatewayPanel(QWidget):
         from .cp07_studio_candidate import owner_path
         if owner_path(self.home,pid).exists():
             if rec and rec.get('state') in ('DRAFT_READY','IMPORT_PENDING','IMPORTED'):
+                from .cp07_studio_candidate import read_owner
+                from .cp07_ufs_auto import enabled
+                if enabled(read_owner(self.home,pid)) and rec['state']!='IMPORTED':
+                    self.st.r8.set_auto(pid,'ufs_import');self.status.setText('AUTO A–Z · Tiếp tục nhập cùng bản đã lưu.');return
                 self.status.setText('CP07 · '+rec['state']+' — không tạo lại kịch bản.');return
             return self.send_cp07(resume=True)
         if rec and rec.get('provider')=='MUSE' and rec.get('state') in ('MUSE_PENDING','MUSE_FINAL_PENDING'):return self.send_muse(resume=True)
@@ -528,7 +532,14 @@ class GatewayPanel(QWidget):
         pid=self.st.require_pid();link.require(pid==rec['project_id'],'PROJECT_CHANGED')
         existing=self.st.store.one('SELECT status FROM proposals WHERE project_id=? AND request_id=?',(pid,rec['request_id']))
         if existing:
-            if existing['status']=='APPLIED':rec['state']='IMPORTED';self.write(rec);self.status.setText('REQUEST đã áp dụng, không nhập lại.');return
+            if existing['status']=='APPLIED':
+                rec['state']='IMPORTED';self.write(rec);self.status.setText('REQUEST đã áp dụng, không nhập lại.')
+                if authorized and muse and rec.get('cp07_candidate'):
+                    from .cp07_ufs_auto import accept_import,enabled
+                    from .cp07_studio_candidate import read_owner
+                    if enabled(read_owner(self.home,pid)):
+                        accept_import(self.st.store,pid);self.st.r8.set_auto(pid,'film')
+                return
             raise ValueError('REQUEST đã có proposal. Kiểm tra bản nháp hiện có; không tự áp dụng lại.')
         link.require(link.sha(Path(rec['request_path']).read_bytes())==rec['request_sha256'],'REQUEST_CHANGED')
         raw=Path(rec['result_path']).read_bytes()

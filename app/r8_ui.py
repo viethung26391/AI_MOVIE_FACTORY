@@ -329,8 +329,8 @@ class Workspace(QObject):
     def _start(self,mode,ep,regen,resume,authorized=False,shot_ids=None,refresh_qc=False):
         st=self.st;pid=st.require_pid()
         if self.busy():return
-        from .hf14_policy import script_approval
-        if (self.home/'hf14'/pid/'script_pending.json').exists() and not script_approval(st.store,pid):raise ValueError('Đọc và duyệt kịch bản trước khi gọi Muse.')
+        from .cp07_ufs_auto import script_ready
+        if (self.home/'hf14'/pid/'script_pending.json').exists() and not script_ready(st.store,pid):raise ValueError('Đọc và duyệt kịch bản trước khi gọi Muse.')
         if getattr(self.canvas,'_safe_mode',False):raise ValueError('Đang ở chế độ chẩn đoán; không gửi Muse')
         if st.workers or st.login_workers or st.muse_polling or st.muse_downloading or getattr(st,'audio_qc_busy',False):raise ValueError('Đang hoàn tất tác vụ cũ; thử lại sau khi tác vụ kết thúc')
         from .hf12_local import ready as local_ready
@@ -668,7 +668,7 @@ class Workspace(QObject):
     def auto_enabled(self,pid):return bool(eng.read_json(self.auto_path(pid)).get('enabled'))
     def set_auto(self,pid,phase):
         eng.atomic_json(self.auto_path(pid),{'enabled':True,'phase':phase})
-        if phase in ('master','advance','film'):self.auto_queue[pid]=phase
+        if phase in ('master','advance','film','ufs_import'):self.auto_queue[pid]=phase
         else:self.auto_queue.pop(pid,None)
     def auto_tick(self):
         if self.busy() or self.st.workers or self.st.login_workers or not self.st.pid:return
@@ -676,6 +676,16 @@ class Workspace(QObject):
         if not phase:return
         self.auto_queue.pop(pid,None)
         try:
+            if phase=='ufs_import':
+                from .cp07_studio_candidate import verified_draft
+                from .cp07_ufs_auto import enabled,accept_import
+                owner,rec=verified_draft(self.home,pid)
+                if not enabled(owner):raise ValueError('AUTO A–Z chưa được cho phép')
+                self.set_auto(pid,'importing')
+                if rec['state']=='IMPORTED':
+                    accept_import(self.st.store,pid);self.set_auto(pid,'film')
+                else:self.st.gpt_panel.apply(rec,True,True)
+                return
             if not pro_master.gpt_ready(self.st.store,pid):raise ValueError('Thiếu Prompt Master phụ GPT hoặc còn bảng legacy chưa khóa')
             if phase=='advance':
                 if pro_master.all_ready(self.st.store,pid):phase='film'

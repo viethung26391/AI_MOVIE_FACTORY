@@ -41,7 +41,9 @@ class Screenplay(QWidget):
         try:
             content,digest,state=policy.screenplay(self.st.store,pid,prop);self.current=(prop,digest,state);self.doc.setPlainText(content)
             approved=policy.script_approval(self.st.store,pid) and next((r['id'] for r in self.st.store.proposals(pid) if r['status']=='APPLIED'),None)==prop
-            self.status.setText(('ĐÃ DUYỆT' if approved else 'CHƯA DUYỆT')+' · '+state+' · Đọc duyệt nguyên văn + bản dịch có sẵn · Phụ đề xuất phim: '+self.st.store.project(pid)['subtitles']+'.'+(' · Phụ đề đang lưu VI; yêu cầu thành phẩm EN, bản đọc VI. Chưa tự đổi.' if pid=='MOV_4AF69AA540' and self.st.store.project(pid)['subtitles']=='VI' else ''));self.approve.setEnabled(state=='APPLIED' and not approved and not self.st.r8_busy() and not self.st.workers)
+            from .cp07_ufs_auto import script_ready
+            machine_ready=not approved and script_ready(self.st.store,pid)
+            self.status.setText(('ĐÃ DUYỆT' if approved else 'AUTO · AI/Validator đã kiểm định, chưa duyệt người dùng' if machine_ready else 'CHƯA DUYỆT')+' · '+state+' · Đọc duyệt nguyên văn + bản dịch có sẵn · Phụ đề xuất phim: '+self.st.store.project(pid)['subtitles']+'.'+(' · Phụ đề đang lưu VI; yêu cầu thành phẩm EN, bản đọc VI. Chưa tự đổi.' if pid=='MOV_4AF69AA540' and self.st.store.project(pid)['subtitles']=='VI' else ''));self.approve.setEnabled(state=='APPLIED' and not approved and not self.st.r8_busy() and not self.st.workers)
             self.snapshot=review.snapshot(self.st.store,pid,prop);plan=self.snapshot['plan'];
             from .hf16_fix01 import read_note
             self._revision_note_identity=(pid,self.snapshot['identity']['current_revision']);self.note.setPlainText(read_note(self.st.store.path.parent,*self._revision_note_identity,kind='revision'));
