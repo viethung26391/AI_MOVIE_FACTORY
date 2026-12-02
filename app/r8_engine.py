@@ -594,6 +594,9 @@ class Engine:
             obj=direction[0];tail=s['role']=='last_keyframe';states={k:{part:seg[-1 if tail else 0]['v'] for part,seg in tracks.items()} for k,tracks in obj['actors'].items()}
             prompt+='\nHF16 STATIC FRAME STATE (authoritative for pose, preserve approved references): '+json.dumps(states,ensure_ascii=False)
         if extra:prompt+='\nAdditional multi-view reference sheets are identity/layout guidance only. Render ONE clean cinematic frame (or the requested storyboard), not a copy of the reference grid.'
+        from .film_skill_recipe import media_prompt_for_project
+        task={'character':'MASTER_IMAGE','environment':'MASTER_IMAGE','storyboard':'STORYBOARD_IMAGE','keyframe':'KEYFRAME_IMAGE'}.get(s['owner_type'])
+        if task is not None:prompt=media_prompt_for_project(self.store,self.pid,prompt,task)
         self.submit(s['slot_id'],'image',prompt,[refs[x] for x in keys],spec['aspect_ratio'],inputs={k:a['asset_id'] for k,a in refs.items()})
     def _video(self,sh):
         refs=native.shot_assets(self.store,self.pid,sh)
@@ -621,6 +624,8 @@ class Engine:
         prompt+='\n\nSTRICT REFERENCE BINDING: '+', '.join(a['asset_id'] for a in refs)
         if sh['status']=='QC_FAIL' and sh['qc_note'].startswith('R8 kỹ thuật tự động'):
             prompt+='\nTECHNICAL RETRY: Match the full locked dialogue once, with clear foreground speech and natural pace. No missing words, no extra speech; preserve the reference images, intended action and requested clip duration.'
+        from .film_skill_recipe import media_prompt_for_project
+        prompt=media_prompt_for_project(self.store,self.pid,prompt,'SHOT_VIDEO')
         self.submit(sh['id'],'video',prompt,refs,self.store.project(self.pid)['aspect'],sh['duration_sec'])
     def _qc(self,sh,refresh=False):
         if file_sha256(sh['media_path'])!=sh['media_hash']:raise ValueError('Video gốc bị thay đổi')

@@ -662,3 +662,55 @@ def production_reference(owner, task):
     require(len(json.dumps(body,ensure_ascii=False,allow_nan=False).encode('utf-8'))<=16000,
             'RECIPE_PRODUCTION_REFERENCE_LIMIT')
     return dict(body,sha256=digest(body))
+
+
+# New owners opt in separately: earlier author/direction-only owners keep
+# exact historical media prompt identities and cannot silently acquire guidance.
+MEDIA_REFERENCE_VERSION = 'UFS_MEDIA_REFERENCE_V1'
+MEDIA_STAGES = {
+    'MASTER_IMAGE': ('masters',),
+    'STORYBOARD_IMAGE': ('shot_direction', 'keyframe'),
+    'KEYFRAME_IMAGE': ('keyframe', 'continuity'),
+    'SHOT_VIDEO': ('video', 'continuity'),
+}
+
+
+def append_media_reference(prompt, owner, task):
+    """Append scoped advisory craft, without changing native media authority."""
+    require(task in MEDIA_STAGES, 'RECIPE_MEDIA_TASK')
+    version = owner.get('ufs_media_reference_version')
+    if version is None:
+        return prompt
+    require(version == MEDIA_REFERENCE_VERSION, 'RECIPE_MEDIA_VERSION')
+    require(owner.get('ufs_production_reference_version') == PRODUCTION_REFERENCE_VERSION,
+            'RECIPE_MEDIA_OWNER')
+    plan = owner.get('ufs_recipe_plan')
+    require(isinstance(plan, dict), 'RECIPE_MEDIA_OWNER')
+    author_documents(plan)
+    refs = {}
+    for stage in MEDIA_STAGES[task]:
+        ref = stage_reference(plan, stage)
+        refs[stage] = {'guidance_en': ref['contract']['guidance_en'],
+                       'reference_sha256': ref['sha256']}
+    body = {'schema': MEDIA_REFERENCE_VERSION, 'task': task,
+            'recipe_id': plan['recipe_id'], 'recipe_plan_sha256': plan['sha256'],
+            'specialization': deepcopy(plan['catalog_selection']['selected']),
+            'stage_guidance': refs, 'policy': COMMON_CRAFT_POLICY,
+            'dispatch_authorized': False}
+    serialized = json.dumps(dict(body, sha256=digest(body)), ensure_ascii=False,
+                            sort_keys=True, allow_nan=False)
+    require(len(serialized.encode('utf-8')) <= 16000, 'RECIPE_MEDIA_REFERENCE_LIMIT')
+    return prompt + '\n\nUFS RECIPE CRAFT GUIDANCE (advisory only; the approved shot, locked dialogue, duration, native asset IDs and supplied reference images take precedence):\n' + serialized
+
+
+def media_prompt_for_project(store, pid, prompt, task):
+    from .cp07_studio_candidate import owner_path, read_owner
+    from . import gpt_gateway_link as link
+    home = store.path.parent
+    marker = owner_path(home, pid)
+    if not marker.is_file():
+        return prompt
+    candidate = link.load(marker)
+    if 'ufs_media_reference_version' not in candidate:
+        return prompt
+    return append_media_reference(prompt, read_owner(home, pid), task)

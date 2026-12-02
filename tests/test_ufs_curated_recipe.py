@@ -139,3 +139,40 @@ def test_unknown_production_version_and_tampered_plan_rejected():
         r.production_reference(owner,'SHOT_DIRECTION')
     with pytest.raises(ValueError,match='PRODUCTION_TASK'):
         r.production_reference(owner,'VIDEO_GENERATION')
+
+
+@pytest.mark.parametrize('task',sorted(r.MEDIA_STAGES))
+def test_direct_media_prompt_is_scoped_and_deterministic(task):
+    import json
+    owner=production_owner()
+    original='Exact approved prompt and locked speech'
+    assert r.append_media_reference(original,owner,task)==original
+    owner['ufs_media_reference_version']=r.MEDIA_REFERENCE_VERSION
+    out=r.append_media_reference(original,owner,task)
+    assert out.startswith(original+'\n\n')
+    assert out==r.append_media_reference(original,owner,task)
+    ref=json.loads(out.split('\n')[-1])
+    assert set(ref['stage_guidance'])==set(r.MEDIA_STAGES[task])
+    assert ref['dispatch_authorized'] is False
+    assert ref['recipe_plan_sha256']==owner['ufs_recipe_plan']['sha256']
+    assert ref['sha256']==r.digest({k:v for k,v in ref.items() if k!='sha256'})
+    assert 'existing_inputs' not in ref and 'recipe_inputs' not in ref
+
+
+def test_direct_media_version_and_tamper_fail_closed():
+    owner=production_owner()
+    owner['ufs_media_reference_version']='unknown'
+    with pytest.raises(ValueError,match='MEDIA_VERSION'):
+        r.append_media_reference('p',owner,'SHOT_VIDEO')
+    owner['ufs_media_reference_version']=r.MEDIA_REFERENCE_VERSION
+    owner['ufs_recipe_plan']['stages']['video']['guidance_en']='tampered'
+    with pytest.raises(ValueError,match='PLAN_HASH'):
+        r.append_media_reference('p',owner,'SHOT_VIDEO')
+    with pytest.raises(ValueError,match='MEDIA_TASK'):
+        r.append_media_reference('p',owner,'UNREGISTERED')
+
+
+def test_direct_media_project_legacy_identity(tmp_path):
+    from types import SimpleNamespace
+    store=SimpleNamespace(path=tmp_path/'studio.db')
+    assert r.media_prompt_for_project(store,'P','original','SHOT_VIDEO')=='original'
