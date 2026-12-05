@@ -94,6 +94,8 @@ def safe_profile_dir(home, profile_id):
 
 
 def proxy_egress(proxy, *, requester=None):
+    from .center_only_policy import require_legacy_allowed
+    require_legacy_allowed('LOCAL_PROXY_TEST')
     """A successful egress test is mandatory before browser launch."""
     import requests
     req = requester or requests.Session()
@@ -203,6 +205,8 @@ def import_muse_session(client, cookies, label, proxy, existing_account_id=""):
 def run_login(profile, proxy_password, home, client, progress=None,
               browser_factory=None, poll_interval=2, timeout_sec=900,
               proxy_checker=None):
+    from .center_only_policy import require_legacy_allowed
+    require_legacy_allowed('MUSE_LOCAL_LOGIN')
     """Worker entry, blocking until login imports or browser is closed.
 
     The human user manually signs into their own Muse account. Browser data is
@@ -341,6 +345,8 @@ def monitor_profile_dir(home, profile_id, *, source_root=None):
 
 
 def run_monitor(profile,proxy_password,home,stop,*,source_root=None):
+    from .center_only_policy import require_legacy_allowed
+    require_legacy_allowed('MUSE_LOCAL_MONITOR')
     """Open existing Studio login profile for human viewing only; never import cookies.
     Gateway owns a different session; actual gateway window/visibility is not asserted.
     """
