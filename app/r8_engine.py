@@ -97,6 +97,9 @@ def verify_film(store,home,pid,ep,check_hash=True,allow_settings_change=False):
 
 class Engine:
     def __init__(self,store,home,pid,ep,mode,client,model='',capacity=2,stop=None,notify=None,budget=300,wait_limit=1800,allow_refs=False,regen_owner='',resume=False,professional=False,parallel=False,auto_draft=False,max_attempts=MAX_ATTEMPTS,factory_scope=False,direction_gpt=None,shot_ids=None,autonomous=False,refresh_qc=False,post_endpoint=None,production_runtime=None,strict_scene_pool=False,shared_muse_health=None):
+        from .center_engine_media import MovieCenterMedia,engine_backend
+        from .center_only_policy import center_only
+        if mode!='export':engine_backend(client,pid,center_only=center_only())
         from .cp07_studio_candidate import owner_path,authorize_production,assert_non_ufs
         if mode!='export' and not owner_path(home,pid).exists():assert_non_ufs(home,pid)
         if owner_path(home,pid).exists() and mode!='export':
@@ -120,6 +123,10 @@ class Engine:
             if not strict_scene_pool or not isinstance(shared_muse_health,SharedMuseHealth):raise ValueError('SHARED_MUSE_HEALTH_REQUIRES_SCENE_POOL')
             shared_muse_health.verify_client(client)
         self.shared_muse_health=shared_muse_health
+        self.center_health=None
+        if isinstance(client,MovieCenterMedia) and mode!='export':
+            from .cp07_shared_muse_health import SharedMuseHealth
+            self.center_health=shared_muse_health if shared_muse_health is not None else SharedMuseHealth(client)
         self.autonomous=bool(autonomous);self.pool_view=None;self.resource_wait=False;self.recovery_waiting=False;self.recovery_futures={};self.review_attempts={};self.review_due={};self.deferred_until={};self.recovery_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="MuseReconcile") if self.autonomous else None
         self.post_endpoint=post_endpoint
         if post_endpoint is not None:
@@ -297,6 +304,10 @@ class Engine:
         from .hf16_legacy_recovery import refusal_recorded
         refused=[j for j in self.jobs(t) if refusal_recorded(j)]
         if refused:return False,'PROVIDER_REFUSAL_RECORDED · Job '+refused[-1]['id']+' · Không tự gửi lại/đổi Muse; giữ nguyên kết quả cũ'
+        if getattr(self,'center_health',None) is not None:
+            # This is a shared upper bound, not a local reservation or per-kind quota.
+            if self.scene_pool is None or self.scene_pool['shared_available']<=self.scene_pool_admissions+getattr(self,'master_qc_debit',0):
+                self.resource_wait=True;return False,'Đang chờ suất chung do Gateway Center báo'
         if self.parallel and not muse_pool.free_memory_ok():return False,'Đang chờ suất Muse (RAM thấp)'
         if self.autonomous:
             kind='image' if native.get_slot(self.store,self.pid,t) else 'video'
@@ -397,7 +408,7 @@ class Engine:
         if kind=='video' and refs and not self.allow_refs:raise ValueError('Cần xác nhận thử video reference tại Cài đặt')
         if self.check_stop():return
         jid=self.store.save_job(self.pid,t,'AUTO_POOL',kind)
-        if self.strict_scene_pool:
+        if self.strict_scene_pool or getattr(self,'center_health',None) is not None:
             self.scene_pool_admissions+=1
             self.state['scene_pool_admission_debit']=self.scene_pool_admissions
         if kind=='image':
@@ -436,6 +447,20 @@ class Engine:
             moved=True
         return moved
     def refresh_pool(self):
+        if getattr(self,'center_health',None) is not None:
+            if time.monotonic()-self.pool_checked<5:return
+            self.pool_checked=time.monotonic()
+            from .cp07_shared_muse_health import legacy_view
+            from .cp07_scene_pool import refresh_debit
+            report=self.center_health.refresh()
+            self.scene_pool=report['observation'];self.pool_view=legacy_view(self.scene_pool)
+            self.scene_pool_admissions=refresh_debit(self.inflight)
+            self.pool_count=None if self.scene_pool is None else self.scene_pool['ready_or_busy_total']
+            self.capacity=min(self.configured_capacity,self.pool_count or 0)
+            self.state.update(shared_muse_health=report,scene_pool=self.scene_pool,
+                scene_pool_capacity=self.capacity,scene_pool_admission_debit=self.scene_pool_admissions,
+                pool_count=self.pool_count,pool_capacity=self.capacity,pool_view=self.pool_view)
+            return
         if self.autonomous:
             if time.monotonic()-self.pool_checked<5:return
             self.pool_checked=time.monotonic()
