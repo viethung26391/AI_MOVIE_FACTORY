@@ -73,6 +73,18 @@ def engine_download_suffix(client, project, local_job, remote_job, asset, kind, 
 
 
 
+def canonical_center_project(project):
+    """Map the Store's uppercase native ID without renaming any local data.
+    Lowercase mov_<hex> is reserved as the wire representation of a native ID.
+    Other canonical identifiers remain usable for isolated SDK fixtures.
+    """
+    require(isinstance(project,str),'CENTER_PROJECT_ID')
+    if re.fullmatch(r'MOV_[0-9A-F]{10}',project):return project.lower()
+    require(re.fullmatch(r'[a-z0-9_.-]{1,96}',project) is not None and project not in ('.','..')
+            and not re.fullmatch(r'mov_[0-9a-f]{10}',project),'CENTER_PROJECT_ID')
+    return project
+
+
 class MovieCenterMedia:
     """Maps existing local job IDs to SDK task IDs; SDK owns durable receipt journal.
     Instantiate only for an explicitly selected Center project. Legacy jobs are
@@ -80,9 +92,11 @@ class MovieCenterMedia:
     """
     def __init__(self, client, root, *, project, image_options_by_size=None):
         self.root=Path(root).resolve(strict=True)
-        require(self.root.is_dir() and client.tool=='movie' and client.project==project and Path(client.root).resolve()==self.root, 'CENTER_PROJECT_SCOPE')
+        wire_project=canonical_center_project(project)
+        require(self.root.is_dir() and client.tool=='movie' and client.project==wire_project and Path(client.root).resolve()==self.root, 'CENTER_PROJECT_SCOPE')
         self.client=client
         self.project=project
+        self.center_project=wire_project
         self.db=inside(self.root,Path(client.db))
         from copy import deepcopy
         require(image_options_by_size is None or (isinstance(image_options_by_size,dict)
@@ -101,7 +115,7 @@ class MovieCenterMedia:
         with closing(sqlite3.connect(self.db.as_uri()+'?mode=ro',uri=True,timeout=10)) as c:
             c.row_factory=sqlite3.Row
             owner=c.execute('SELECT tool,project FROM ownership WHERE id=1').fetchone()
-            require(owner is not None and tuple(owner)==('movie',self.project),'CENTER_JOURNAL_SCOPE')
+            require(owner is not None and tuple(owner)==('movie',self.center_project),'CENTER_JOURNAL_SCOPE')
             row=c.execute('SELECT task,job,request,state FROM receipts WHERE '+field+'=?',(value,)).fetchone()
             return dict(row) if row else None
 
@@ -119,7 +133,7 @@ class MovieCenterMedia:
         return d
 
     def _normalize(self, d, task, kind):
-        require(isinstance(d,dict) and d.get('tool')=='movie' and d.get('project')==self.project and d.get('task')==task and d.get('provider')=='muse' and d.get('op')==kind,'CENTER_RECEIPT_SCOPE')
+        require(isinstance(d,dict) and d.get('tool')=='movie' and d.get('project')==self.center_project and d.get('task')==task and d.get('provider')=='muse' and d.get('op')==kind,'CENTER_RECEIPT_SCOPE')
         job=d.get('id');require(isinstance(job,str) and re.fullmatch('[a-f0-9]{32}',job),'CENTER_JOB_ID')
         state=STATES.get(d.get('state'),'UNKNOWN')
         assets=[]
@@ -161,7 +175,7 @@ class MovieCenterMedia:
             require(bool(old['job']),'CENTER_UNKNOWN_NO_AUTOMATIC_RESEND')
             return self._normalize(self.client.status(task),task,kind)
         # Stage exact bytes via SDK; reuse already verified uploads.
-        inventory={x['upload_id']:x for x in self.client.client.media_uploads(self.project)['uploads']} if records else {}
+        inventory={x['upload_id']:x for x in self.client.client.media_uploads(self.center_project)['uploads']} if records else {}
         for rid,p,mime,h,n in records:
             m=inventory.get(rid)
             if m is None:m=self.client.stage(rid,p,mime)
