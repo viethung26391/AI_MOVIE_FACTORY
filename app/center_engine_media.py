@@ -104,6 +104,26 @@ class MovieCenterMedia:
             'CENTER_IMAGE_OPTIONS_MAPPING_INVALID')
         self.image_options_by_size=deepcopy(image_options_by_size or {})
 
+    @classmethod
+    def from_center(cls, center, root, *, project, image_options_by_size=None):
+        """Consume the installed Center SDK; never enroll a project or use admin keys."""
+        wire=canonical_center_project(project)
+        root=Path(root).resolve(strict=True)
+        require(root.is_dir(),'CENTER_PROJECT_ROOT_REQUIRED')
+        info=center.discover()
+        require(isinstance(info,dict) and info.get('tool')=='movie' and
+                info.get('center')=='http://127.0.0.1:18702' and
+                info.get('paid_api_enabled') is False,'CENTER_PRIMARY_MOVIE_SCOPE')
+        muse=info.get('providers',{}).get('muse',{})
+        require(muse.get('granted') is True and muse.get('production') is True,'CENTER_MUSE_PRODUCTION_UNVERIFIED')
+        sdk=center.muse(wire,root)
+        require(getattr(sdk.client,'base',None)=='http://127.0.0.1:18702','CENTER_PRIMARY_REQUIRED')
+        port=cls(sdk,root,project=project,image_options_by_size=image_options_by_size)
+        port.capability()
+        inventory=sdk.client.media_uploads(wire)
+        require(inventory.get('project')==wire and isinstance(inventory.get('uploads'),list),'CENTER_PROJECT_GRANT_UNVERIFIED')
+        return port
+
     @staticmethod
     def task_id(key):
         require(isinstance(key,str) and re.fullmatch(r'J_[0-9A-F]{12}',key) is not None,'LOCAL_JOB_ID_REQUIRED')
@@ -183,6 +203,63 @@ class MovieCenterMedia:
         kw={k:v for k,v in [('duration',duration),('size',size),('image_options',image_options)] if v is not None}
         d=self.client.submit(task,kind,prompt,references=[r[0] for r in records],**kw)
         return self._normalize(d,task,kind)
+
+    def check_text_ready(self):
+        from .cp07_scene_pool import observe_center
+        view=observe_center(self.capability())
+        require(view is not None and view['shared_available']>0,'CENTER_TEXT_PRE_SEND_NOT_READY')
+
+    def text_chat(self,key,prompt,*,approved=False,timeout=1850):
+        """Plain text chat over the existing SDK; no native-file or media-QC claim.
+        A known task is only queried/collected. Missing or unbound receipts are
+        never silently replayed. The caller must authorize a fresh request.
+        """
+        require(type(approved) is bool,'CENTER_TEXT_APPROVAL_INVALID')
+        require(isinstance(key,str) and re.fullmatch(r'[a-f0-9]{64}',key),'CENTER_TEXT_KEY_INVALID')
+        require(isinstance(prompt,str) and prompt.strip() and len(prompt)<=200000
+                and len(prompt.encode('utf-8'))<=512000,'CENTER_TEXT_PROMPT_LIMIT')
+        require(type(timeout) is int and 1<=timeout<=3600,'CENTER_TEXT_TIMEOUT')
+        task='chat-'+key
+        row=self._row('task',task)
+        if row is None:
+            require(approved,'CENTER_TEXT_NO_RECEIPT_NO_RESEND')
+            self.check_text_ready()
+            d=self.client.submit(task,'chat',prompt,references=[])
+            row=self._row('task',task)
+        else:
+            require(bool(row['job']),'CENTER_TEXT_UNKNOWN_NO_RESEND')
+            d=None
+        require(row is not None and isinstance(row.get('job'),str)
+                and re.fullmatch(r'[a-f0-9]{32}',row['job']),'CENTER_TEXT_JOB_UNBOUND')
+        request=json.loads(row['request'])
+        require(request.get('operation')=='chat' and request.get('prompt')==prompt
+                and request.get('ordered_references')==[] and not any(k in request for k in
+                    ('chat_options','image_options','output_options','duration','size')),
+                'CENTER_TEXT_REQUEST_CHANGED')
+        job=row['job']
+        def verify_status(value):
+            require(isinstance(value,dict) and value.get('tool')=='movie'
+                    and value.get('project')==self.center_project and value.get('task')==task
+                    and value.get('provider')=='muse' and value.get('op')=='chat'
+                    and value.get('id')==job,'CENTER_TEXT_RECEIPT_SCOPE')
+            return value
+        d=verify_status(self.client.status(task) if d is None else d)
+        if d.get('state') not in ('SUCCEEDED','FAILED','CANCELLED','UNKNOWN'):
+            d=verify_status(self.client.wait(task,timeout=timeout,poll=3))
+        require(d.get('state')=='SUCCEEDED','CENTER_TEXT_RESULT_NOT_COMPLETE_NO_RESEND')
+        receipt=d.get('receipt');result=d.get('result')
+        require(isinstance(receipt,str) and bool(receipt) and isinstance(result,dict)
+                and result.get('kind')=='text' and isinstance(result.get('text'),str),
+                'CENTER_TEXT_MANIFEST_INVALID')
+        collected=self.client.collect(task)
+        text=collected.get('text')
+        require(collected.get('kind')=='text' and collected.get('job')==job
+                and collected.get('receipt')==receipt and text==result['text']
+                and bool(text.strip()) and len(text.encode('utf-8'))<=2400000,
+                'CENTER_TEXT_COLLECT_MISMATCH')
+        return {'backend':'HUB','center_task':task,'center_job_id':job,
+                'state':'COMPLETED','text':text,'output_sha256':hashlib.sha256(text.encode('utf-8')).hexdigest(),
+                'safe_retry':False}
 
     def job_by_key(self,key,kind):
         task=self.task_id(key);r=self._row('task',task)
