@@ -49,6 +49,30 @@ STATES={'QUEUED':'started','RESERVED':'started','RUNNING':'started','SUCCEEDED':
 EXTENSIONS={'image':{'.png','.jpg','.jpeg','.webp','.gif'},'video':{'.mp4','.webm'}}
 
 
+def artifact_suffix(asset, kind, *, job=None):
+    require(isinstance(asset,str) and kind in EXTENSIONS,'CENTER_ASSET_ID')
+    m=re.fullmatch(r'center:([a-f0-9]{32}):(image|video):([a-z0-9]+)',asset)
+    require(m is not None and m[2]==kind and '.'+m[3] in EXTENSIONS[kind],'CENTER_ASSET_ID')
+    require(job is None or m[1]==job,'CENTER_ASSET_JOB_MISMATCH')
+    return '.'+m[3]
+
+
+def engine_download_suffix(client, project, local_job, remote_job, asset, kind, *, center_only=False):
+    """Choose the format before R8 creates the path. Never route a Center
+    artifact through a legacy client, or a legacy artifact through Center.
+    """
+    require(kind in EXTENSIONS,'CENTER_MEDIA_KIND')
+    is_center=isinstance(client,MovieCenterMedia)
+    if is_center:
+        require(client.project==project,'CENTER_PROJECT_SCOPE')
+        client.assert_owned_job(local_job,remote_job,kind)
+        return artifact_suffix(asset,kind,job=remote_job)
+    require(not center_only and not (isinstance(asset,str) and asset.startswith('center:')),
+            'CENTER_DOWNLOAD_REQUIRES_SCOPED_CLIENT')
+    return '.mp4' if kind=='video' else '.png'
+
+
+
 class MovieCenterMedia:
     """Maps existing local job IDs to SDK task IDs; SDK owns durable receipt journal.
     Instantiate only for an explicitly selected Center project. Legacy jobs are
@@ -76,6 +100,14 @@ class MovieCenterMedia:
             row=c.execute('SELECT task,job,request,state FROM receipts WHERE '+field+'=?',(value,)).fetchone()
             return dict(row) if row else None
 
+    def assert_owned_job(self, key, job, kind):
+        task=self.task_id(key)
+        require(kind in EXTENSIONS and isinstance(job,str) and re.fullmatch('[a-f0-9]{32}',job),'CENTER_JOB_ID')
+        row=self._row('task',task)
+        require(row is not None and row['job']==job,'CENTER_LOCAL_JOB_MISMATCH')
+        require(json.loads(row['request']).get('operation')==kind,'CENTER_JOB_KIND_MISMATCH')
+        return task
+
     def capability(self):
         d=self.client.capability()
         require(d.get('scope')=='MUSE_ONLY' and d.get('paid_api_enabled') is False,'CENTER_CAPABILITY_SCOPE')
@@ -92,7 +124,7 @@ class MovieCenterMedia:
             else:
                 ext=Path(m.get('relative_path','')).suffix.lower()
                 require(ext in EXTENSIONS[kind] and re.fullmatch('[a-f0-9]{64}',m.get('sha256','')) is not None and type(m.get('size_bytes')) is int and 0<m['size_bytes']<=100*1024*1024,'CENTER_ARTIFACT_MANIFEST')
-                assets=[{'type':kind,'assetId':'center:'+job+':'+kind+':'+ext[1:],'mime':MIMES.get(ext,'application/octet-stream')}]
+                assets=[{'type':kind,'assetId':'center:'+job+':'+kind+':'+ext[1:],'mime':MIMES.get(ext,'application/octet-stream'),'sha256':m['sha256'],'size_bytes':m['size_bytes']}]
         # Do not expose raw provider payload, token or error text to legacy UI.
         return {'jobid':job,'id':job,'status':state,'result':{'assets':assets},'error':None if state not in ('failed','UNKNOWN') else 'CENTER_'+state.upper(),'backend':'HUB','center_task':task}
 
@@ -156,6 +188,8 @@ class MovieCenterMedia:
         result=self.client.collect(row['task'])
         require(result.get('kind')==kind and result.get('job')==m[1],'CENTER_COLLECT_SCOPE')
         p=inside(self.root,self.root/result['relative_path'])
+        manifest=d['result']['assets'][0]
+        require((result.get('sha256'),result.get('size_bytes'))==(manifest['sha256'],manifest['size_bytes']),'CENTER_COLLECT_MANIFEST_MISMATCH')
         require(p.suffix.lower()==target.suffix.lower() and p.stat().st_size==result['size_bytes'] and digest(p)==result['sha256'],'CENTER_COLLECT_HASH')
         target.parent.mkdir(parents=True,exist_ok=True)
         # Never overwrite a prior result; publish an exclusive hard link to verified temp bytes.
