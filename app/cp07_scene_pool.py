@@ -158,3 +158,24 @@ class DirectionTurns:
         # Called only for the existing explicit Deferred signal, not UNKNOWN,
         # a refusal, a transport error, or a failed/invalid creative response.
         self.not_before[scene_id]=now+5
+
+
+CENTER_SCHEMA='CP07_CENTER_SHARED_OBSERVATION_V1'
+
+
+def observe_center(cap):
+    """Aggregate admission bound, never an account or per-operation inventory."""
+    if not isinstance(cap,dict) or cap.get('scope')!='MUSE_ONLY':return None
+    if (cap.get('paid_api_enabled') is not False or cap.get('status')!='OBSERVED'
+        or cap.get('paused') is not False or cap.get('resource_guard') is not True):return None
+    fields=('account_count','configured_concurrency','available','busy')
+    if any(type(cap.get(k)) is not int or cap[k]<0 for k in fields):return None
+    total,limit,available,busy=(cap[k] for k in fields)
+    # Concurrency is an upper bound, not a number of independently eligible accounts.
+    if busy+available>min(total,limit):return None
+    return {'schema':CENTER_SCHEMA,'accounts':[],
+            'free':{k:available for k in KINDS},
+            'shared_available':available,'configured_concurrency':limit,
+            'ready_or_busy_total':busy+available,'busy':busy,'total':total,
+            'kind_capacity_verified':False,
+            'authority':'CENTER_SHARED_BOUND_ONLY_CENTER_OWNS_LEASES'}
