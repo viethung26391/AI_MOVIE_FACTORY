@@ -1,0 +1,176 @@
+"""Movie Engine media boundary, candidate. Delegates to official Center SDK.
+No gateway credentials, scheduling, direct provider fallback or implicit sends.
+The caller supplies a project-scoped Muse client and physical media root.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import re
+import os
+import tempfile
+from pathlib import Path
+from contextlib import closing
+import sqlite3
+
+
+class CenterMediaBlocked(RuntimeError):
+    pass
+
+
+def require(ok, code):
+    if not ok:
+        raise CenterMediaBlocked(code)
+
+
+def digest(p):
+    with Path(p).open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def inside(root, path, *, exists=True):
+    path = Path(path)
+    require(path.is_absolute(), 'ABSOLUTE_MEDIA_PATH_REQUIRED')
+    require(path.is_relative_to(root), 'MEDIA_OUTSIDE_PROJECT')
+    for p in (path, *path.parents):
+        require(not p.is_symlink() and not (p.exists() and getattr(p.lstat(), 'st_file_attributes', 0) & 1024), 'MEDIA_REPARSE_DENIED')
+        if p == root:
+            break
+    require(path.resolve(strict=exists).is_relative_to(root), 'MEDIA_OUTSIDE_PROJECT')
+    return path
+
+
+MIMES = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
+         '.mp4':'video/mp4','.mov':'video/quicktime','.wav':'audio/wav','.mp3':'audio/mpeg',
+         '.txt':'text/plain','.json':'application/json','.csv':'text/csv','.pdf':'application/pdf',
+         '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+         '.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.zip':'application/zip'}
+STATES={'QUEUED':'started','RESERVED':'started','RUNNING':'started','SUCCEEDED':'completed',
+        'FAILED':'failed','CANCELLED':'failed','UNKNOWN':'UNKNOWN'}
+EXTENSIONS={'image':{'.png','.jpg','.jpeg','.webp','.gif'},'video':{'.mp4','.webm'}}
+
+
+class MovieCenterMedia:
+    """Maps existing local job IDs to SDK task IDs; SDK owns durable receipt journal.
+    Instantiate only for an explicitly selected Center project. Legacy jobs are
+    not imported or replayed. This port does not implement legacy account APIs.
+    """
+    def __init__(self, client, root, *, project):
+        self.root=Path(root).resolve(strict=True)
+        require(self.root.is_dir() and client.tool=='movie' and client.project==project and Path(client.root).resolve()==self.root, 'CENTER_PROJECT_SCOPE')
+        self.client=client
+        self.project=project
+        self.db=inside(self.root,Path(client.db))
+
+    @staticmethod
+    def task_id(key):
+        require(isinstance(key,str) and re.fullmatch(r'J_[0-9A-F]{12}',key) is not None,'LOCAL_JOB_ID_REQUIRED')
+        return 'engine-'+key.lower()
+
+    def _row(self, field, value):
+        require(field in ('task','job'),'INVALID_LOOKUP')
+        # Read-only query of the *existing SDK* journal. Do not create a second job queue.
+        with closing(sqlite3.connect(self.db.as_uri()+'?mode=ro',uri=True,timeout=10)) as c:
+            c.row_factory=sqlite3.Row
+            owner=c.execute('SELECT tool,project FROM ownership WHERE id=1').fetchone()
+            require(owner is not None and tuple(owner)==('movie',self.project),'CENTER_JOURNAL_SCOPE')
+            row=c.execute('SELECT task,job,request,state FROM receipts WHERE '+field+'=?',(value,)).fetchone()
+            return dict(row) if row else None
+
+    def capability(self):
+        d=self.client.capability()
+        require(d.get('scope')=='MUSE_ONLY' and d.get('paid_api_enabled') is False,'CENTER_CAPABILITY_SCOPE')
+        return d
+
+    def _normalize(self, d, task, kind):
+        require(isinstance(d,dict) and d.get('tool')=='movie' and d.get('project')==self.project and d.get('task')==task and d.get('provider')=='muse' and d.get('op')==kind,'CENTER_RECEIPT_SCOPE')
+        job=d.get('id');require(isinstance(job,str) and re.fullmatch('[a-f0-9]{32}',job),'CENTER_JOB_ID')
+        state=STATES.get(d.get('state'),'UNKNOWN')
+        assets=[]
+        if state=='completed':
+            m=(d.get('result') or {}).get('artifact')
+            if not isinstance(m,dict):state='UNKNOWN'
+            else:
+                ext=Path(m.get('relative_path','')).suffix.lower()
+                require(ext in EXTENSIONS[kind] and re.fullmatch('[a-f0-9]{64}',m.get('sha256','')) is not None and type(m.get('size_bytes')) is int and 0<m['size_bytes']<=100*1024*1024,'CENTER_ARTIFACT_MANIFEST')
+                assets=[{'type':kind,'assetId':'center:'+job+':'+kind+':'+ext[1:],'mime':MIMES.get(ext,'application/octet-stream')}]
+        # Do not expose raw provider payload, token or error text to legacy UI.
+        return {'jobid':job,'id':job,'status':state,'result':{'assets':assets},'error':None if state not in ('failed','UNKNOWN') else 'CENTER_'+state.upper(),'backend':'HUB','center_task':task}
+
+    def submit(self, key, kind, prompt, refs=(), *, approved=False, size=None, duration=None, image_options=None):
+        require(approved is True,'EXPLICIT_GENERATION_APPROVAL_REQUIRED')
+        require(kind in ('image','video'),'MEDIA_KIND')
+        require(isinstance(prompt,str) and bool(prompt.strip()) and len(prompt)<=200000,'PROMPT_REQUIRED')
+        task=self.task_id(key)
+        # The SDK enforces actual capability and options. Do not silently drop options.
+        cap=self.capability()
+        if kind=='video':
+            v=cap.get('video_options',{})
+            require(duration in v.get('duration',[]) and size in v.get('size',[]),'CENTER_VIDEO_OPTIONS_UNAVAILABLE')
+        else:
+            require(duration is None and size is None,'IMAGE_SIZE_MUST_USE_VERIFIED_IMAGE_OPTIONS')
+        require(isinstance(refs,(list,tuple)) and len(refs)<=10,'REFERENCE_COUNT')
+        records=[];total=0
+        for i, item in enumerate(refs):
+            require(isinstance(item,dict) and set(item)=={'path','sha256'},'REFERENCE_SCHEMA')
+            p=inside(self.root,Path(item['path']));h=digest(p);n=p.stat().st_size
+            require(h==item['sha256'] and 0<n<=40*1024*1024 and p.suffix.lower() in MIMES,'REFERENCE_INVALID')
+            total+=n;records.append(('ref-'+str(i)+'-'+h[:40],p,MIMES[p.suffix.lower()],h,n))
+        require(total<=100*1024*1024,'REFERENCE_TOTAL')
+        old=self._row('task',task)
+        # The SDK's existing immutable request is authoritative. Never re-submit a known job.
+        if old:
+            request=json.loads(old['request'])
+            require(request.get('operation')==kind and request.get('prompt')==prompt and request.get('ordered_references')==[r[0] for r in records] and request.get('duration')==duration and request.get('size')==size and request.get('image_options')==image_options,'CENTER_TASK_REQUEST_CHANGED')
+            require(bool(old['job']),'CENTER_UNKNOWN_NO_AUTOMATIC_RESEND')
+            return self._normalize(self.client.status(task),task,kind)
+        # Stage exact bytes via SDK; reuse already verified uploads.
+        inventory={x['upload_id']:x for x in self.client.client.media_uploads(self.project)['uploads']} if records else {}
+        for rid,p,mime,h,n in records:
+            m=inventory.get(rid)
+            if m is None:m=self.client.stage(rid,p,mime)
+            require(m.get('upload_id')==rid and m.get('sha256')==h and m.get('size_bytes')==n and m.get('mime')==mime and m.get('state')=='BYTES_VERIFIED','REFERENCE_STAGING_MISMATCH')
+        kw={k:v for k,v in [('duration',duration),('size',size),('image_options',image_options)] if v is not None}
+        d=self.client.submit(task,kind,prompt,references=[r[0] for r in records],**kw)
+        return self._normalize(d,task,kind)
+
+    def job_by_key(self,key,kind):
+        task=self.task_id(key);r=self._row('task',task)
+        require(r is not None and bool(r['job']),'CENTER_RECEIPT_NOT_FOUND_NO_RESEND')
+        return self._normalize(self.client.status(task),task,kind)
+
+    def job(self,job,kind):
+        require(isinstance(job,str) and re.fullmatch('[a-f0-9]{32}',job) is not None,'CENTER_JOB_ID')
+        row=self._row('job',job);require(row is not None,'CENTER_JOB_NOT_OWNED')
+        d=self._normalize(self.client.status(row['task']),row['task'],kind)
+        require(d['id']==job,'CENTER_JOB_CHANGED');return d
+
+    def download(self,asset,target,kind):
+        require(isinstance(asset,str),'CENTER_ASSET_ID')
+        m=re.fullmatch(r'center:([a-f0-9]{32}):(image|video):([a-z0-9]+)',asset)
+        require(m is not None and m[2]==kind and '.'+m[3] in EXTENSIONS[kind],'CENTER_ASSET_ID')
+        target=inside(self.root,Path(target),exists=False)
+        require(target.suffix.lower()=='.'+m[3],'CENTER_OUTPUT_EXTENSION_MISMATCH')
+        require(not target.exists(),'CENTER_OUTPUT_ALREADY_EXISTS')
+        row=self._row('job',m[1]);require(row is not None,'CENTER_JOB_NOT_OWNED')
+        d=self.job(m[1],kind);require(d['status']=='completed' and d['result']['assets'][0]['assetId']==asset,'CENTER_RESULT_NOT_READY')
+        result=self.client.collect(row['task'])
+        require(result.get('kind')==kind and result.get('job')==m[1],'CENTER_COLLECT_SCOPE')
+        p=inside(self.root,self.root/result['relative_path'])
+        require(p.suffix.lower()==target.suffix.lower() and p.stat().st_size==result['size_bytes'] and digest(p)==result['sha256'],'CENTER_COLLECT_HASH')
+        target.parent.mkdir(parents=True,exist_ok=True)
+        # Never overwrite a prior result; publish an exclusive hard link to verified temp bytes.
+        tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as f:
+                tmp=Path(f.name)
+                with p.open('rb') as src:
+                    while True:
+                        b=src.read(1024*1024)
+                        if not b:break
+                        f.write(b)
+                f.flush();os.fsync(f.fileno())
+            require(digest(tmp)==result['sha256'],'CENTER_COPY_HASH')
+            os.link(tmp,target)
+        finally:
+            if tmp is not None:tmp.unlink(missing_ok=True)
+        return str(target)
