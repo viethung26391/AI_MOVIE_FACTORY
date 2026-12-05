@@ -289,7 +289,23 @@ try {
             Invoke-OfflineChecks -TestRoot $TestRoot
             if ($CenterCandidate) {
                 Write-Host '===== CENTER CANDIDATE STUDIO OFFLINE PASS ONLY =====' -ForegroundColor Green
-                [ordered]@{commit=$Commit;studio_offline='PASS';legacy_gateway_runtime='NOT_RUN';center_live='NOT_RUN';production_dispatch=$false;main_updated=$false;release_count_increment=0} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Run 'center-candidate-status.json') -Encoding UTF8
+                $CenterStatus = 'NOT_CONFIGURED'
+                if ($env:HUNGPV_CENTER_SDK_ROOT -and $env:HUNGPV_MOVIE_CENTER_CREDENTIAL) {
+                    # Only scoped SDK observation. No enrollment, token output or provider action.
+                    $CenterStatus = 'PREFLIGHT_BLOCKED'
+                    $CenterJson = & $Py -E -s -B -X utf8 (Join-Path $TestRoot 'CHECK_GATEWAY_CENTER.py') --sdk-root $env:HUNGPV_CENTER_SDK_ROOT --credential $env:HUNGPV_MOVIE_CENTER_CREDENTIAL
+                    if ($LASTEXITCODE -eq 0) {
+                        try {
+                            $CenterResult = ($CenterJson -join "`n") | ConvertFrom-Json
+                            if ($CenterResult.connection -eq 'PREFLIGHT_VERIFIED' -and $CenterResult.tool_id -eq 'ai_movie_factory' -and $CenterResult.production_ready -is [bool] -and !$CenterResult.production_ready -and $CenterResult.dispatch_enabled -is [bool] -and !$CenterResult.dispatch_enabled) {
+                                $CenterStatus = 'PREFLIGHT_VERIFIED'
+                                $CenterResult | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Run 'center-observation.json') -Encoding UTF8
+                            }
+                        } catch { $CenterStatus = 'PREFLIGHT_BLOCKED' }
+                    }
+                }
+                Write-Host "CENTER CONNECTION: $CenterStatus (no production dispatch)"
+                [ordered]@{commit=$Commit;studio_offline='PASS';legacy_gateway_runtime='NOT_RUN';center_preflight=$CenterStatus;center_provider_live='NOT_RUN';production_dispatch=$false;main_updated=$false;release_count_increment=0} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Run 'center-candidate-status.json') -Encoding UTF8
             } else { Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green }
             Write-Host 'Production database backup/rollback, real launcher and live production are separate acceptance gates.'
         } finally {
