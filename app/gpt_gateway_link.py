@@ -67,6 +67,8 @@ class Client:
         require(isinstance(key,str) and 20<=len(key)<=256 and not any(c.isspace() for c in key),'LOCAL_KEY_REQUIRED')
         self.key=key;self.base=f'http://127.0.0.1:{port}';self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     def call(self,path,body=None):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('GPT_LEGACY_GATEWAY')
         require(path in ('/health','/accounts','/workflows','/jobs') or re.fullmatch(r'/jobs/[a-f0-9]{32}(/result)?',path) or re.fullmatch(r'/jobs/by-idem/[A-Za-z0-9_-]{1,120}',path),'PATH_INVALID')
         if path == '/jobs' and body is not None:
             require(isinstance(body,dict),'INVALID_JOB_BODY')
