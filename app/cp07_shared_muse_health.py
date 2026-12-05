@@ -1,8 +1,8 @@
 """Shared authenticated Muse health reader, NOT a second resource pool.
 
-Only existing local gateway GET endpoints are used, with a forked session.
-No raw credentials or account payloads are retained. No account lease, test,
-session renewal, retry or media submission is performed by this service.
+Center uses its existing scoped aggregate capability observation. The legacy
+reader remains for old offline fixtures. Neither creates leases or sends AI.
+No raw credentials or account payloads are retained.
 """
 from copy import deepcopy
 from threading import Lock
@@ -17,7 +17,7 @@ class SharedMuseHealth:
         if not isinstance(client,(MuseClient,MovieCenterMedia)):raise RouteError('SHARED_MUSE_CLIENT_REQUIRED')
         self._client=client
         self._center=isinstance(client,MovieCenterMedia)
-        self.base='http://127.0.0.1:18702' if self._center else client.base
+        self.base=None if self._center else client.base
         self._lock=Lock()
         self._latest=None
 
