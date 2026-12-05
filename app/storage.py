@@ -844,16 +844,19 @@ class Store:
             self._bump(pid,'RESULT_APPLIED',f'{propid}; {len(data.get("scenes",[]))} scenes, {len(data.get("shots",[]))} shots')
         return {'characters':len(data.get('characters',[])),'environments':len(data.get('environments',[])),
                 'scenes':len(data.get('scenes',[])),'shots':len(data.get('shots',[]))}
-    def save_job(self,pid,shotid,email,kind='video'):
+    def save_job(self,pid,shotid,email,kind='video',*,backend=None):
+        if backend not in (None,'HUB','LEGACY'):raise ValueError('INVALID_JOB_BACKEND')
         jobid='J_'+uuid.uuid4().hex[:12].upper()
         with self.transaction():
-            self.db.execute('INSERT INTO muse_jobs(id,project_id,shot_id,account_email,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
-                (jobid,pid,shotid,email,kind,'SUBMITTING',utcnow(),utcnow()))
+            self.db.execute('INSERT INTO muse_jobs(id,project_id,shot_id,account_email,kind,status,created_at,updated_at,response_json) VALUES(?,?,?,?,?,?,?,?,?)',
+                (jobid,pid,shotid,email,kind,'SUBMITTING',utcnow(),utcnow(),json.dumps({'backend':backend} if backend else {})))
             self._event(pid,'MUSE_SUBMITTING',jobid)
         return jobid
     def update_job(self,job_id,status,provider_jobid=None,asset_id=None,media_path=None,raw=None,error=None):
         old=self.one('SELECT * FROM muse_jobs WHERE id=?',(job_id,))
         if not old:raise ValueError('Job không tồn tại')
+        from .center_engine_media import preserve_job_backend
+        raw=preserve_job_backend(old,raw)
         payload=(status,provider_jobid if provider_jobid is not None else old['provider_jobid'],
                  asset_id if asset_id is not None else old['asset_id'],
                  media_path if media_path is not None else old['media_path'],
