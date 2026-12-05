@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from contextlib import closing
 import sqlite3
+from filelock import FileLock
 
 
 class CenterMediaBlocked(RuntimeError):
@@ -40,7 +41,7 @@ def inside(root, path, *, exists=True):
 
 
 MIMES = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
-         '.mp4':'video/mp4','.mov':'video/quicktime','.wav':'audio/wav','.mp3':'audio/mpeg',
+         '.gif':'image/gif','.webm':'video/webm','.mp4':'video/mp4','.mov':'video/quicktime','.wav':'audio/wav','.mp3':'audio/mpeg',
          '.txt':'text/plain','.json':'application/json','.csv':'text/csv','.pdf':'application/pdf',
          '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
          '.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.zip':'application/zip'}
@@ -167,7 +168,18 @@ class MovieCenterMedia:
         # Do not expose raw provider payload, token or error text to legacy UI.
         return {'jobid':job,'id':job,'status':state,'result':{'assets':assets},'error':None if state not in ('failed','UNKNOWN') else 'CENTER_'+state.upper(),'backend':'HUB','center_task':task}
 
+    def _task_lock(self, task):
+        # The SDK journal is durable, but its first network write happens after
+        # the SQLite transaction. Serialize the same logical task across Movie
+        # workers/processes, without introducing a second job database.
+        require(re.fullmatch(r'[a-z0-9_.-]{1,96}',task) is not None,'CENTER_TASK_ID')
+        return FileLock(str(inside(self.root,self.root/('.center-'+task+'.lock'),exists=False)),timeout=15)
+
     def submit(self, key, kind, prompt, refs=(), *, approved=False, size=None, duration=None, image_options=None):
+        with self._task_lock(self.task_id(key)):
+            return self._submit_locked(key,kind,prompt,refs,approved=approved,size=size,duration=duration,image_options=image_options)
+
+    def _submit_locked(self, key, kind, prompt, refs=(), *, approved=False, size=None, duration=None, image_options=None):
         require(approved is True,'EXPLICIT_GENERATION_APPROVAL_REQUIRED')
         require(kind in ('image','video'),'MEDIA_KIND')
         require(isinstance(prompt,str) and bool(prompt.strip()) and len(prompt)<=200000,'PROMPT_REQUIRED')
@@ -193,7 +205,7 @@ class MovieCenterMedia:
             request=json.loads(old['request'])
             require(request.get('operation')==kind and request.get('prompt')==prompt and request.get('ordered_references')==[r[0] for r in records] and request.get('duration')==duration and request.get('size')==size and request.get('image_options')==image_options,'CENTER_TASK_REQUEST_CHANGED')
             require(bool(old['job']),'CENTER_UNKNOWN_NO_AUTOMATIC_RESEND')
-            return self._normalize(self.client.status(task),task,kind)
+            return self._bound_media_result(self.client.status(task),task,kind,expected_job=old['job'])
         # Stage exact bytes via SDK; reuse already verified uploads.
         inventory={x['upload_id']:x for x in self.client.client.media_uploads(self.center_project)['uploads']} if records else {}
         for rid,p,mime,h,n in records:
@@ -202,7 +214,14 @@ class MovieCenterMedia:
             require(m.get('upload_id')==rid and m.get('sha256')==h and m.get('size_bytes')==n and m.get('mime')==mime and m.get('state')=='BYTES_VERIFIED','REFERENCE_STAGING_MISMATCH')
         kw={k:v for k,v in [('duration',duration),('size',size),('image_options',image_options)] if v is not None}
         d=self.client.submit(task,kind,prompt,references=[r[0] for r in records],**kw)
-        return self._normalize(d,task,kind)
+        return self._bound_media_result(d,task,kind)
+
+    def _bound_media_result(self, d, task, kind, *, expected_job=None):
+        result=self._normalize(d,task,kind)
+        row=self._row('task',task)
+        require(row is not None and row['job']==result['id'] and (expected_job is None or expected_job==result['id']),'CENTER_JOB_CHANGED')
+        require(json.loads(row['request']).get('operation')==kind,'CENTER_JOB_KIND_MISMATCH')
+        return result
 
     def check_text_ready(self):
         from .cp07_scene_pool import observe_center
@@ -220,6 +239,10 @@ class MovieCenterMedia:
                 and len(prompt.encode('utf-8'))<=512000,'CENTER_TEXT_PROMPT_LIMIT')
         require(type(timeout) is int and 1<=timeout<=3600,'CENTER_TEXT_TIMEOUT')
         task='chat-'+key
+        with self._task_lock(task):
+            return self._text_chat_locked(task,prompt,approved=approved,timeout=timeout)
+
+    def _text_chat_locked(self,task,prompt,*,approved,timeout):
         row=self._row('task',task)
         if row is None:
             require(approved,'CENTER_TEXT_NO_RECEIPT_NO_RESEND')
@@ -264,12 +287,12 @@ class MovieCenterMedia:
     def job_by_key(self,key,kind):
         task=self.task_id(key);r=self._row('task',task)
         require(r is not None and bool(r['job']),'CENTER_RECEIPT_NOT_FOUND_NO_RESEND')
-        return self._normalize(self.client.status(task),task,kind)
+        return self._bound_media_result(self.client.status(task),task,kind,expected_job=r['job'])
 
     def job(self,job,kind):
         require(isinstance(job,str) and re.fullmatch('[a-f0-9]{32}',job) is not None,'CENTER_JOB_ID')
         row=self._row('job',job);require(row is not None,'CENTER_JOB_NOT_OWNED')
-        d=self._normalize(self.client.status(row['task']),row['task'],kind)
+        d=self._bound_media_result(self.client.status(row['task']),row['task'],kind,expected_job=job)
         require(d['id']==job,'CENTER_JOB_CHANGED');return d
 
     def download(self,asset,target,kind):
