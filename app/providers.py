@@ -47,6 +47,8 @@ class GeminiClient:
         self.ledger=ledger;self.project_id=project_id;self.policy=policy
 
     def generate_result(self, task, context):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('GEMINI_DIRECT')
         from .cp07_credit_guard import require_direct_send
         require_direct_send('GEMINI','TEXT')
         prompt = (OUTPUT_GUIDE + '\nChỉ trả nội dung JSON của result.json, không bọc Markdown.\n'
@@ -168,6 +170,8 @@ class MuseClient:
         self.session.headers.update({'Authorization': 'Bearer ' + token})
 
     def _request(self, method, endpoint, admin=False, **kwargs):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_DIRECT')
         headers = kwargs.pop('headers', {})
         if admin:
             if not self.admin_key:
@@ -287,6 +291,8 @@ class MuseClient:
         return _normalize_job(self._request('GET','/v1/hf16/media/lookup/'+kind+'/'+client_job_id),kind)
 
     def download(self, asset_url, target, expected_kind='video', max_mb=600, progress=None):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_DIRECT_DOWNLOAD')
         if not isinstance(asset_url, str) or not asset_url:
             raise ProviderError('Thiếu Media URL')
         url = urljoin(self.base + '/', asset_url)
