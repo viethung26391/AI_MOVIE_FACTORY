@@ -520,8 +520,8 @@ class Shell(QWidget):
         sys_page,v=scroll_page();heading(v,'Smart System Center','SYSTEM HEALTH  /  Kết nối thật, không tự suy diễn từ health');self.system_health=label('Đang lấy trạng thái');v.addWidget(self.system_health);g=QGridLayout();v.addLayout(g)
         for i,(title,desc,fn) in enumerate([('GPT Gateway','Đăng nhập và model; kiểm tra phiên',lambda:self.go(5)),('Muse Gateway','Tài khoản, Proxy và kiểm thử thật',lambda:self.go(4)),('Audio & FFmpeg','Model Whisper, âm thanh, dữ liệu',lambda:self.go(4)),('Data & Diagnostics','Backup, ZIP theo ngày, kỹ thuật',lambda:self.go(4))]):
             w=QFrame();w.setObjectName('hf13Panel');l=QVBoxLayout(w);l.addWidget(label(title,'hf13Section'));l.addWidget(label(desc,'hf13Muted'));button(l,'Mở cấu hình',fn);g.addWidget(w,i//2,i%2)
-        from .cp07_hub_boundary import CONTRACT_VERSION,PRODUCTION_ENABLED
-        hub_note=label('Kết nối AI Hub · '+CONTRACT_VERSION+' · '+('Đã bật' if PRODUCTION_ENABLED else 'CHƯA KÍCH HOẠT — cần SDK/API MEGA03 chính thức và nghiệm thu')+'\nGateway hiện hữu vẫn phục vụ dự án và phục hồi Job cũ.','hf13Muted');hub_note.setWordWrap(True);v.addWidget(hub_note)
+        from .cp07_hub_boundary import CENTER_CONTRACT_VERSION,PRODUCTION_ENABLED
+        hub_note=label('Kết nối Gateway Center · '+CENTER_CONTRACT_VERSION+' · '+('Đã bật' if PRODUCTION_ENABLED else 'CHƯA KÍCH HOẠT — cần nghiệm thu SDK/API production của Center')+'\nGateway hiện hữu vẫn phục vụ dự án và phục hồi Job cũ.','hf13Muted');hub_note.setWordWrap(True);v.addWidget(hub_note)
         from .cp07_api_settings_ui import open_manager
         button(v,'Kết nối cũ · Claude / Gemini (cấu hình, lịch sử)',lambda:st.safe(lambda:open_manager(st)))
         button(v,'XUẤT ZIP CHẨN ĐOÁN HF16 (kể cả đang chạy)',st.r8.export_direction);button(v,'Kiểm tra trạng thái Gateway',lambda:st.safe(st.gateway_control.refresh));button(v,'FIX01K · MODEL / QC / NHỊP PHIM',lambda:st.safe(lambda:__import__('app.hf16_fix01j_ui',fromlist=['dialog']).dialog(st)));button(v,'Cài đặt đầy đủ / Classic',lambda:self.go(4));v.addStretch();self.stack.addWidget(sys_page)
