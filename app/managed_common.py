@@ -52,6 +52,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
 def request(path,token,body=None,port=PORT,timeout=5):
+    from .center_only_policy import require_legacy_allowed
+    require_legacy_allowed('GPT_LOCAL_MANAGEMENT')
     if port not in (PORT,18610):raise ManagedError('PORT_INVALID')
     if not isinstance(path,str) or not path.startswith('/') or path.startswith('//'):raise ManagedError('PATH_INVALID')
     data=None if body is None else json.dumps(body,separators=(',',':'),ensure_ascii=False).encode()
