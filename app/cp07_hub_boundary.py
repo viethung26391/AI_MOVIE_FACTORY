@@ -207,3 +207,58 @@ def recover_center_muse(client, project, task, root, *, expected_kind):
             'kind':expected_kind, 'path':str(dest), 'sha256':sha, 'size_bytes':n,
             'acknowledged':True, 'qc_required':True, 'new_generation':False}
 
+def stage_center_file(client, project, root, relative, *, expected_sha256):
+    """Stage exact project-owned bytes via the official streaming SDK.
+    Staging is not provider attachment verification or dispatch permission.
+    A stable upload ID makes an identical transfer safely reusable.
+    """
+    import hashlib
+    import re
+    from pathlib import Path, PureWindowsPath
+    if not isinstance(project, str) or not re.fullmatch(r'[a-z0-9_.-]{1,96}', project) or project in ('.', '..'):
+        raise HubNotReady('CENTER_MEDIA_ID_INVALID')
+    if not isinstance(relative, str) or not relative or len(relative) > 1024:
+        raise HubNotReady('CENTER_MEDIA_PATH_INVALID')
+    parts = relative.split('/')
+    if any(not p or p in ('.', '..') or p.endswith(('.', ' ')) or PureWindowsPath(p).is_reserved()
+           or any(ord(c) < 32 or c in '<>:"|?*\\' for c in p) for p in parts):
+        raise HubNotReady('CENTER_MEDIA_PATH_INVALID')
+    root = Path(root).resolve(strict=True)
+    source = root.joinpath(*parts)
+    for p in (source, *source.parents):
+        if p == root:
+            break
+        if p.is_symlink() or (p.exists() and getattr(p.lstat(), 'st_file_attributes', 0) & 1024):
+            raise HubNotReady('CENTER_MEDIA_REPARSE_DENIED')
+    if not source.is_file() or not source.resolve().is_relative_to(root):
+        raise HubNotReady('CENTER_MEDIA_ROOT_ESCAPE')
+    mimes = {'.txt':'text/plain', '.md':'text/markdown', '.json':'application/json',
+             '.pdf':'application/pdf', '.png':'image/png', '.jpg':'image/jpeg',
+             '.jpeg':'image/jpeg', '.webp':'image/webp', '.mp4':'video/mp4',
+             '.mov':'video/quicktime', '.wav':'audio/wav', '.mp3':'audio/mpeg'}
+    mime = mimes.get(source.suffix.lower())
+    n = source.stat().st_size
+    if not mime or not 0 < n <= 512 * 1024 * 1024:
+        raise HubNotReady('CENTER_MEDIA_TYPE_OR_SIZE_UNSUPPORTED')
+    with source.open('rb') as handle:
+        sha = hashlib.file_digest(handle, 'sha256').hexdigest()
+    if sha != expected_sha256:
+        raise HubNotReady('CENTER_MEDIA_SHA256_MISMATCH')
+    info = inspect_movie_center(client)
+    if not info['staging_methods']:
+        raise HubNotReady('CENTER_TRANSFER_UNAVAILABLE')
+    upload_id = 'movie-' + hashlib.sha256((project + '\0' + source.name + '\0' + mime + '\0' + sha).encode('utf-8')).hexdigest()
+    expected = {'project':project, 'upload_id':upload_id, 'logical_name':source.name,
+                'mime':mime, 'size_bytes':n, 'sha256':sha, 'state':'BYTES_VERIFIED',
+                'provider_input_verified':False}
+    inventory = client.media_uploads(project)
+    if inventory.get('project') != project:
+        raise HubNotReady('CENTER_MEDIA_PROJECT_MISMATCH')
+    matches = [m for m in inventory['uploads'] if m.get('upload_id') == upload_id]
+    if len(matches) > 1:
+        raise HubNotReady('CENTER_UPLOAD_ID_CONFLICT')
+    receipt = matches[0] if matches else client.media_upload(project, upload_id, source, mime)
+    if any(receipt.get(k) != v for k, v in expected.items()):
+        raise HubNotReady('CENTER_UPLOAD_RECEIPT_MISMATCH')
+    return {**expected, 'reused':bool(matches), 'generation_authorized':False}
+
