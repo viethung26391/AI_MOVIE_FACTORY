@@ -343,6 +343,13 @@ class Engine:
         active=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed')")['n']
         if self.autonomous:
             active=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed') AND (provider_jobid!='' OR LOWER(status)='submitting')")['n']
+        if getattr(self,'center_health',None) is not None:
+            from .center_engine_media import recorded_job_backend
+            # The Center owns global capacity. Old legacy rows in other projects
+            # cannot consume this project's local worker limit. Same-target
+            # unresolved jobs still block above, and existing evidence is retained.
+            rows=self.store.many('SELECT * FROM muse_jobs WHERE project_id=?',(self.pid,))
+            active=sum(1 for j in rows if recorded_job_backend(j)=='HUB' and j['status'].lower() in ACTIVE and (not self.autonomous or j['provider_jobid'] or j['status'].lower()=='submitting'))
         if active+len(getattr(self,'master_qc_futures',{}))>=self.capacity:
             known=self.store.one("SELECT COUNT(*) n FROM muse_jobs WHERE LOWER(status) IN ('started','queued','pending','running','processing','in_progress','completed','unknown') AND provider_jobid!=''")['n']
             return False,'Đang chờ suất Muse' if known else 'Job chưa rõ kết quả đang giữ suất Muse' 
@@ -407,7 +414,7 @@ class Engine:
                 if not ((legacy(old,response_for(old)) and legacy(old,remote)) or (pre_send(old,response_for(old)) and pre_send(old,remote))):raise ValueError('Media Job: kết quả đã đổi hoặc chưa rõ; không gửi mới')
         if kind=='video' and refs and not self.allow_refs:raise ValueError('Cần xác nhận thử video reference tại Cài đặt')
         if self.check_stop():return
-        jid=self.store.save_job(self.pid,t,'AUTO_POOL',kind)
+        jid=self.store.save_job(self.pid,t,'AUTO_POOL',kind,backend='HUB') if backend=='HUB' else self.store.save_job(self.pid,t,'AUTO_POOL',kind)
         if self.strict_scene_pool or getattr(self,'center_health',None) is not None:
             self.scene_pool_admissions+=1
             self.state['scene_pool_admission_debit']=self.scene_pool_admissions
@@ -622,7 +629,7 @@ class Engine:
                     if r.get('status')=='failed':self.store.update_job(j['id'],j['status'],raw=r,error=str(r.get('error') or j['error']))
                 except Exception as ex:self.activity('MUSE_REVIEW_LOOKUP',j['shot_id'],j['id'],type(ex).__name__)
         # Reconcile known remote jobs globally; never submit another project's work.
-        jobs=self.store.many("SELECT id,project_id,shot_id,kind,status,provider_jobid,asset_id,account_email,error FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed') ORDER BY created_at,id")
+        jobs=self.store.many("SELECT id,project_id,shot_id,kind,status,provider_jobid,asset_id,account_email,error,response_json FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed') ORDER BY created_at,id")
         for j in jobs:
             from .center_engine_media import MovieCenterMedia
             if (self.factory_scope or isinstance(self.client,MovieCenterMedia)) and j['project_id']!=self.pid:continue
