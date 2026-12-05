@@ -345,9 +345,39 @@ def engine_submit_media(client, project, key, kind, prompt, refs, size, duration
                         allow_unverified_references=allow_refs, idempotency_key=key)
 
 
+def recorded_job_backend(job):
+    """Read immutable routing evidence; malformed evidence never permits a send."""
+    j=dict(job)
+    raw=j.get('response_json')
+    try:
+        body=json.loads(raw) if isinstance(raw,str) and raw else (raw if raw is not None else {})
+        if not isinstance(body,dict):return 'UNKNOWN'
+    except (ValueError,TypeError):
+        return 'UNKNOWN'
+    bound=body.get('backend')
+    asset=j.get('asset_id')
+    center_asset=isinstance(asset,str) and asset.startswith('center:')
+    if bound not in (None,'HUB','LEGACY'):return 'UNKNOWN'
+    if center_asset:return 'UNKNOWN' if bound=='LEGACY' else 'HUB'
+    return bound
+
+
+def preserve_job_backend(old, raw):
+    """Keep the initial route in the existing response column, without schema migration."""
+    if raw is None:return None
+    bound=recorded_job_backend(old)
+    if bound in ('HUB','LEGACY'):
+        require(isinstance(raw,dict) and raw.get('backend',bound)==bound,'CENTER_JOB_BACKEND_CHANGED')
+        return {**raw,'backend':bound}
+    if bound=='UNKNOWN':raise CenterMediaBlocked('CENTER_JOB_BACKEND_UNVERIFIED')
+    return raw
+
+
 def engine_lookup_media(client, job, *, center_only=False):
     """Read-only lookup, bound to this project and exact local SDK journal row."""
     backend = engine_backend(client, job['project_id'], center_only=center_only)
+    bound=recorded_job_backend(job)
+    require(bound in (None,backend),'CENTER_JOB_BACKEND_MISMATCH')
     remote, key, kind = job['provider_jobid'], job['id'], job['kind']
     if backend == 'HUB' and remote:
         client.assert_owned_job(key, remote, kind)
