@@ -174,6 +174,8 @@ def _run(args,cwd=None,timeout=400):
 
 
 def install_gateway(data_home, concurrent_jobs=2, *, fetch=None, runner=None):
+    from .center_only_policy import require_legacy_allowed
+    require_legacy_allowed('MUSE_LOCAL_INSTALL')
     """Install known release into own isolated folder. No overwrite, no Git.
 
     Tests can inject a fake fetcher and runner without downloading or executing code.
@@ -239,6 +241,8 @@ class GatewayManager:
         self._descriptor=self.data_home/'gateway'/'muse2api_managed_instance.json'
 
     def _control(self,action):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_LOCAL_CONTROL')
         import requests
         from .hf14_policy import read
         d=read(self._descriptor)
@@ -270,6 +274,8 @@ class GatewayManager:
         return key
 
     def update_concurrency(self,n):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_LOCAL_CONCURRENCY')
         if self.port_busy() or self.running_owned():
             raise ManagerError('Để đổi concurrency, dừng gateway trước.')
         _write_concurrency(self.directory,n)
@@ -284,6 +290,8 @@ class GatewayManager:
             return s.connect_ex(('127.0.0.1',18610))==0
 
     def start(self):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_LOCAL_START')
         if not self.installed():
             raise ManagerError('Muse2API chưa cài; bấm CÀI MUSE2API trước.')
         if self.running_owned():
@@ -334,6 +342,8 @@ class GatewayManager:
             stdout.close()
 
     def stop(self):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('MUSE_LOCAL_STOP')
         import time
         pid=self.managed_pid()
         if pid is None:raise ManagerError('Tool không sở hữu hoặc không xác minh được Gateway FIX01H; không dừng tiến trình ngoài Tool')
