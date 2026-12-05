@@ -33,6 +33,8 @@ class ClaudeHttpTransport:
         self._key=api_key;self.base=base_url.rstrip('/');self.version=version;self.timeout=timeout;self.session=session or requests.Session()
         self.session.trust_env=False
     def __call__(self,task,context,model):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('DIRECT_HTTP_PROVIDER')
         credit.require_direct_send('CLAUDE',task)
         body={'model':model,'max_tokens':self.max_tokens,'messages':[{'role':'user','content':json.dumps({'task':task,'context':context},ensure_ascii=False)}]}
         try:
@@ -162,6 +164,8 @@ class GeminiHttpTransport:
         self._key=api_key;self.max_output_tokens=max_output_tokens;self.timeout=timeout
         self.session=session or requests.Session();self.session.trust_env=False
     def __call__(self,task,context,model):
+        from .center_only_policy import require_legacy_allowed
+        require_legacy_allowed('DIRECT_HTTP_PROVIDER')
         import re
         from urllib.parse import quote
         from .providers import GEMINI_BASE
