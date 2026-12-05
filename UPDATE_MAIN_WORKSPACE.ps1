@@ -9,9 +9,11 @@ param(
     [switch]$SR02,
     [switch]$SR03,
     [switch]$SR04,
+    [switch]$CenterCandidate,
     [string]$UFSBundle
 )
 $ErrorActionPreference = 'Stop'
+if ($CenterCandidate -and (!$VerifyOnly -or !$SR04)) { throw 'CenterCandidate requires VerifyOnly and SR04; no install or production.' }
 if ($SR04 -and !$VerifyOnly) { throw 'SR04 UFS is an acceptance candidate; release requires verified full Windows and LIVE evidence first.' }
 if ($SR04 -and [string]::IsNullOrWhiteSpace($UFSBundle)) { throw 'SR04 requires the approved original UFS ZIP.' }
 if ($VerifyOnly -and $ActivateDStorage) { throw 'VerifyOnly cannot activate or migrate storage.' }
@@ -130,6 +132,7 @@ function Invoke-OfflineChecks {
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_py312_setup.py')) { $Targeted += 'tests/test_py312_setup.py' }
             if (Test-Path -LiteralPath (Join-Path $TestRoot 'tests/test_cp08_document_intake.py')) { $Targeted += 'tests/test_cp08_document_intake.py' }
             $Targeted += @('tests/test_mega10_receiver_preflight.py','tests/test_cp07_zero_extra_credit.py','tests/test_cp07_native_output.py','tests/test_cp07_native_monitor.py','tests/test_cp07_gateway_live.py','tests/test_cp07_scene_advice_recovery.py','tests/test_cp07_conversation_integration.py','tests/test_cp07_native_studio.py','tests/test_cp07_unified_router.py','tests/test_cp07_screenplay_collaboration.py','tests/test_cp07_sr01_release.py','tests/test_cp07_sr02_acceptance.py','tests/test_cp07_conversation.py','tests/test_cp07_conversation_review.py','tests/test_cp07_native_conversation.py','tests/test_cp07_mega01_conversation.py','tests/test_cp07_mega01_release.py','tests/test_muse_monitor_profile_recovery.py','tests/test_cp07_sr02_readiness.py','tests/test_cp07_native_recovery.py','tests/test_cp07_sr03_recovery.py')
+            if ($CenterCandidate) { $Targeted += @('tests/test_cp07_hub_boundary.py','tests/test_cp07_center_probe.py','tests/test_cp07_runtime.py') }
             $TargetXml = Join-Path $Run 'targeted-junit.xml'
             & $Py -m pytest -q @Targeted --basetemp (Join-Path $Run 'pytest-targeted') --junitxml $TargetXml
             $TargetExit = $LASTEXITCODE
@@ -142,12 +145,14 @@ function Invoke-OfflineChecks {
             $FullExit = $LASTEXITCODE
             if (!(Publish-ReviewTest 'FULL' $FullXml $FullExit)) { $Failures += 'REVIEW_FULL' }
             if ($FullExit -ne 0) { $Failures += 'FULL' }
-            elseif ($SR04 -and !(Test-CompleteJUnit $FullXml 1807)) { $Failures += 'FULL_INCOMPLETE' }
+            elseif ($SR04 -and !(Test-CompleteJUnit $FullXml $(if ($CenterCandidate) {1861} else {1807}))) { $Failures += 'FULL_INCOMPLETE' }
             elseif (!$SR04 -and ($VerifyOnly -or $SR01 -or $SR02 -or $SR03) -and !(Test-CompleteJUnit $FullXml 1576)) { $Failures += 'FULL_INCOMPLETE' }
             # Run all five Gateway modules with existing environments, no installation.
             $TestGptRoot = Join-Path $TestRoot 'gateway_gpt2api'
             $GatewayPolicyTest = Join-Path $TestGptRoot 'test_fix01d1_chat_policy.py'
-            if ($VerifyOnly -or $SR01 -or $SR02 -or $SR03 -or ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf))) {
+            if ($CenterCandidate) {
+                Write-Host 'LEGACY GPT2API INSTALLED RUNTIME TEST: NOT RUN (CENTER CANDIDATE ONLY)' -ForegroundColor Yellow
+            } elseif ($VerifyOnly -or $SR01 -or $SR02 -or $SR03 -or ($GatewayDiff.Count -and (Test-Path -LiteralPath $GatewayPolicyTest -PathType Leaf))) {
                 Write-Host '===== GPT2API OFFLINE REGRESSION / ALL FIVE MODULES =====' -ForegroundColor Cyan
                 $GatewayPy = Join-Path $GptRoot '.venv\Scripts\python.exe'
                 $GatewayXml = Join-Path $Run 'gateway-junit.xml'
@@ -185,7 +190,7 @@ function Invoke-OfflineChecks {
 }
 if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Pinned commit required.' }
 $ReviewMarker = Join-Path $Parent '02. DATA\ai_review_enabled.json'
-$ReviewEnabled = $EnableAIReview -or (Test-Path -LiteralPath $ReviewMarker -PathType Leaf)
+$ReviewEnabled = !$CenterCandidate -and ($EnableAIReview -or (Test-Path -LiteralPath $ReviewMarker -PathType Leaf))
 $DPolicy = Join-Path $Parent '02. DATA\d_drive_policy.json'
 if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
     $DStoragePolicy = Get-Content -LiteralPath $DPolicy -Raw | ConvertFrom-Json
@@ -200,7 +205,9 @@ if (Test-Path -LiteralPath $DPolicy -PathType Leaf) {
     $Heads = @($MuseHome)
     if (Test-Path -LiteralPath (Join-Path $LiveHome 'studio.db') -PathType Leaf) { $Heads += $LiveHome }
 }
-foreach ($RequiredFile in @($Py,(Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py'))) {
+$RequiredFiles = @($Py)
+if (!$CenterCandidate) { $RequiredFiles += @((Join-Path $MuseHome 'gateway\muse2api\.env'),(Join-Path $MuseHome 'gateway\muse2api\app.py'),(Join-Path $GptRoot 'service.py')) }
+foreach ($RequiredFile in $RequiredFiles) {
     if (!(Test-Path -LiteralPath $RequiredFile -PathType Leaf)) { throw "Existing required file not found: $RequiredFile" }
 }
 foreach ($h in $Heads) {
@@ -230,6 +237,7 @@ try {
         # PowerShell variable names are case-insensitive. Keep the D policy
         # separate from loop variables and validate the configured source before
         # creating the detached worktree. Never guess a receiver installation.
+        if (!$CenterCandidate) {
         $ReceiverMuseHome = [string]$DStoragePolicy.muse_home
         if ([string]::IsNullOrWhiteSpace($ReceiverMuseHome) -or -not [System.IO.Path]::IsPathRooted($ReceiverMuseHome)) {
             throw 'MUSE RECEIVER HOME MISSING OR INVALID IN D STORAGE POLICY'
@@ -242,6 +250,7 @@ try {
             }
         }
         Write-Host 'MUSE RECEIVER SOURCE PATH PREFLIGHT PASS (READ ONLY)'
+        }
         & $Py -c "from pathlib import Path; import sys; root,work=map(Path,sys.argv[1:]); assert root.drive.upper()=='D:' and root.resolve()==root and work.resolve()==work and work==root.parent/'07. BACKUPS'/'MAIN_UPDATES'; print('ISOLATED D BACKUP PATH PASS')" $Root $Work
         if ($LASTEXITCODE -ne 0) { throw 'Verification backup path invalid.' }
     }
@@ -254,6 +263,9 @@ try {
         Write-Host "CANDIDATE: $Commit"
         Write-Host "REPORTS: $Run"
         try {
+            if ($CenterCandidate) {
+                Write-Host 'LEGACY MUSE RECEIVER INSTALLED SOURCE TEST: NOT RUN (CENTER CANDIDATE ONLY)' -ForegroundColor Yellow
+            } else {
             Write-Host '===== MUSE RECEIVER EXACT SOURCE / ISOLATED FIXTURE TEST =====' -ForegroundColor Cyan
             $ReceiverStage = Join-Path $Run 'muse-receiver-candidate'
             if ($SR04) {
@@ -273,8 +285,12 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'MUSE RECEIVER FIXTURE FAILED' }
             }
             Write-Host 'MUSE RECEIVER FIXTURE PASS - STAGED ONLY, NOT INSTALLED' -ForegroundColor Green
+            }
             Invoke-OfflineChecks -TestRoot $TestRoot
-            Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green
+            if ($CenterCandidate) {
+                Write-Host '===== CENTER CANDIDATE STUDIO OFFLINE PASS ONLY =====' -ForegroundColor Green
+                [ordered]@{commit=$Commit;studio_offline='PASS';legacy_gateway_runtime='NOT_RUN';center_live='NOT_RUN';production_dispatch=$false;main_updated=$false;release_count_increment=0} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Run 'center-candidate-status.json') -Encoding UTF8
+            } else { Write-Host '===== VERIFY ONLY OFFLINE PASS =====' -ForegroundColor Green }
             Write-Host 'Production database backup/rollback, real launcher and live production are separate acceptance gates.'
         } finally {
             if ((Git-Run rev-parse HEAD).Trim() -ne $Before) { throw 'MAIN HEAD CHANGED DURING VERIFICATION' }
