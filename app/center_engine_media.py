@@ -78,12 +78,17 @@ class MovieCenterMedia:
     Instantiate only for an explicitly selected Center project. Legacy jobs are
     not imported or replayed. This port does not implement legacy account APIs.
     """
-    def __init__(self, client, root, *, project):
+    def __init__(self, client, root, *, project, image_options_by_size=None):
         self.root=Path(root).resolve(strict=True)
         require(self.root.is_dir() and client.tool=='movie' and client.project==project and Path(client.root).resolve()==self.root, 'CENTER_PROJECT_SCOPE')
         self.client=client
         self.project=project
         self.db=inside(self.root,Path(client.db))
+        from copy import deepcopy
+        require(image_options_by_size is None or (isinstance(image_options_by_size,dict)
+            and all(isinstance(k,str) and isinstance(v,dict) and v for k,v in image_options_by_size.items())),
+            'CENTER_IMAGE_OPTIONS_MAPPING_INVALID')
+        self.image_options_by_size=deepcopy(image_options_by_size or {})
 
     @staticmethod
     def task_id(key):
@@ -208,3 +213,52 @@ class MovieCenterMedia:
         finally:
             if tmp is not None:tmp.unlink(missing_ok=True)
         return str(target)
+def engine_backend(client, project, *, center_only=False):
+    if isinstance(client, MovieCenterMedia):
+        require(client.project == project, 'CENTER_PROJECT_SCOPE')
+        return 'HUB'
+    require(not center_only, 'CENTER_ONLY_CLIENT_REQUIRED')
+    return 'LEGACY'
+
+
+def engine_prepare_media(client, project, kind, size, duration, *, center_only=False):
+    """Validate the selected route and preserve the requested aspect/duration.
+
+    The Center factory must supply an exact, approved image option mapping
+    from its installed SDK contract. No guessed image schema or silent default.
+    """
+    backend = engine_backend(client, project, center_only=center_only)
+    require(kind in EXTENSIONS, 'CENTER_MEDIA_KIND')
+    if backend == 'LEGACY':
+        return None
+    if kind == 'image':
+        require(size in client.image_options_by_size, 'CENTER_IMAGE_OPTIONS_UNVERIFIED')
+        from copy import deepcopy
+        return {'image_options': deepcopy(client.image_options_by_size[size])}
+    return {'size':size, 'duration':duration}
+
+
+def engine_submit_media(client, project, key, kind, prompt, refs, size, duration,
+                        *, allow_refs, center_only=False):
+    """Called after R8's existing consent, budget and durable job creation."""
+    options = engine_prepare_media(client, project, kind, size, duration, center_only=center_only)
+    require(kind != 'video' or not refs or allow_refs is True, 'VIDEO_REFERENCE_APPROVAL_REQUIRED')
+    if options is not None:
+        return client.submit(key, kind, prompt,
+            refs=[{'path':a['local_path'], 'sha256':a['sha256']} for a in refs],
+            approved=True, **options)
+    paths = [a['local_path'] for a in refs]
+    if kind == 'image':
+        return client.image(prompt, references=paths, size=size, idempotency_key=key)
+    return client.video(prompt, references=paths, size=size, duration=duration,
+                        allow_unverified_references=allow_refs, idempotency_key=key)
+
+
+def engine_lookup_media(client, job, *, center_only=False):
+    """Read-only lookup, bound to this project and exact local SDK journal row."""
+    backend = engine_backend(client, job['project_id'], center_only=center_only)
+    remote, key, kind = job['provider_jobid'], job['id'], job['kind']
+    if backend == 'HUB' and remote:
+        client.assert_owned_job(key, remote, kind)
+    return client.job(remote, kind) if remote else client.job_by_key(key, kind)
+
