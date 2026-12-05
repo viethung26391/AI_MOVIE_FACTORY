@@ -478,7 +478,10 @@ class Engine:
         kind=j['kind'];pid=j['project_id'];target=j['shot_id'];jid=j['id']
         from .workspace_paths import media_directory
         root=media_directory(self.home,pid,'shots' if kind=='video' else 'masters');root.mkdir(parents=True,exist_ok=True)
-        path=root/(target+'_'+jid+('.mp4' if kind=='video' else '.png'))
+        from .center_engine_media import engine_download_suffix
+        from .center_only_policy import center_only
+        suffix=engine_download_suffix(self.client,pid,jid,j['provider_jobid'],j['asset_id'],kind,center_only=center_only())
+        path=root/(target+'_'+jid+suffix)
         # A completed result can be recovered after a crash without sending another paid job.
         # If a previous attempt left a file, never overwrite it or assume its origin.
         if path.is_file():path=root/(target+'_'+jid+'_'+uuid.uuid4().hex[:8]+path.suffix)
