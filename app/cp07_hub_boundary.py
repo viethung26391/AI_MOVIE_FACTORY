@@ -102,3 +102,108 @@ def inspect_center(client, *, required_providers=('gpt','muse')):
         raise
     except Exception:
         raise HubNotReady('CENTER_PREFLIGHT_FAILED') from None
+# MEGA10: current Center identity. Historical preflight above is retained
+# only for old acceptance fixtures; the new entry does not authorize dispatch.
+def inspect_movie_center(client):
+    """Observe the official SDK at 18702 without requesting generation."""
+    try:
+        if client.base != 'http://127.0.0.1:18702':
+            raise HubNotReady('CENTER_PRIMARY_REQUIRED')
+        d = client.inspect()
+        health, caps = d['health'], d['capabilities']
+        monitor, contract = client.monitor(), client.contract()
+        if health.get('tool_id') != 'movie' or monitor.get('tool_id') != 'movie':
+            raise HubNotReady('CENTER_MOVIE_SCOPE_REQUIRED')
+        providers = caps['providers']
+        if not isinstance(providers, dict) or not set(providers) <= CENTER_PROVIDERS:
+            raise HubNotReady('CENTER_CAPABILITIES_INVALID')
+        if monitor.get('hub_status') not in ('ONLINE', 'DEGRADED'):
+            raise HubNotReady('CENTER_OFFLINE')
+        if not isinstance(contract.get('contract_version'), str):
+            raise HubNotReady('CENTER_CONTRACT_INVALID')
+        return {'tool_id': 'movie', 'center': client.base,
+                'provider_scopes': sorted(providers),
+                'hub_status': monitor['hub_status'],
+                'contract_version': contract['contract_version'],
+                'sdk_version': contract.get('sdk_version'),
+                'dispatch_enabled': contract.get('dispatch_enabled') is True,
+                'production_ready': contract.get('production_ready') is True,
+                'staging_methods': all(callable(getattr(client, name, None))
+                    for name in ('media_upload', 'media_uploads', 'media_download_staged')),
+                'muse_library_methods': all(callable(getattr(client, name, None))
+                    for name in ('muse_assets', 'muse_download')),
+                'generation_authorized': False}
+    except HubNotReady:
+        raise
+    except Exception:
+        raise HubNotReady('CENTER_MOVIE_OBSERVATION_FAILED') from None
+
+
+def recover_center_muse(client, project, task, root, *, expected_kind):
+    """Recover only a Center-assigned existing artifact. No submit or rebind.
+    The official SDK performs transfer and ACK. The Tool independently
+    verifies the bytes, then leaves registration/QC to the existing Engine.
+    """
+    import hashlib
+    import re
+    from pathlib import Path
+    if not all(isinstance(v, str) and re.fullmatch(r'[a-z0-9_.-]{1,96}', v)
+               and v not in ('.', '..') for v in (project, task)):
+        raise HubNotReady('CENTER_MEDIA_ID_INVALID')
+    if expected_kind not in ('image', 'video'):
+        raise HubNotReady('CENTER_MEDIA_KIND_INVALID')
+    info = inspect_movie_center(client)
+    if 'muse' not in info['provider_scopes'] or not info['muse_library_methods']:
+        raise HubNotReady('CENTER_MUSE_LIBRARY_UNAVAILABLE')
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise HubNotReady('CENTER_MEDIA_ROOT_INVALID')
+    inventory = client.muse_assets(project)
+    if inventory.get('project') != project:
+        raise HubNotReady('CENTER_MEDIA_PROJECT_MISMATCH')
+    matches = [m for m in inventory['items'] if m.get('task_id') == task]
+    if len(matches) != 1:
+        raise HubNotReady('CENTER_MEDIA_NOT_ASSIGNED')
+    m = matches[0]
+    if (m.get('project') != project or m.get('provider') != 'muse'
+            or m.get('state') != 'MEDIA_VERIFIED' or m.get('kind') != expected_kind):
+        raise HubNotReady('CENTER_MEDIA_NOT_VERIFIED')
+    sha, n = m.get('sha256'), m.get('size_bytes')
+    ext = Path(m.get('logical_name', '')).suffix.lower()
+    mimes = {'.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg',
+             '.webp':'image/webp', '.mp4':'video/mp4', '.mov':'video/quicktime'}
+    if (not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha)
+            or type(n) is not int or not 0 < n <= 512 * 1024 * 1024
+            or mimes.get(ext) != m.get('mime')
+            or not mimes.get(ext, '').startswith(expected_kind + '/')):
+        raise HubNotReady('CENTER_MEDIA_MANIFEST_INVALID')
+    relative = 'CENTER_RECOVERED/' + expected_kind + '/' + task + '/' + sha + ext
+    dest = root / relative
+    for p in (dest, *dest.parents):
+        if p == root:
+            break
+        if p.is_symlink() or (p.exists() and getattr(p.lstat(), 'st_file_attributes', 0) & 1024):
+            raise HubNotReady('CENTER_MEDIA_REPARSE_DENIED')
+    if not dest.resolve().is_relative_to(root):
+        raise HubNotReady('CENTER_MEDIA_ROOT_ESCAPE')
+
+    def verify():
+        if not dest.is_file() or dest.stat().st_size != n:
+            raise HubNotReady('CENTER_MEDIA_SIZE_MISMATCH')
+        with dest.open('rb') as handle:
+            if hashlib.file_digest(handle, 'sha256').hexdigest() != sha:
+                raise HubNotReady('CENTER_MEDIA_SHA256_MISMATCH')
+
+    if dest.exists():
+        verify()  # Refuse a conflicting local target before any download.
+    receipt = client.muse_download(project, task, root, relative)
+    if (receipt.get('task_id') != task or receipt.get('kind') != 'MUSE_VERIFIED_RESULT'
+            or receipt.get('relative_path') != relative
+            or receipt.get('sha256') != sha or receipt.get('size_bytes') != n
+            or receipt.get('acknowledged') is not True):
+        raise HubNotReady('CENTER_MEDIA_ACK_MISMATCH')
+    verify()
+    return {'backend':'HUB', 'provider':'muse', 'project':project, 'task':task,
+            'kind':expected_kind, 'path':str(dest), 'sha256':sha, 'size_bytes':n,
+            'acknowledged':True, 'qc_required':True, 'new_generation':False}
+
