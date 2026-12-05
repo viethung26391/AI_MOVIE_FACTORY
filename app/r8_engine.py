@@ -345,6 +345,12 @@ class Engine:
     def update_remote(self,jid,r):
         remote=verify_response_job(r);assets=(r.get('result') or {}).get('assets') or []
         j=self.store.one('SELECT * FROM muse_jobs WHERE id=?',(jid,));asset=next((a.get('assetId') for a in assets if a.get('type')==j['kind']),'')
+        from .center_engine_media import MovieCenterMedia,engine_backend
+        from .center_only_policy import center_only
+        if engine_backend(self.client,j['project_id'],center_only=center_only())=='HUB':
+            if r.get('backend')!='HUB':raise ValueError('CENTER_RESPONSE_REQUIRED')
+            self.client.assert_owned_job(jid,remote,j['kind'])
+        elif r.get('backend')=='HUB':raise ValueError('CENTER_RESPONSE_REQUIRES_CENTER_CLIENT')
         if j['provider_jobid'] and j['provider_jobid']!=remote:raise ValueError('Task ID thay đổi, không gắn nhầm kết quả')
         # Never discard a valid remote task ID because account metadata disagrees.
         prior_label=control.identity(self.store,jid)['profile_label']
@@ -356,6 +362,10 @@ class Engine:
         if j['status']!=r.get('status','UNKNOWN') or not j['provider_jobid'] or prior_label!=control.identity(self.store,jid)['profile_label']:
             self.activity('MUSE_STATUS',j['shot_id'],jid,str(r.get('status','UNKNOWN')),pid=j['project_id'])
     def submit(self,t,kind,prompt,refs,size,duration=0,inputs=None):
+        from .center_engine_media import engine_backend, engine_prepare_media
+        from .center_only_policy import center_only
+        backend=engine_backend(self.client,self.pid,center_only=center_only())
+        engine_prepare_media(self.client,self.pid,kind,size,duration,center_only=center_only())
         ok,why=self.can_submit(t)
         if not ok:raise ValueError(why)
         # All source hashes are verified before creating local job. Adapter verifies/encodes bytes again.
@@ -366,7 +376,7 @@ class Engine:
             for old in self.review_failures(t):
                 if not check_inputs(self.home,self.pid,old,kind,prompt,refs,size,duration):raise ValueError('Media Job: nguồn prompt/reference đã đổi; cần review, không tự tạo lại')
                 # Fresh exact GET immediately before any replacement; a late result takes precedence.
-                try:remote=self.client.job(old['provider_jobid'],kind)
+                try:remote=self._lookup_media(old)
                 except Exception:
                     if not self.autonomous:raise
                     self.deferred_until[t]=time.monotonic()+15;self.recovery_waiting=True;raise autonomous_engine.Deferred('Chờ đối soát đúng Job')
@@ -393,16 +403,18 @@ class Engine:
         if kind=='image':
             with self.store.transaction():self.store.db.execute('INSERT INTO native_attempts VALUES(?,?,?,?,?)',(jid,self.pid,t,json.dumps(inputs or {}),''))
         from .hf14_policy import write
-        write(self.home/'hf14'/self.pid/'job_evidence'/(jid+'.json'),{'job_id':jid,'target':t,'kind':kind,'prompt_sha256':dialogue_r7.sha256(prompt.encode()),'references':[{'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs],'size':size,'duration':duration,**({'replacement_of':[j['id'] for j in self.review_failures(t)]} if (self.smart or self.autonomous) and self.review_failures(t) else {}),**({'shot_gate':self.shot_gate} if kind=='video' and self.smart else {})})
-        write(self.home/'hf16'/self.pid/'muse_prompt_receipts'/(jid+'.json'),{'job_id':jid,'target':t,'kind':kind,'prompt':prompt,'prompt_sha256':dialogue_r7.sha256(prompt.encode()),'state':'PREPARED_FOR_SUBMISSION_NOT_PROVIDER_CONFIRMED',**({'shot_gate_required':True} if kind=='video' and self.smart else {})})
+        write(self.home/'hf14'/self.pid/'job_evidence'/(jid+'.json'),{'job_id':jid,'target':t,'kind':kind,'backend':backend,'prompt_sha256':dialogue_r7.sha256(prompt.encode()),'references':[{'asset_id':a['asset_id'],'sha256':a['sha256']} for a in refs],'size':size,'duration':duration,**({'replacement_of':[j['id'] for j in self.review_failures(t)]} if (self.smart or self.autonomous) and self.review_failures(t) else {}),**({'shot_gate':self.shot_gate} if kind=='video' and self.smart else {})})
+        write(self.home/'hf16'/self.pid/'muse_prompt_receipts'/(jid+'.json'),{'job_id':jid,'target':t,'kind':kind,'backend':backend,'prompt':prompt,'prompt_sha256':dialogue_r7.sha256(prompt.encode()),'state':'PREPARED_FOR_SUBMISSION_NOT_PROVIDER_CONFIRMED',**({'shot_gate_required':True} if kind=='video' and self.smart else {})})
         self.state['paid_submits']=self.project_submits();self.say('Muse đang nhận yêu cầu '+t);self.activity('MUSE_SUBMIT',t,jid,kind)
-        paths=[a['local_path'] for a in refs]
+        # Snapshot evidence before submitting in a worker.
+        references=[dict(a) for a in refs]
         def request():
             # Separate Session per in-flight request; never share SQLite or Qt with HTTP threads.
             client=self.client.fork() if hasattr(self.client,'fork') else self.client
             try:
-                if kind=='image':return client.image(prompt,references=paths,size=size,idempotency_key=jid)
-                return client.video(prompt,references=paths,size=size,duration=duration,allow_unverified_references=self.allow_refs,idempotency_key=jid)
+                from .center_engine_media import engine_submit_media
+                from .center_only_policy import center_only
+                return engine_submit_media(client,self.pid,jid,kind,prompt,references,size,duration,allow_refs=self.allow_refs,center_only=center_only())
             finally:
                 if client is not self.client:client.session.close()
         if self.executor:self.inflight[jid]=(t,self.executor.submit(request))
@@ -512,11 +524,15 @@ class Engine:
                 o=asset_reuse.owner(self.store,pid,typ,target)
                 if o['status']!='APPROVED':self.store.set_master_image(pid,native.KINDS[typ],target,path)
         self.store.update_job(jid,'DOWNLOADED',media_path=str(path));self.activity('DOWNLOADED',target,jid,pid=pid)
+    def _lookup_media(self,j,client=None):
+        from .center_engine_media import engine_lookup_media
+        from .center_only_policy import center_only
+        return engine_lookup_media(self.client if client is None else client,j,center_only=center_only())
     def _recovery_lookup(self,j):
         client=self.client.fork() if hasattr(self.client,'fork') else self.client
         try:
             if client is not self.client:client.timeout=5
-            return client.job(j['provider_jobid'],j['kind']) if j['provider_jobid'] else client.job_by_key(j['id'],j['kind'])
+            return self._lookup_media(j,client)
         finally:
             if client is not self.client:client.session.close()
     def reconcile_background(self,targets):
@@ -573,7 +589,7 @@ class Engine:
                     not j['provider_jobid'] or j['id'] in self.media_reviewed):continue
                 self.media_reviewed.add(j['id'])
                 try:
-                    r=self.client.job(j['provider_jobid'],j['kind'])
+                    r=self._lookup_media(j)
                     if verify_response_job(r)!=j['provider_jobid']:raise ValueError('Remote ID mismatch')
                     if r.get('status')=='completed':
                         self.update_remote(j['id'],r);return True,True,[]
@@ -583,7 +599,8 @@ class Engine:
         # Reconcile known remote jobs globally; never submit another project's work.
         jobs=self.store.many("SELECT id,project_id,shot_id,kind,status,provider_jobid,asset_id,account_email,error FROM muse_jobs WHERE LOWER(status) IN ('submitting','unknown','started','queued','pending','running','processing','in_progress','completed') ORDER BY created_at,id")
         for j in jobs:
-            if self.factory_scope and j['project_id']!=self.pid:continue
+            from .center_engine_media import MovieCenterMedia
+            if (self.factory_scope or isinstance(self.client,MovieCenterMedia)) and j['project_id']!=self.pid:continue
             scoped=j['project_id']==self.pid and j['shot_id'] in targets
             if j['status'].lower() not in ACTIVE:continue
             if not scoped and (not j['provider_jobid'] or j['account_email']!='AUTO_POOL'):continue
@@ -592,10 +609,10 @@ class Engine:
                 waiting=True;continue
             if self.normalize_old(j):return True,False,[]
             if not j['provider_jobid']:
-                if not self.autonomous and scoped and isinstance(self.client,MuseClient) and jid not in self.media_reviewed and j['account_email']=='AUTO_POOL':
+                if not self.autonomous and scoped and isinstance(self.client,(MuseClient,MovieCenterMedia)) and jid not in self.media_reviewed and j['account_email']=='AUTO_POOL':
                     self.media_reviewed.add(jid)
                     try:
-                        self.update_remote(jid,self.client.job_by_key(jid,j['kind']));return True,True,[]
+                        self.update_remote(jid,self._lookup_media(j));return True,True,[]
                     except Exception as ex:self.activity('MUSE_LOOKUP_KEY',j['shot_id'],jid,type(ex).__name__)
                 if status=='submitting':self.store.update_job(jid,'UNKNOWN',error='Interrupted before remote ID was saved')
                 blocked.append(j['shot_id']+' — chưa rõ kết quả gửi; không gửi trùng');continue
@@ -611,7 +628,7 @@ class Engine:
             self.poll_at[jid]=time.monotonic()+12
             try:
                 if status=='completed' and j['asset_id']:self.download(j)
-                else:self.update_remote(jid,self.client.job(j['provider_jobid'],j['kind']))
+                else:self.update_remote(jid,self._lookup_media(j))
                 self.failures.pop(jid,None)
                 # A successful poll of a still-running task isn't progress for idle timeout.
                 cur=self.store.one('SELECT status FROM muse_jobs WHERE id=?',(jid,))['status'].lower()
