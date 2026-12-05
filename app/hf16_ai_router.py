@@ -143,6 +143,14 @@ class MuseText:
     def __init__(self,client,home,pid,folder):
         self.client=client;self.home=Path(home);self.pid=pid;self.folder=Path(folder);self.folder.mkdir(parents=True,exist_ok=True)
     def check(self):
+        from .center_engine_media import MovieCenterMedia
+        from .center_only_policy import require_legacy_allowed
+        if isinstance(self.client,MovieCenterMedia):
+            if self.client.project!=self.pid:raise ValueError('CENTER_TEXT_PROJECT_SCOPE')
+            self.client.check_text_ready()
+            return {'protocol':'HUNGPV_CENTER_MUSE_CHAT','adapter_max_prompt_bytes':512000,
+                    'adapter_max_prompt_chars':200000,'safe_retry_v1':False}
+        require_legacy_allowed('MUSE_LEGACY_TEXT')
         c=self.client._request('GET','/v1/hf16/text/capabilities')
         if c.get('protocol')!='HF16_TEXT_V1':raise ValueError('Cần Muse2API FIX01B Text Job Gateway')
         return c
@@ -181,6 +189,11 @@ class MuseText:
             sha=link.sha(prompt.encode());jid=hash_obj({'project':self.pid,'task':task,'prompt_sha256':sha,'account':None,'protocol':'HF16_TEXT_V1'})
             link.require(rec.get('logical_key')==logical and rec.get('id')==jid and p.stem==jid and rec.get('prompt_sha256')==sha,'MUSE_RECOVERY_IDENTITY')
             if rec.get('state')=='COMPLETED':return completed(p,rec)
+            from .center_engine_media import MovieCenterMedia
+            if isinstance(self.client,MovieCenterMedia):
+                return self._center_result(p,rec,jid,prompt,approved=False)
+            from .center_only_policy import require_legacy_allowed
+            require_legacy_allowed('MUSE_LEGACY_TEXT_RECOVERY')
             r=self.client._request('GET','/v1/hf16/text/jobs/'+jid,timeout=15)
             link.require(r.get('id')==jid and r.get('prompt_sha256')==sha and (not rec.get('account_id') or r.get('account_id')==rec['account_id']),'MUSE_RECOVERY_REMOTE_IDENTITY')
             merged=rec|r
@@ -217,14 +230,50 @@ class MuseText:
             link.save(p,rec)
             return MuseRefused(jid,t)
 
+    def _center_result(self,p,rec,jid,prompt,*,approved):
+        if (self.client.project!=self.pid or rec.get('backend')!='HUB'
+            or rec.get('provider')!='MUSE' or rec.get('id')!=jid
+            or rec.get('outbound_prompt')!=prompt
+            or rec.get('prompt_sha256')!=link.sha(prompt.encode())):
+            raise ValueError('CENTER_TEXT_RECEIPT_SCOPE_OR_LEGACY_NO_RESEND')
+        result=self.client.text_chat(jid,prompt,approved=approved)
+        if (result.get('center_task')!='chat-'+jid or
+            rec.get('center_job_id') not in (None,result.get('center_job_id'))):
+            raise ValueError('CENTER_TEXT_JOB_CHANGED_NO_RESEND')
+        return completed(p,rec|result)
+
     def run_prompt(self,prompt,task,account=None,metadata=None):
         raw=prompt.encode();link.require(0<len(raw)<=512000,'MUSE_CONTEXT_PREFLIGHT')
         sha=link.sha(raw);jid=hash_obj({'project':self.pid,'task':task,'prompt_sha256':sha,'account':account,'protocol':'HF16_TEXT_V1'});p=self.folder/(jid+'.json')
+        from .center_engine_media import MovieCenterMedia
+        from .center_only_policy import require_legacy_allowed
+        is_center=isinstance(self.client,MovieCenterMedia)
+        if is_center and (self.client.project!=self.pid or account is not None):
+            raise ValueError('CENTER_TEXT_PROJECT_OR_ACCOUNT_SCOPE')
         with FileLock(str(p)+'.lock',timeout=0):
             if p.exists():
                 rec=link.load(p);link.require(rec.get('id')==jid and rec.get('prompt_sha256')==sha,'MUSE_RECEIPT_IDENTITY')
+                if is_center:
+                    link.require(rec.get('provider')=='MUSE' and rec.get('task')==task and rec.get('outbound_prompt')==prompt,'CENTER_TEXT_RECEIPT_IDENTITY')
                 if rec.get('state')=='COMPLETED':
                     return completed(p,rec)
+            if is_center:
+                # SDK owns the durable submit identity; old local pending
+                # receipts never authorize a new send through a changed backend.
+                fresh=not p.exists()
+                if fresh:
+                    link.require(len(prompt)<=200000,'CENTER_TEXT_PROMPT_LIMIT')
+                    self.client.check_text_ready()
+                    rec=dict(metadata or {})
+                    rec.update(id=jid,prompt_sha256=sha,provider='MUSE',task=task,
+                               state='SUBMIT_PENDING',outbound_prompt=prompt,backend='HUB',
+                               center_task='chat-'+jid)
+                    from .cp07_muse_prompt_audit import measure_prompt
+                    rec['prompt_measurement']=measure_prompt(prompt)
+                    rec['effective_max_prompt_bytes']=512000
+                    link.save(p,rec)
+                return self._center_result(p,rec,jid,prompt,approved=fresh)
+            require_legacy_allowed('MUSE_LEGACY_TEXT')
             caps=self.check();link.require(len(raw)<=caps['max_prompt_bytes'],'MUSE_CONTEXT_PREFLIGHT')
             if not p.exists():
                 rec={'id':jid,'prompt_sha256':sha,'provider':'MUSE','task':task,'state':'SUBMIT_PENDING','outbound_prompt':prompt};rec.update(metadata or {})
