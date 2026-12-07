@@ -336,7 +336,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    const j=tasks.find(t=>a.job_id&&t.job===a.job_id);
    const assigned=tasks.filter(t=>t.account_id===a.account_id);
    const known=typeof a.busy==='boolean';const state=!known?'CHƯA RÕ':a.busy?'ĐANG BẬN':a.state;
-   const assignment=j?((project.masterAssets||[]).find(v=>v.name===j.name)?.assetId||'Master')+': '+j.name:a.job_id?'Job '+a.job_id:assigned.length?'Đã ghi nhận: '+assigned.map(t=>((project.masterAssets||[]).find(v=>v.name===t.name)?.assetId||'Master')+': '+t.name).join(', '):'Chưa có thông tin nhiệm vụ';
+   const assignment=j?((project.masterAssets||[]).find(v=>v.name===j.name)?.assetId||'Master')+': '+j.name:a.job_id?(livePool.shot_jobs?.[a.job_id]?.label||'Job '+a.job_id):assigned.length?'Đã ghi nhận: '+assigned.map(t=>((project.masterAssets||[]).find(v=>v.name===t.name)?.assetId||'Master')+': '+t.name).join(', '):'Chưa có thông tin nhiệm vụ';
    return '<div class="pool-card '+(a.busy===true?'working':'')+'"><b title="'+esc(a.account_id)+'">'+esc(a.account_id)+'</b><span>'+esc(state)+'</span><small>'+esc(a.busy===true?assignment:state)+'</small></div>'
   }).join('')+'</div>';
  }
