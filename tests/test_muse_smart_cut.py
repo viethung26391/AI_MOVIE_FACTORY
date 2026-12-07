@@ -44,8 +44,21 @@ class SmartCutTests(unittest.TestCase):
             proxy=root/x["analysis"]["proxy"]["path"]
             self.assertEqual(sc._count_frames(proxy),90)
             info=sc.media.probe_media(proxy)
-            self.assertEqual((info["width"],info["height"]),(640,360))
+            self.assertEqual((info["width"],info["height"]),(640,580))
+            self.assertEqual(x["analysis"]["proxy"]["sample_interval_ms"],500)
+            self.assertEqual(x["analysis"]["proxy"]["main_height"],360)
             self.assertTrue(info["has_audio"])
             self.assertEqual(sum(r["sample_count"] for r in x["analysis"]["thumbnails"]),6)
             for r in inv["scenes"]:self.assertEqual(sc.media.file_sha256(root/r["path"]),r["source_id"])
+    def test_portrait_embedded_odd_sample_count(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            src=root/"main.mp4";dst=root/"embedded.mp4"
+            sc._ff(["-f","lavfi","-i","testsrc2=size=360x640:rate=30","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","3.5","-c:v","libx264","-threads","2","-pix_fmt","yuv420p","-c:a","aac",src])
+            h=sc.media.file_sha256(src)
+            info=sc.embedded_proxy(src,dst,360,640,sc._font(),105)
+            self.assertEqual((info["width"],info["height"]),(360,1000))
+            self.assertEqual(sc._count_frames(dst),105)
+            self.assertTrue(info["has_audio"])
+            self.assertEqual(sc.media.file_sha256(src),h)
 if __name__=="__main__":unittest.main()
