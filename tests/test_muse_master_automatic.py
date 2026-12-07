@@ -54,6 +54,23 @@ class MasterLiveTests(unittest.TestCase):
             self.call("master_approve",review=True)
             with self.assertRaises(ValueError):self.call("master_regenerate")
         self.assertEqual(self.execute.call_count,1)
+    def test_stale_batch_review_and_regeneration_blocked(self):
+        self.execute.return_value={"state":"failed","job":"job-1"}
+        j=self.call("master_submit")["job"]
+        with self.assertRaisesRegex(ValueError,"version changed"):
+            self.call("master_regenerate",expected_task="wrong-task")
+        self.assertEqual(self.execute.call_count,1)
+        self.call("master_regenerate",expected_task=j["task"])
+        self.assertEqual(self.execute.call_count,2)
+    def test_batch_review_hash_guard(self):
+        j=self.call("master_submit")["job"]
+        index=m.jobs(self.root)
+        index["Pip"]["state"]="MEDIA_VERIFIED"
+        m.save_jobs(self.root,index)
+        m.write(self.root,{"Pip":{"task":j["task"],"sha256":"actual","approved":False}})
+        with self.assertRaisesRegex(ValueError,"image changed"):
+            self.call("master_approve",review=True,expected_task=j["task"],expected_sha256="old")
+        self.assertFalse(m.read(self.root)["Pip"]["approved"])
     def test_legacy_task_stable(self):
         task=m.task_for(self.project,"Pip","test image",pilot)
         expected="master-"+pilot.digest({"project":self.project,"asset":"Pip","prompt":"test image"})[:40]
