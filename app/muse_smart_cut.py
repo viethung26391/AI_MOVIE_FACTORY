@@ -95,15 +95,17 @@ def artifact(root,p):
 
 def export(root,aspect,data):
     inv=request_inventory(root,aspect,data)
+    v2=data.get("frame_v2") is True
+    if v2:from . import muse_frame_editor as frame
     folder=root/("GEMINI_ANALYSIS_"+uuid.uuid4().hex);folder.mkdir()
     w,h=(360,640) if aspect=="9:16" else (640,360)
-    font=_font();segments=[]
+    font=frame.font() if v2 else _font();segments=[]
     for i,r in enumerate(inv["scenes"]):
         src=post.inside(root,r["path"],{".mp4",".mov",".mkv"})
         dest=folder/f"part_{i:04d}.mkv"
         args=["-i",src]
         if not r["has_audio"]:args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
-        args+=["-map","0:v:0","-map","0:a:0" if r["has_audio"] else "1:a:0","-vf",_filters(r,w,h,font),"-af","aresample=48000,apad","-t",f"{r['frames']/FPS:.9f}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-c:a","pcm_s16le","-ar","48000","-ac","2",dest]
+        args+=["-map","0:v:0","-map","0:a:0" if r["has_audio"] else "1:a:0","-vf",frame.hud_filter(r,w,h,font) if v2 else _filters(r,w,h,font),"-af","aresample=48000,apad","-t",f"{r['frames']/FPS:.9f}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-c:a","pcm_s16le","-ar","48000","-ac","2",dest]
         _ff(args)
         if _count_frames(dest)!=r["frames"]:raise ValueError("Scene proxy frame count mismatch")
         segments.append(dest)
@@ -113,24 +115,32 @@ def export(root,aspect,data):
     proxy=folder/"analysis_main_tmp.mp4"
     _ff(["-f","concat","-safe","1","-i",listing,"-vf",f"fps={FPS}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","24","-c:a","aac","-b:a","96k","-movflags","+faststart",proxy])
     info=media.probe_media(proxy)
-    if _count_frames(proxy)!=inv["total_frames"] or (info["width"],info["height"])!=(w,h) or abs(info["duration_seconds"]-inv["total_ms"]/1000)>.12:raise ValueError("Proxy timing or size mismatch")
+    if _count_frames(proxy)!=inv["total_frames"] or (info["width"],info["height"])!=(w,h+frame.HUD if v2 else h) or abs(info["duration_seconds"]-inv["total_ms"]/1000)>.12:raise ValueError("Proxy timing or size mismatch")
     # 2 samples/sec for contact sheets; frame counter is already embedded in every thumbnail.
     tw,th=(270,480) if aspect=="9:16" else (480,270)
+    if v2:th=2*round(tw*(h+frame.HUD)/w/2)
     _ff(["-i",proxy,"-vf",f"select='not(mod(n,15))',scale={tw}:{th},tile=4x3:padding=4:margin=4","-fps_mode","vfr","-q:v","3",folder/"THUMB_%03d.jpg"])
     thumbs=sorted(folder.glob("THUMB_*.jpg"))
     samples=math.ceil(inv["total_frames"]/15)
     if len(thumbs)!=math.ceil(samples/12):raise ValueError("Contact sheet coverage mismatch")
     combined=folder/"ANALYSIS_360P_THUMBNAILS.mp4"
-    embedded_proxy(proxy,combined,w,h,font,inv["total_frames"])
-    inv["proxy"]={**artifact(root,combined),"main_width":w,"main_height":h,"canvas_width":w,"canvas_height":h+h//2+40,"thumbnail_layout":"two_samples_per_global_second","sample_interval_ms":500,"frame_index_base":0}
+    if v2:frame.embed(proxy,combined,w,h,font,inv["total_frames"])
+    else:embedded_proxy(proxy,combined,w,h,font,inv["total_frames"])
+    canvas_h=media.probe_media(combined)["height"]
+    inv["proxy"]={**artifact(root,combined),"main_width":w,"main_height":h,"canvas_width":w,"canvas_height":canvas_h,"thumbnail_layout":"two_samples_per_global_second","sample_interval_ms":500,"frame_index_base":0}
     inv["thumbnails"]=[{**artifact(root,p),"first_sample_ms":i*6000,"sample_count":min(12,samples-i*12)} for i,p in enumerate(thumbs)]
+    if v2:
+        inv["output_schema"]=frame.SCHEMA
+        inv["frame_contract"]={"fps":30,"index_base":0,"end_exclusive":True,"waveform":"actual PCM, centered 60-frame window","thumbnail_step_frames":15}
+        schema_file=folder/"SMART_CUT_SCHEMA.json";schema_file.write_text(json.dumps(frame.schema(),indent=2),encoding="utf-8")
+        (folder/"SCENE_MAP.json").write_text(json.dumps(inv,indent=2,ensure_ascii=False),encoding="utf-8")
     request=folder/"GEMINI_ANALYSIS_REQUEST.json";request.write_text(json.dumps(inv,indent=2,ensure_ascii=False),encoding="utf-8")
-    prompt_text=PROMPT.replace('"analysis_id":"COPY_FROM_REQUEST"','"analysis_id":"'+inv["analysis_id"]+'"')
+    prompt_text=frame.prompt(inv) if v2 else PROMPT.replace('"analysis_id":"COPY_FROM_REQUEST"','"analysis_id":"'+inv["analysis_id"]+'"')
     prompt=folder/"GEMINI_PROMPT.txt";prompt.write_text(prompt_text,encoding="utf-8")
     for p in segments:p.unlink()
     listing.unlink()
     proxy.unlink()
-    return {"state":"GEMINI_PROXY_READY","analysis":inv,"request":artifact(root,request),"prompt":artifact(root,prompt),"prompt_text":prompt_text,"root":str(root)}
+    return {"state":"GEMINI_PROXY_READY","analysis":inv,"request":artifact(root,request),"prompt":artifact(root,prompt),"prompt_text":prompt_text,"schema_document":frame.schema() if v2 else None,"root":str(root)}
 
 def resolve_inventory(root,aspect,data,analysis_id):
     """Use the exact saved analysis contract, not an editable target preference."""
