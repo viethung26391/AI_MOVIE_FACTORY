@@ -55,12 +55,16 @@ def register(root,rel,aspect,origin="LOCAL_IMPORT",expected_hash=None,task=None)
     if old and old["path"]!=p.relative_to(root).as_posix():
         raise ValueError("Identical bytes already registered")
     row={"id":h,"path":p.relative_to(root).as_posix(),"duration":info["duration_seconds"],"audio":info["has_audio"],"origin":old["origin"] if old and old["origin"]=="CENTER_MUSE_VERIFIED" else origin,"task":old["task"] if old and old["origin"]=="CENTER_MUSE_VERIFIED" else task,"approved":bool(old and old["approved"])}
+    if old and old.get("rejected"):row["rejected"]=True
     d["sources"][h]=row;save(root,d)
     return {"state":"TECHNICAL_PASS_REVIEW_REQUIRED" if not row["approved"] else "LOCAL_APPROVED","source":row}
 
 def process(root,aspect,data):
     action=data["action"]
     if aspect not in ASPECTS:raise ValueError("Unsupported aspect")
+    if action in ("post_gemini_request","post_gemini_validate"):
+        from . import muse_gemini_edit
+        return muse_gemini_edit.process(root,aspect,data)
     if action=="post_list":return {"state":"POST_REGISTRY","root":str(root),**state(root)}
     if action=="post_import":return register(root,data["path"],aspect)
     d=state(root)
@@ -69,7 +73,7 @@ def process(root,aspect,data):
         verify(root,row["path"],aspect,row["id"],decode=action=="post_approve")
         if action=="post_approve" and data.get("review") is not True:
             raise ValueError("Explicit content review required")
-        row["approved"]=action=="post_approve";save(root,d)
+        row["approved"]=action=="post_approve";row["rejected"]=action=="post_reject";save(root,d)
         return {"state":"LOCAL_APPROVED" if row["approved"] else "REVIEW_REQUIRED","source":row}
     if action!="post_render":raise ValueError("Unknown post action")
     from . import postproduction as pp
