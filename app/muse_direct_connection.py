@@ -74,6 +74,35 @@ def disconnect():
     _restore_error=None
     return preflight()
 
+def observed_id(value):
+    return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}",value) else None
+
+def observed_account(response):
+    raw=response.get("gateway_raw",{})
+    return observed_id(raw.get("account_id")) if isinstance(raw,dict) else None
+
+def pool_snapshot():
+    from datetime import datetime, timezone
+    stamp=datetime.now(timezone.utc).isoformat()
+    if _config is None:return {"state":"TOKEN_REQUIRED","accounts":[],"observed_at":stamp}
+    try:
+        raw=_config.pool_health()
+        if not isinstance(raw,dict) or not isinstance(raw.get("accounts"),list):raise ValueError("Pool schema invalid")
+        accounts=[]
+        for a in raw["accounts"]:
+            if not isinstance(a,dict):continue
+            aid=observed_id(a.get("account_id"))
+            if not aid:continue
+            status=observed_id(a.get("state")) or "UNKNOWN"
+            busy=a.get("busy")
+            if type(busy) is not bool:busy=None
+            cooldown=a.get("cooldown_remaining_sec")
+            if type(cooldown) not in (int,float) or not 0<=cooldown<=864000:cooldown=None
+            accounts.append({"account_id":aid,"state":status,"busy":busy,"cooldown_remaining_sec":cooldown,
+                             "job_id":observed_id(a.get("current_job_id")) or observed_id(a.get("job_id"))})
+        return {"state":"OBSERVED","accounts":accounts,"observed_at":stamp}
+    except Exception as exc:return {"state":"UNAVAILABLE","reason":error_code(exc),"accounts":[],"observed_at":stamp}
+
 class Direct:
     def __init__(self,client):self.client=client
     @classmethod
@@ -117,7 +146,7 @@ def execute(center,root,manifest,task,action,allow_generation=False):
         job=r.get("jobid")
         if not isinstance(job,str) or not job or len(job)>200:raise ValueError("Missing provider job ID; do not resend")
         save_new(path,{"task":task,"kind":kind,"job":job,"base":client.base,"manifest":manifest})
-        return {"state":str(r.get("status","UNKNOWN")),"job":job}
+        return {"state":str(r.get("status","UNKNOWN")),"job":job,"account_id":observed_account(r)}
     if action not in ("status","collect"):raise ValueError("Unknown action")
     if not path.exists():raise ValueError("No direct provider receipt. Do not resend an ambiguous submission.")
     receipt=json.loads(inside(root,path.name,{".json"}).read_text(encoding="utf-8"))
@@ -125,7 +154,7 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     try:r=client.job(receipt["job"],kind)
     except Exception:raise ValueError("Muse2API status unavailable; preserve original task") from None
     if r.get("jobid")!=receipt["job"]:raise ValueError("Provider job mismatch")
-    if action=="status":return {"state":str(r.get("status","UNKNOWN"))}
+    if action=="status":return {"state":str(r.get("status","UNKNOWN")),"job":receipt["job"],"account_id":observed_account(r)}
     if r.get("status")!="completed":raise ValueError("Task not completed")
     assets=r.get("result",{}).get("assets",[])
     if len(assets)!=1:raise ValueError("Expected one media result")
