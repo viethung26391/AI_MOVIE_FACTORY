@@ -8,11 +8,11 @@ from . import media, muse_studio_post as post
 SCHEMA="HUNGPV_SMART_CUT_V1"
 FPS=30
 GRID=500
-PROMPT="""You are a professional film editor and continuity supervisor. Analyze the attached complete rough-cut video with its original audio, the timecoded contact sheets sampled every 0.5 seconds, and GEMINI_ANALYSIS_REQUEST.json.
+PROMPT="""You are a professional film editor and continuity supervisor. Analyze the attached complete rough-cut analysis video with its original audio, the embedded thumbnail rail sampled every 0.5 seconds, and GEMINI_ANALYSIS_REQUEST.json. Separate contact sheets are optional supplementary evidence.
 
 Your job is to remove unnecessary dead time, frozen or stiff poses, awkward waiting, redundant motion, weak reactions, repeated beats, unnatural AI movement and empty frames. Improve pacing, engagement and continuity without losing the story. Preserve every intelligible spoken line, meaningful action, intentional dramatic pause, sound cue and character identity. Never cut during a spoken word or essential action. Check the actual audio, not just the still thumbnails. The scene map includes the scripted dialogue as context; actual spoken audio takes priority. Do not remove lines simply because the generated performance differs from the script. If evidence is uncertain, keep the footage. Do not mistake intentional stillness for a defect.
 
-The 360p proxy is for analysis only. The tool will edit the original 720p media. Burned-in GLOBAL_FRAME and time are navigation aids; the JSON scene map defines the exact source-local milliseconds. Each scene has a source_id, global_start_ms, global_end_ms and duration_ms. Use integer source-local start_ms and end_ms in multiples of 500; only the exact last endpoint duration_ms may be off-grid. Intervals are half-open [start_ms,end_ms). Keep at least one interval per scene, in original order, with no overlaps. Multiple intervals in one scene are allowed to remove an internal dead section. Do not cross scene boundaries, reorder, invent footage, change speed, add transitions or cut to satisfy a target at the expense of content. A target duration is a preference, not a requirement. If no safe cut is needed, keep the full scene. Verify every cut by watching the actual video and listening to adjacent audio. Timestamp accuracy is limited by the observed material; report uncertainty in notes, never fabricate frame observations.
+The main moving picture is 360p; the analysis canvas is taller because it contains two embedded still thumbnails below the main video. For each global second N, the left thumbnail is the actual sampled frame at N.000 seconds and the right thumbnail is the actual sampled frame at N.500 seconds, when that sample exists. Both remain visible for that second and have their own GLOBAL time and zero-based 30fps frame number. The final missing half-second sample is blank, not footage. The still thumbnails intentionally do not move: never classify the rail as frozen footage. Assess motion ONLY in the main moving picture, using the rail to locate half-second boundaries. Read the thumbnail's own timestamp, not the main picture clock, when identifying a sample. The rail can show the next half-second within the same second; it is not the current frame. The proxy is for analysis only. The tool will edit the original 720p media. Burned-in GLOBAL frame numbers and time are navigation aids; the JSON scene map defines the exact source-local milliseconds. Each scene has a source_id, global_start_ms, global_end_ms and duration_ms. Use integer source-local start_ms and end_ms in multiples of 500; only the exact last endpoint duration_ms may be off-grid. Intervals are half-open [start_ms,end_ms). Keep at least one interval per scene, in original order, with no overlaps. Multiple intervals in one scene are allowed to remove an internal dead section. Do not cross scene boundaries, reorder, invent footage, change speed, add transitions or cut to satisfy a target at the expense of content. A target duration is a preference, not a requirement. If no safe cut is needed, keep the full scene. Verify every cut by watching the actual video and listening to adjacent audio. Timestamp accuracy is limited by the observed material; report uncertainty in notes, never fabricate frame observations.
 
 Return only one valid JSON object, no Markdown, with exactly these top-level keys:
 {"schema":"HUNGPV_SMART_CUT_V1","analysis_id":"COPY_FROM_REQUEST","scenes":[{"scene":1,"source_id":"COPY_FROM_REQUEST","keep":[{"start_ms":0,"end_ms":2500},{"start_ms":3500,"end_ms":10000}],"notes":"Brief evidence and reason, including any uncertainty."}]}
@@ -74,6 +74,22 @@ def _filters(row,w,h,font):
         f"drawtext={common}:y=7:text='S{row['scene']:03d} LOCAL {local_time} F {local_frame}',"
         f"drawtext={common}:y=29:text='GLOBAL {global_time} F {global_frame}'")
 
+def rail_filter(w,h,font):
+    """Two genuine 0.5s samples per second, held as a pair under the moving picture."""
+    tw,th=w//2,h//2
+    label=f"fontfile='{font}':fontsize=14:fontcolor=white:x=6"
+    return (f"[0:v]split=2[main][sample];[main]pad={w}:{h+th+40}:0:0:color=0x101820[base];"
+        f"[sample]select='not(mod(n,15))',setpts=N/(2*TB),scale={tw}:{th},pad={tw}:{th+40}:0:0:color=0x101820,"
+        f"drawtext={label}:y={th+3}:text='T %{{pts\:hms}}',drawtext={label}:y={th+21}:text='FRAME %{{eif\:n*15\:d}}',"
+        f"tile=2x1,setpts=N/TB[rail];[base][rail]overlay=0:{h}:eof_action=repeat:shortest=0:repeatlast=1[out]")
+
+def embedded_proxy(source,dest,w,h,font,frames):
+    _ff(["-i",source,"-filter_complex_threads","1","-filter_complex",rail_filter(w,h,font),"-map","[out]","-map","0:a:0","-frames:v",str(frames),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",dest])
+    info=media.probe_media(dest)
+    if (info["width"],info["height"])!=(w,h+h//2+40) or _count_frames(dest)!=frames or not info["has_audio"] or abs(info["duration_seconds"]-frames/FPS)>.12:
+        raise ValueError("Embedded thumbnail proxy timing, size or audio mismatch")
+    return info
+
 def artifact(root,p):
     return {"path":p.relative_to(root).as_posix(),"sha256":media.file_sha256(p)}
 
@@ -94,7 +110,7 @@ def export(root,aspect,data):
         if media.file_sha256(src)!=r["source_id"]:raise ValueError("Source changed during analysis")
     listing=folder/"concat.txt"
     listing.write_text("".join(f"file '{p.name}'\nduration {r['frames']/FPS:.9f}\n" for p,r in zip(segments,inv["scenes"])),encoding="ascii")
-    proxy=folder/"ANALYSIS_360P.mp4"
+    proxy=folder/"analysis_main_tmp.mp4"
     _ff(["-f","concat","-safe","1","-i",listing,"-vf",f"fps={FPS}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","24","-c:a","aac","-b:a","96k","-movflags","+faststart",proxy])
     info=media.probe_media(proxy)
     if _count_frames(proxy)!=inv["total_frames"] or (info["width"],info["height"])!=(w,h) or abs(info["duration_seconds"]-inv["total_ms"]/1000)>.12:raise ValueError("Proxy timing or size mismatch")
@@ -104,11 +120,15 @@ def export(root,aspect,data):
     thumbs=sorted(folder.glob("THUMB_*.jpg"))
     samples=math.ceil(inv["total_frames"]/15)
     if len(thumbs)!=math.ceil(samples/12):raise ValueError("Contact sheet coverage mismatch")
-    inv["proxy"]=artifact(root,proxy);inv["thumbnails"]=[{**artifact(root,p),"first_sample_ms":i*6000,"sample_count":min(12,samples-i*12)} for i,p in enumerate(thumbs)]
+    combined=folder/"ANALYSIS_360P_THUMBNAILS.mp4"
+    embedded_proxy(proxy,combined,w,h,font,inv["total_frames"])
+    inv["proxy"]={**artifact(root,combined),"main_width":w,"main_height":h,"canvas_width":w,"canvas_height":h+h//2+40,"thumbnail_layout":"two_samples_per_global_second","sample_interval_ms":500,"frame_index_base":0}
+    inv["thumbnails"]=[{**artifact(root,p),"first_sample_ms":i*6000,"sample_count":min(12,samples-i*12)} for i,p in enumerate(thumbs)]
     request=folder/"GEMINI_ANALYSIS_REQUEST.json";request.write_text(json.dumps(inv,indent=2,ensure_ascii=False),encoding="utf-8")
     prompt=folder/"GEMINI_PROMPT.txt";prompt.write_text(PROMPT,encoding="utf-8")
     for p in segments:p.unlink()
     listing.unlink()
+    proxy.unlink()
     return {"state":"GEMINI_PROXY_READY","analysis":inv,"request":artifact(root,request),"prompt":artifact(root,prompt),"prompt_text":PROMPT,"root":str(root)}
 
 def validate(root,aspect,data):
