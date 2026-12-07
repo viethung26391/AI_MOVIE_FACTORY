@@ -1,0 +1,86 @@
+"""Persistent Master queue. Shares the observed Muse capacity with video jobs.
+Only explicit user-authorized items are dispatched; never resend ambiguous attempts.
+"""
+import json, os, uuid
+from . import muse_master_live as m, muse_studio_post as post
+QUEUE="MASTER_QUEUE.json"
+def read(root):
+    if not (root/QUEUE).exists():return {"running":False,"items":{}}
+    return json.loads(post.inside(root,QUEUE,{".json"}).read_text(encoding="utf-8"))
+def write(root,d):
+    read(root)
+    tmp=root/("master-queue-"+uuid.uuid4().hex+".tmp")
+    try:
+        with tmp.open("x",encoding="utf-8") as f:
+            json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,root/QUEUE)
+    finally:tmp.unlink(missing_ok=True)
+
+def view(root):
+    d=read(root);return {"running":bool(d.get("running")),"items":d["items"]}
+
+def overlay(root,jobs):
+    out=dict(jobs)
+    for name,q in read(root)["items"].items():
+        if q["state"] in ("QUEUED","DISPATCHING","UNVERIFIED","BLOCKED"):
+            old=out.get(name,{})
+            out[name]={**old,"name":name,"state":{"QUEUED":"QUEUED","DISPATCHING":"QUEUED","UNVERIFIED":"SUBMISSION_UNVERIFIED","BLOCKED":"QUEUE_BLOCKED"}[q["state"]],
+                       "queued_at":q["queued_at"],"queue_action":q["action"],"queue_error":q.get("error"),"task":q.get("expected_task")}
+    return out
+
+def enqueue(root,p,aspect,data,pilot):
+    if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
+    name=data.get("asset");action=data["action"]
+    if action not in ("master_submit","master_regenerate"):raise ValueError("Invalid queue action")
+    assets=[a for a in p.get("masterAssets",[]) if a.get("name")==name]
+    if len(assets)!=1 or assets[0].get("category") not in m.IMAGE_CATEGORIES:raise ValueError("Master không hợp lệ")
+    prompt=assets[0].get("prompt")
+    if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>200000:raise ValueError("Prompt Master không hợp lệ")
+    index=m.recover_legacy(root,root.name,p.get("masterAssets",[]),pilot)
+    j=index.get(name);row=m.read(root).get(name)
+    d=read(root);old=d["items"].get(name)
+    if old and old["state"] in ("QUEUED","DISPATCHING","UNVERIFIED"):raise ValueError("Master đã có trong hàng đợi hoặc chưa xác minh gửi")
+    if row and row.get("approved"):raise ValueError("Master đã khóa")
+    if action=="master_submit" and (j or row):raise ValueError("Master đã có nhiệm vụ")
+    if action=="master_regenerate" and (not j or j["state"] not in m.TERMINAL or data.get("expected_task")!=j["task"]):raise ValueError("Chỉ tạo lại nhiệm vụ đã xác minh")
+    d.update(project=p,aspect=aspect,running=True)
+    d["items"][name]={"action":action,"state":"QUEUED","expected_task":j["task"] if j else None,"queued_at":m.now()}
+    write(root,d)
+    return {"state":"QUEUED","job":overlay(root,index)[name]}
+
+def control(root,action):
+    d=read(root)
+    if action=="master_queue_pause":d["running"]=False
+    elif action=="master_queue_resume":d["running"]=True
+    else:raise ValueError("Unknown queue control")
+    write(root,d);return {"state":"MASTER_QUEUE_UPDATED","queue":view(root)}
+
+def dispatch(root,pilot,capacity):
+    """One submit per worker pass. Return True if a capacity slot was consumed."""
+    from . import muse_direct_connection as direct
+    d=read(root);p=d.get("project");aspect=d.get("aspect")
+    if not p or aspect not in post.ASPECTS or root.name!="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]:return False
+    for name,q in d["items"].items():
+        if q["state"]!="DISPATCHING":continue
+        # Crash recovery: only a newly recorded task counts as a dispatch.
+        j=m.jobs(root).get(name)
+        if j and j.get("task")!=q.get("expected_task"):q["state"]="SENT"
+        else:q["state"]="UNVERIFIED";q["error"]="DISPATCH_CHECKPOINT_UNVERIFIED"
+        write(root,d)
+    if capacity<1 or not d.get("running"):return False
+    for name,q in d["items"].items():
+        if q["state"]!="QUEUED":continue
+        q["state"]="DISPATCHING";write(root,d)
+        try:
+            data={"action":q["action"],"project":p,"aspect":aspect,"asset":name,"approve":True}
+            if q["action"]=="master_regenerate":data["expected_task"]=q["expected_task"]
+            m.process(data,root,root.name,pilot)
+            q["state"]="SENT"
+        except Exception as exc:
+            j=m.jobs(root).get(name)
+            if j and j.get("task")!=q.get("expected_task"):q["state"]="SENT"
+            else:
+                # No new task checkpoint: this is a local/preflight refusal, not a retry.
+                q["state"]="BLOCKED";q["error"]=direct.diagnostic_code(exc,"QUEUE_PRECHECK_FAILED")
+        write(root,d);return True
+    return False
