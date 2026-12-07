@@ -234,7 +234,7 @@ def _audio_filter(a,b,fade_in,fade_out):
     if n and fade_out:s+=f",afade=t=out:ss={samples-n}:ns={n}"
     return s
 
-def render_segments(root,aspect,validated,dest,preview=False):
+def render_segments(root,aspect,validated,dest,preview=False,master=False):
     """Encode clean normalized source frames, then concatenate encoded segments.
     Audio is PCM until final AAC encode; no keyframe-seek cuts.
     """
@@ -260,7 +260,7 @@ def render_segments(root,aspect,validated,dest,preview=False):
         listing=work/"concat.txt";listing.write_text("".join(f"file '{p.name}'\nduration {n/30:.9f}\n" for p,n in parts),encoding="ascii")
         # Matroska timestamps are millisecond precision. Regenerate CFR video PTS
         # from concatenated decoded frames, preserving count without keyframe trims.
-        legacy._ff(["-f","concat","-safe","1","-i",listing,"-vf","setpts=N/(30*TB)","-r","30","-fps_mode","cfr","-c:v","libx264","-preset","veryfast","-crf","24" if preview else "18","-pix_fmt","yuv420p","-threads","2","-af",f"aresample=48000,apad,atrim=end_sample={validated['total_frames']*SAMPLES},asetpts=PTS-STARTPTS","-c:a","aac","-b:a","192k","-movflags","+faststart",dest])
+        legacy._ff(["-f","concat","-safe","1","-i",listing,"-vf","setpts=N/(30*TB)","-r","30","-fps_mode","cfr","-c:v","libx264","-preset","veryfast","-crf","0" if master else ("24" if preview else "18"),"-pix_fmt","yuv420p","-threads","2","-af",f"aresample=48000,apad,atrim=end_sample={validated['total_frames']*SAMPLES},asetpts=PTS-STARTPTS",*(["-c:a","pcm_s16le"] if master else ["-c:a","aac","-b:a","192k","-movflags","+faststart"]),dest])
         if any(media.file_sha256(p)!=sha for sha,(p,_) in sources.items()):raise ValueError("Source changed during render")
         if legacy._count_frames(dest)!=validated["total_frames"]:raise ValueError("Final frame count mismatch")
         info=media.probe_media(dest)
@@ -298,8 +298,8 @@ def output(root,aspect,data,validated,preview=False):
         if legacy._count_frames(dest)!=validated["total_frames"]:raise ValueError("Post-processing frame count mismatch")
         info=media.probe_media(dest)
         media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(dest),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
-    receipt={**legacy.artifact(root,dest),"resolution":"360p" if preview else "720p","duration":info["duration_seconds"],"frames":validated["total_frames"],"fps":30,"sources":[r["source_id"] for r in validated["inventory"]["scenes"]],"episode":data["episode"],"upscale":"NONE","status":"PREVIEW_ONLY" if preview else "DRAFT_FINAL_REVIEW_REQUIRED","analysis_id":validated["analysis_id"]}
-    (folder/"FRAME_EDIT_PLAN.json").write_text(json.dumps({"plan":validated["plan"],"edits":validated["edits"],"segments":validated["segments"]},indent=2,ensure_ascii=False),encoding="utf-8")
+    receipt={**legacy.artifact(root,dest),"resolution":"360p" if preview else "720p","duration":info["duration_seconds"],"frames":validated["total_frames"],"fps":30,"sources":[r["source_id"] for r in validated["inventory"].get("source_scenes",validated["inventory"]["scenes"])],"episode":data["episode"],"upscale":"NONE","status":"PREVIEW_ONLY" if preview else "DRAFT_FINAL_REVIEW_REQUIRED","analysis_id":validated["analysis_id"]}
+    (folder/"FRAME_EDIT_PLAN.json").write_text(json.dumps({"plan":validated.get("wire_plan",validated["plan"]),"edits":validated["edits"],"segments":validated["segments"]},indent=2,ensure_ascii=False),encoding="utf-8")
     if preview:return {"state":"FRAME_PREVIEW_READY","root":str(root),"export":receipt}
     d=post.state(root);d["exports"].append(receipt);post.save(root,d)
     return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
