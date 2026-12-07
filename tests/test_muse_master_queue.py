@@ -1,0 +1,76 @@
+"""Master diagnostics/queue: no live generation or credits used."""
+import json, unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock,patch
+from app import muse_master_live as m, muse_master_queue as q, muse_direct_connection as d, muse_auto_production as auto
+from app import muse_movie_pilot as pilot
+
+class MasterQueueTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.p={"masterAssets":[{"name":"CHAR_001","category":"character","prompt":"Original prompt"},{"name":"PROP_001","category":"prop","prompt":"Object prompt"}]}
+        self.aspect="16:9"
+        self.root=Path(self.tmp.name).resolve()/("muse-direct-"+pilot.digest({"project":self.p,"aspect":self.aspect})[:24])
+        self.root.mkdir()
+        self.sdk=Mock();self.sdk.from_saved.return_value.discover.return_value={"providers":{"muse":{"state":"MODELS_REACHABLE"}}}
+        self.send=Mock(return_value={"state":"started","job":"job1","account_id":"Muse1"})
+        self.patcher=patch.object(pilot,"load_sdk",return_value=(self.sdk,Mock(return_value={}),self.send))
+        self.patcher.start();self.addCleanup(self.patcher.stop)
+    def add(self,name="CHAR_001",action="master_submit",**extra):
+        return q.enqueue(self.root,self.p,self.aspect,{"asset":name,"action":action,"approve":True,**extra},pilot)
+    def test_queue_capacity_pause_and_duplicate(self):
+        self.assertEqual(self.add()["state"],"QUEUED")
+        self.add("PROP_001")
+        self.send.assert_not_called()
+        with self.assertRaises(ValueError):self.add()
+        self.assertFalse(q.dispatch(self.root,pilot,0))
+        q.control(self.root,"master_queue_pause")
+        self.assertFalse(q.dispatch(self.root,pilot,2))
+        self.send.assert_not_called()
+        q.control(self.root,"master_queue_resume")
+        self.assertTrue(q.dispatch(self.root,pilot,2))
+        self.send.assert_called_once()
+        self.assertEqual(q.overlay(self.root,m.jobs(self.root))["PROP_001"]["state"],"QUEUED")
+        self.assertTrue(q.dispatch(self.root,pilot,1))
+        self.assertEqual(self.send.call_count,2)
+        self.assertFalse(q.dispatch(self.root,pilot,1))
+    def test_unverified_never_resend(self):
+        self.add()
+        self.send.side_effect=d.DiagnosticError("TIMEOUT")
+        q.dispatch(self.root,pilot,1)
+        j=m.jobs(self.root)["CHAR_001"]
+        self.assertEqual(j["state"],"SUBMISSION_UNVERIFIED")
+        self.assertEqual(j["diagnostic_code"],"TIMEOUT")
+        self.assertIn("started_at",j)
+        with self.assertRaises(ValueError):self.add()
+        with self.assertRaises(ValueError):self.add(action="master_regenerate",expected_task=j["task"])
+        self.assertFalse(q.dispatch(self.root,pilot,1))
+        self.send.assert_called_once()
+    def test_crash_checkpoint_no_submit(self):
+        self.add()
+        saved=q.read(self.root);saved["items"]["CHAR_001"]["state"]="DISPATCHING";q.write(self.root,saved)
+        self.assertFalse(q.dispatch(self.root,pilot,1))
+        self.assertEqual(q.read(self.root)["items"]["CHAR_001"]["state"],"UNVERIFIED")
+        with self.assertRaises(ValueError):self.add()
+        self.send.assert_not_called()
+    def test_failed_diagnostic_and_recheck(self):
+        self.add();self.send.return_value={"state":"failed","job":"job1","diagnostic_code":"QUOTA_OR_CREDIT"}
+        q.dispatch(self.root,pilot,1)
+        j=m.jobs(self.root)["CHAR_001"]
+        self.assertEqual(j["diagnostic_code"],"QUOTA_OR_CREDIT")
+        self.assertIn("finished_at",j)
+        (self.root/(j["task"]+".direct.receipt.json")).write_text(json.dumps({"task":j["task"],"kind":"image","job":"job1","manifest":{}}))
+        with patch.object(d.Direct,"from_saved",return_value=Mock()),patch.object(d,"execute",return_value={"state":"failed","job":"job1","account_id":"Muse1","diagnostic_code":"CONTENT_POLICY"}) as check:
+            m.observe(self.root,m.jobs(self.root),"CHAR_001",pilot,diagnose=True)
+            self.assertEqual(check.call_args.args[-1],"status")
+        self.assertEqual(m.jobs(self.root)["CHAR_001"]["diagnostic_code"],"CONTENT_POLICY")
+        self.send.assert_called_once()
+    def test_shared_limit_and_safe_codes(self):
+        pool={"state":"OBSERVED","accounts":[{"busy":False,"state":"SESSION_OK_RECORDED","cooldown_remaining_sec":0,"job_id":None} for _ in range(15)]}
+        self.assertEqual(auto.dispatch_capacity(pool,14)["capacity"],1)
+        self.assertEqual(auto.dispatch_capacity(pool,15)["capacity"],0)
+        self.assertEqual(d.diagnostic_code("HTTP 429: secret-token-data"),"HTTP_429")
+        self.assertEqual(d.provider_diagnostic({"error":{"code":"quota_exceeded","message":"private"},"gateway_raw":{}}),"QUOTA_OR_CREDIT")
+        self.assertEqual(d.diagnostic_code("arbitrary private data"),"PROVIDER_REASON_UNKNOWN")
+if __name__=="__main__":unittest.main()
