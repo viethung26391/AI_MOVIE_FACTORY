@@ -1,5 +1,6 @@
 """Local Muse test workstation. Uses the installed Center SDK, never direct provider APIs."""
-import argparse, hashlib, json, os, re, secrets, sys, threading, webbrowser
+import argparse, hashlib, json, os, re, secrets, sys, threading, webbrowser, mimetypes
+from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -109,8 +110,10 @@ def run_action(data, base):
         from app.muse_studio_post import process
         return process(root,aspect,data)
     p,s,aspect,names = prepare_spec(data)
+    binding_path=root/("ep-"+str(data["episode"])+"-sc-"+str(data["scene"])+".binding.json")
     if action == "project":
-        return {"state":"PROJECT_READY","root":str(root),"masters":names}
+        prior=json.loads(binding_path.read_text(encoding="utf-8")) if binding_path.is_file() and not binding_path.is_symlink() else {}
+        return {"state":"PROJECT_READY","root":str(root),"masters":names,"references":prior.get("references",{}),"task":prior.get("task")}
     if action not in ("prepare","submit","status","collect"):
         raise ValueError("Unknown action")
     bindings = data.get("references",{})
@@ -121,11 +124,19 @@ def run_action(data, base):
     task = "shot-" + digest({"project":project,"ep":data["episode"],"scene":data["scene"],"refs":[file_sha256(x) for x in paths]})[:40]
     Center, make_manifest, execute = load_sdk()
     manifest = make_manifest(TOOL, project, root, task, "video", provider_prompt(s,names), [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
+    binding={"task":task,"references":bindings}
+    if binding_path.exists():
+        if binding_path.is_symlink() or json.loads(binding_path.read_text(encoding="utf-8"))!=binding:
+            raise ValueError("Shot binding already locked; inspect original task and references")
+    elif action in ("prepare","submit"):
+        save_new(binding_path,binding)
+    else:
+        raise ValueError("Prepare this shot first")
     if action == "prepare":
         return {"state":"MANIFEST_READY","task":task,"root":str(root)}
     center = Center.from_saved(TOOL)
     cap = center.discover()["providers"]["muse"]
-    if cap.get("production") is not True or cap.get("state")!="OBSERVED":
+    if action=="submit" and (cap.get("production") is not True or cap.get("state")!="OBSERVED"):
         raise RuntimeError("Muse production not observed by Center")
     if action == "submit":
         if data.get("approve") is not True or cap.get("available",0)<1:
@@ -155,6 +166,7 @@ def run_action(data, base):
 
 def serve(base):
     session=secrets.token_urlsafe(32)
+    tickets={}
     page=HTML.read_text(encoding="utf-8")
     panel=r"""<script>
 let pilotRefs={};
@@ -165,7 +177,7 @@ const pilot=async(action,approve=false)=>{
 };
 const b=document.createElement('button');b.textContent='Muse LIVE · 1 shot';b.className='primary';document.querySelector('.top').insertBefore(b,$('saveBtn'));
 b.onclick=async()=>{try{
-  pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Center</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+  pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png" value="'+esc(x.references?.[n]||'')+'">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Center</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
   const boundProject=project,boundEp=ep,boundSh=sh,boundAspect=aspect;
   for(const [id,action] of [['pilotHealth','preflight'],['pilotPrepare','prepare'],['pilotSubmit','submit'],['pilotStatus','status'],['pilotCollect','collect']]){
     $(id).onclick=async()=>{if(project!==boundProject||ep!==boundEp||sh!==boundSh||aspect!==boundAspect){toast('Shot đã thay đổi, mở lại LIVE.');return}
@@ -173,11 +185,26 @@ b.onclick=async()=>{try{
     pilotRefs=Object.fromEntries([...document.querySelectorAll('.pilot-ref')].map(el=>[x.masters[Number(el.dataset.i)],el.value.trim()]));
     for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=true;
     $('pilotResult').textContent='Đang gọi SDK...';
-    try{$('pilotResult').textContent=JSON.stringify(await pilot(action,action==='submit'),null,2)}
+    try{const result=await pilot(action,action==='submit');$('pilotResult').textContent=JSON.stringify(result,null,2);if(result.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=result.preview;$('pilotResult').after(v)}}
     catch(e){$('pilotResult').textContent=e.message+' — Không tự gửi lại.'}
     finally{for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=false}
   }}
 }catch(e){toast(e.message)}};
+
+
+const healthBtn=document.createElement('button');healthBtn.className='muse-connection';healthBtn.textContent='CENTER · Kiểm tra';healthBtn.title='Đọc trạng thái Muse từ Gateway Center, không phát sinh credit';document.querySelector('.top').insertBefore(healthBtn,$('saveBtn'));
+async function checkConnection(){
+ healthBtn.disabled=true;healthBtn.textContent='CENTER · Checking';
+ try{
+ const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'preflight'})});
+ const x=await res.json();if(!res.ok)throw Error(x.error);const m=x.muse||{};
+ const ready=m.granted===true&&m.production===true&&m.state==='OBSERVED';healthBtn.dataset.state=ready?'ready':'blocked';
+ healthBtn.textContent='MUSE · '+(ready?'OBSERVED':String(m.state||'NOT VERIFIED'))+(Number.isFinite(m.available)?' / '+m.available+' free':'');
+ healthBtn.title=JSON.stringify(m);
+ }catch(e){healthBtn.dataset.state='blocked';healthBtn.textContent='CENTER · BLOCKED';healthBtn.title=e.message}
+ finally{healthBtn.disabled=false}
+}
+healthBtn.onclick=checkConnection;checkConnection();
 
 const postButton=document.createElement('button');postButton.textContent='Hậu kỳ LIVE';postButton.className='primary';document.querySelector('.top').insertBefore(postButton,$('saveBtn'));
 postButton.onclick=async()=>{
@@ -190,7 +217,7 @@ postButton.onclick=async()=>{
  let clips=[];
  async function draw(){
   const r=await call('post_list'),rows=Object.values(r.sources);
-  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section"><b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>').join(''));
+  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section">'+(v.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'')+'<b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>'+(x.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(x.preview)+'"></video>':'')).join(''));
   function timeline(){
    $('postTimeline').innerHTML=clips.map((v,i)=>'<div class="section"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-up="'+i+'">↑</button><button data-down="'+i+'">↓</button><button data-remove="'+i+'">Xóa</button></div><label>In (s)</label><input class="field" type="number" min="0" step=".01" data-in="'+i+'" value="'+v.in+'"><label>Out (s)</label><input class="field" type="number" min="0" step=".01" data-out="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn clip.</p>';
   }
@@ -213,9 +240,65 @@ postButton.onclick=async()=>{
             self.send_response(status);self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(raw)
         def valid_host(self):
             return self.headers.get("Host")==f"127.0.0.1:{self.server.server_port}"
+        def media_get(self,ticket):
+            entry=tickets.get(ticket)
+            if not entry:return self.reply(404,{"error":"Media not found"})
+            path,root,stat_key=entry
+            from app.muse_studio_post import inside
+            try:
+                p=inside(root,path.relative_to(root).as_posix(),{".mp4",".mov",".mkv"})
+                st=p.stat()
+                if (st.st_size,st.st_mtime_ns)!=stat_key:raise ValueError("Media changed")
+                size=st.st_size
+                start,end=0,size-1
+                request_range=self.headers.get("Range")
+                if request_range:
+                    m=re.fullmatch(r"bytes=(\d+)-(\d*)",request_range)
+                    if not m:raise ValueError("Unsupported range")
+                    start=int(m[1]);end=min(size-1,int(m[2])) if m[2] else size-1
+                    if not 0<=start<=end<size:raise ValueError("Invalid range")
+                self.send_response(206 if request_range else 200)
+                self.send_header("Content-Type",mimetypes.guess_type(str(p))[0] or "video/mp4")
+                self.send_header("Content-Length",str(end-start+1));self.send_header("Accept-Ranges","bytes")
+                self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff")
+                if request_range:self.send_header("Content-Range",f"bytes {start}-{end}/{size}")
+                self.end_headers()
+                with p.open("rb") as stream:
+                    stream.seek(start);remaining=end-start+1
+                    while remaining:
+                        chunk=stream.read(min(1024*1024,remaining))
+                        if not chunk:break
+                        self.wfile.write(chunk);remaining-=len(chunk)
+            except (BrokenPipeError,ConnectionResetError):return
+            except (ValueError,OSError):
+                self.reply(416,{"error":"Media unavailable or changed"})
         def do_GET(self):
-            if self.valid_host() and self.path=="/": self.reply(200,page,"text/html; charset=utf-8")
-            else:self.reply(404,{"error":"Not found"})
+            if not self.valid_host():return self.reply(403,{"error":"Local host required"})
+            if self.path=="/":return self.reply(200,page,"text/html; charset=utf-8")
+            if re.fullmatch(r"/media/[A-Za-z0-9_-]{43}",self.path):
+                return self.media_get(self.path.split("/")[-1])
+            self.reply(404,{"error":"Not found"})
+        def attach_previews(self,d,r):
+            from app.muse_studio_post import inside
+            from app.media import file_sha256
+            root=base/("muse-movie-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24])
+            def ticket(row):
+                try:
+                    p=inside(root,row["path"],{".mp4",".mov",".mkv"})
+                    before=p.stat()
+                    if file_sha256(p)!=row.get("sha256",row.get("id")):return None
+                    st=p.stat()
+                    if (before.st_size,before.st_mtime_ns)!=(st.st_size,st.st_mtime_ns):return None
+                    t=secrets.token_urlsafe(32)
+                    if len(tickets)>=1024:tickets.pop(next(iter(tickets)))
+                    tickets[t]=(p,root,(st.st_size,st.st_mtime_ns))
+                    return "/media/"+t
+                except (ValueError,OSError,KeyError):return None
+            if r.get("state")=="POST_REGISTRY":
+                for row in list(r["sources"].values())+r["exports"]:row["preview"]=ticket(row)
+            elif r.get("state")=="MEDIA_VERIFIED":r["preview"]=ticket(r["post_source"])
+            elif r.get("state")=="DRAFT_RENDERED":r["export"]["preview"]=ticket(r["export"])
+
         def do_POST(self):
             if not self.valid_host() or self.path!="/pilot" or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):
                 return self.reply(403,{"error":"Local session required"})
@@ -224,7 +307,9 @@ postButton.onclick=async()=>{
                 if not 0<n<=8*1024*1024:raise ValueError("Request size")
                 d=json.loads(self.rfile.read(n))
                 if not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy"})
-                try:r=run_action(d,base)
+                try:
+                    r=run_action(d,base)
+                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
