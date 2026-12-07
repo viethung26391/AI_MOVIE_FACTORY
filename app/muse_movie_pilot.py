@@ -47,9 +47,20 @@ def prepare_spec(data):
             refs.append(name)
     if s.get("dependencies") or s.get("startFrameReference") or s.get("endFrameReference") or s.get("continuityMode") in ("CONTINUOUS", "EXTEND"):
         raise ValueError("Pilot supports independent shots only; continuity requires verified prior frames")
-    if s.get("dialogue") and s["dialogue"] not in prompt:
-        raise ValueError("Dialogue must be included verbatim in videoPrompt for this pilot; edit source JSON, not automatic rewriting")
+    if s.get("dialogue") and not isinstance(s["dialogue"],str):
+        raise ValueError("Dialogue must be text")
     return p, s, aspect, refs
+
+def provider_prompt(shot, names):
+    """Preserve original creative text; append explicit reference map and locked dialogue."""
+    prompt=shot["videoPrompt"]
+    if names:
+        prompt += "\n\nReference image order:\n" + "\n".join(
+            "Image "+str(i+1)+": "+name for i,name in enumerate(names))
+    dialogue=shot.get("dialogue") or ""
+    if dialogue and dialogue not in shot["videoPrompt"]:
+        prompt += "\n\nSpeak the following exact dialogue in its original language:\n"+dialogue
+    return prompt
 
 def safe_project_path(root, rel):
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
@@ -103,7 +114,7 @@ def run_action(data, base):
     from app.media import file_sha256
     task = "shot-" + digest({"project":project,"ep":data["episode"],"scene":data["scene"],"refs":[file_sha256(x) for x in paths]})[:40]
     Center, make_manifest, execute = load_sdk()
-    manifest = make_manifest(TOOL, project, root, task, "video", s["videoPrompt"], [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
+    manifest = make_manifest(TOOL, project, root, task, "video", provider_prompt(s,names), [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
     if action == "prepare":
         return {"state":"MANIFEST_READY","task":task,"root":str(root)}
     center = Center.from_saved(TOOL)
@@ -146,7 +157,7 @@ const pilot=async(action,approve=false)=>{
 };
 const b=document.createElement('button');b.textContent='Muse LIVE · 1 shot';b.className='primary';document.querySelector('.top').insertBefore(b,$('saveBtn'));
 b.onclick=async()=>{try{
-  pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt phải chứa nguyên văn thoại nếu có. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Center</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+  pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Center</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
   const boundProject=project,boundEp=ep,boundSh=sh,boundAspect=aspect;
   for(const [id,action] of [['pilotHealth','preflight'],['pilotPrepare','prepare'],['pilotSubmit','submit'],['pilotStatus','status'],['pilotCollect','collect']]){
     $(id).onclick=async()=>{if(project!==boundProject||ep!==boundEp||sh!==boundSh||aspect!==boundAspect){toast('Shot đã thay đổi, mở lại LIVE.');return}
