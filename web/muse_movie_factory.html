@@ -89,7 +89,32 @@ button{border-radius:8px;transition:border-color .15s,background .15s,box-shadow
 .scene-bar{position:relative;margin-bottom:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}.scene-bar .studio-tools{margin:0;gap:6px}.scene-bar .shot-summary{width:100%;margin:4px 0}.scene-bar #shotMessage{width:100%}.scene-bar input[type=checkbox]{accent-color:#78d9bb}.shot-card.master-selected,.qc-row.master-selected{border-color:#80d9bc;box-shadow:inset 0 0 0 1px #80d9bc}
 .qc-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);align-items:start;gap:14px}.qc-main{position:sticky;top:76px;display:flex;flex-direction:column;gap:14px}.qc-main #qcTitle{font-size:17px;font-weight:650}.qc-main #qcMonitor{min-height:350px;background:#080f17;border:1px solid #31495a;border-radius:10px;overflow:hidden;display:grid;place-items:center}.qc-main #qcMonitor video{width:100%;height: min(58vh,680px);object-fit:contain}.qc-list{display:grid;gap:8px}.qc-row{padding:10px;display:grid;gap:6px}.qc-row h3{font-size:14px;margin:4px 0}.qc-row button{text-align:left}.cinema-block.waiting{background:#182632;border:1px dashed #536575;color:#9fb1bc}.edit-scene{white-space:normal;text-align:left;width:100%;display:flex;flex-direction:column;gap:4px;margin-bottom:7px}.edit-scene small{color:#8cb2b9}
 @media(max-width:1050px){.qc-layout{grid-template-columns:1fr}.qc-main{position:relative;top:0}}
-</style><style>#gemFiles,#gemCutsReview{display:flex;flex-direction:column;gap:7px;margin:10px 0}#gemFiles:empty,#gemCutsReview:empty{display:none}#gemFiles a.smart-download{padding:8px;border:1px solid #3c5964;border-radius:6px;color:#9be5d0;text-decoration:none}#gemCutsReview{max-height:260px;overflow:auto;font-size:12px;color:#adc7d2}#gemFiles textarea{width:100%}</style></head><body>
+</style><style>#gemFiles,#gemCutsReview{display:flex;flex-direction:column;gap:7px;margin:10px 0}#gemFiles:empty,#gemCutsReview:empty{display:none}#gemFiles a.smart-download{padding:8px;border:1px solid #3c5964;border-radius:6px;color:#9be5d0;text-decoration:none}#gemCutsReview{max-height:260px;overflow:auto;font-size:12px;color:#adc7d2}#gemFiles textarea{width:100%}</style><style>
+.frame-workspace{border:1px solid #3b5967;background:#101c26;border-radius:9px;padding:12px;margin-top:14px;color:#e2e8ed;min-width:0}
+.frame-workspace[hidden]{display:none}.frame-header,.frame-cut-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.frame-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.frame-stats>div{background:#1b2a36;padding:10px;border-radius:6px;display:flex;flex-direction:column;gap:4px}
+.frame-stats strong{font-size:clamp(12px,1.2vw,18px);font-variant-numeric:tabular-nums}
+.frame-red{color:#ff9696}.frame-green{color:#83e7bd}
+.frame-scroll{overflow:auto;max-width:100%;padding-bottom:3px}
+.frame-bar{display:flex;gap:1px;align-items:stretch;min-height:65px}
+.frame-scene{display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.frame-scene-name{white-space:nowrap;overflow:hidden;text-overflow:clip;background:#294254;font:11px Consolas,monospace;padding:5px 3px}
+.frame-parts{display:flex;min-height:35px;gap:0}.frame-range{border:0!important;border-radius:0!important;min-width:0!important;padding:0!important;overflow:hidden;display:flex;align-items:center;justify-content:center;font:11px Consolas,monospace;color:white}
+.frame-keep{background:#287a60!important}.frame-discard{background:#b64b54!important}.frame-discard:hover{background:#e6757b!important}
+.frame-waveform{display:block;width:100%;height:36px;background:#0c151c}
+.frame-monitors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.frame-monitors>div{background:#172630;border-radius:6px;padding:9px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.frame-monitors .cinema-monitor{min-height:120px;max-height:280px}.frame-monitors video{max-height:280px;object-fit:contain;width:100%}
+.frame-cuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px}
+.frame-cut-card{padding:9px;background:#20303b;border:1px solid #3d515e;border-radius:6px;min-width:0}.frame-cut-card p{margin:6px 0;overflow-wrap:anywhere}
+.frame-fields{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:8px 0}.frame-fields label{font-size:11px}
+.frame-adjust{display:flex;gap:2px;min-width:0}.frame-adjust input{min-width:0;width:100%;font:13px Consolas,monospace;padding:5px;border:1px solid #476270;border-radius:4px;color:#fff;background:#101a24}
+.frame-adjust button{white-space:nowrap;padding:5px 4px;font-size:11px;min-width:0}
+.frame-stills{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}.frame-stills figure{margin:0;background:#182630;padding:5px}.frame-stills img{width:100%;max-height:210px;object-fit:contain}.frame-stills figcaption{font:11px Consolas,monospace}
+.frame-warnings{color:#ffae9b}.frame-qa-alert{display:flex;flex-direction:column;gap:3px;padding:8px;border-left:3px solid #d69b53;background:#3a3026;margin:5px 0;overflow-wrap:anywhere}.frame-qa-alert small{color:#e5c59c}.frame-qa-alert p{margin:3px 0}
+@media(max-width:950px){.frame-monitors{grid-template-columns:1fr}.frame-fields{grid-template-columns:1fr}.frame-stills{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body>
 <header class="top"><div class="brand"><div class="logo">M</div><div><strong>HUNGPV MUSE</strong><small>MOVIE FACTORY PRO</small></div></div><span class="status"><span class="dot"></span>LOCAL UI · CHƯA KẾT NỐI CENTER</span><span class="spacer"></span><span class="tag">MUSE · 720p LOCK</span><button id="importBtn">↥ ADD JSON</button><button id="planBtn">Lập hàng đợi</button><button id="durationBtn">Thời lượng Muse</button><button class="primary" id="saveBtn">Lưu bản nháp</button><input id="jsonInput" type="file" accept=".json,application/json" hidden></header>
 <nav class="workflow" id="workflow"><button data-tab="project">01 &nbsp; Dự án</button><span class="sep">›</span><button data-tab="master">02 &nbsp; Master Assets</button><span class="sep">›</span><button class="active" data-tab="production">03 &nbsp; Sản xuất</button><span class="sep">›</span><button data-tab="qc">04 &nbsp; QC & Duyệt</button><span class="sep">›</span><button data-tab="post">05 &nbsp; Hậu kỳ</button><span class="sep">›</span><button data-tab="export">06 &nbsp; Xuất phim</button></nav>
 <div class="layout"><aside class="sidebar"><div class="headrow"><span class="eyebrow">Project workspace</span><span class="tag">LOCAL</span></div><div class="project"><div class="eyebrow">Series / 001</div><h2 id="projectTitle"></h2><div class="muted small" id="projectMeta"></div><div class="progress"><div id="prog" style="width:0%"></div></div><div class="headrow small muted"><span>Shot đã duyệt</span><b id="progText">0/4</b></div></div><div class="headrow"><span class="eyebrow">Episodes & shots</span><span class="muted small" id="epCount"></span></div><div id="episodes"></div><div class="section"><div class="headrow"><span class="eyebrow">Master registry</span><span class="muted small" id="assetCount"></span></div><div id="assets"></div></div></aside>
@@ -432,7 +457,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.6.2 · SMART CUT FIX';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.7 · FRAME EDITOR PRO';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
