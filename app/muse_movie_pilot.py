@@ -177,6 +177,7 @@ def run_action(data, base):
                 from app import muse_frame_editor as frame
                 validated=frame.validate(root,aspect,data)
                 if action=="post_frame_validate":
+                    validated["waveform"]=frame.timeline_waveform(root,aspect,validated["inventory"])
                     frame.save_qa(root,data["episode"],validated)
                     return validated
                 if action=="post_frame_stills":return frame.stills(root,aspect,validated,data.get("index"))
@@ -679,6 +680,20 @@ window.musePostWorkspace=async(host,step)=>{
      }
      return '<div class="frame-scroll"><div class="frame-bar" style="width:'+(zoom*100)+'%;min-width:'+(Math.max(500,zoom*total/2))+'px">'+html+'</div></div>';
     };
+    const waveform=kind=>{
+     if(!x.waveform)return '<p class="muted">Waveform chưa có: kiểm tra lại JSON để trích âm thanh.</p>';
+     let peaks=[];
+     if(kind==='before'){for(const r of inv.scenes)peaks.push(...(x.waveform[r.source_id]||[]))}
+     else {for(const s of m.keep)peaks.push(...(x.waveform[s.id]||[]).slice(s.a,s.b))}
+     if(!peaks.length)return '';
+     const width=Math.max(500,zoom*(kind==='before'?total:m.total)/2), bins=Math.min(peaks.length,Math.max(100,Math.min(16000,Math.ceil(width))));
+     const bars=Array.from({length:bins},(_,i)=>{
+      const a=Math.floor(i*peaks.length/bins),b=Math.max(a+1,Math.floor((i+1)*peaks.length/bins));
+      let peak=0;for(let j=a;j<b;j++)peak=Math.max(peak,peaks[j]||0);
+      const h=1+Math.min(19,peak/1000*19);return 'M'+(i+.5).toFixed(1)+','+(20-h).toFixed(1)+'v'+(h*2).toFixed(1);
+     }).join('');
+     return '<div class="frame-scroll"><div style="width:'+(zoom*100)+'%;min-width:'+width+'px"><svg class="frame-waveform" viewBox="0 0 '+bins+' 40" preserveAspectRatio="none"><path d="'+bars+'" fill="none" stroke="#73d8b4" stroke-width="0.8"/></svg></div></div><small class="muted">A1 · Biên độ âm thanh thật, đồng bộ frame</small>';
+    };
     const qaHtml=qa.length?qa.map(a=>'<div class="frame-qa-alert"><b>'+sceneLabel(a.scene)+' · '+esc(a.severity)+' · '+esc(a.issue_type)+'</b><small>F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' · '+esc(a.recommended_action)+'</small><p>'+esc(a.detail)+'</p></div>').join(''):'<p class="muted">Không có cảnh báo QA trong JSON.</p>';
     const cards=x.plan.discard_segments.map((cut,i)=>{
      const e=x.edits[i],r=inv.scenes.find(r=>r.scene===cut.scene),a=e.start_frame,b=e.end_frame_exclusive;
@@ -686,7 +701,7 @@ window.musePostWorkspace=async(host,step)=>{
      return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(cut.confidence)+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (exclusive)</small><div class="frame-fields"><div><label>LOCAL IN (frame)</label>'+number('start_frame',a,0,b-1)+'</div><div><label>LOCAL OUT (exclusive)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
     }).join('');
     const protectedHtml=(x.plan.protected_dialogue||[]).map(a=>'<p>'+sceneLabel(a.scene)+' · F'+a.start_frame+'–'+a.end_frame_exclusive+' + 5F · '+esc(a.dialogue)+'</p>').join('')||'<p class="muted">Không có đoạn thoại được định vị trong JSON; vẫn phải nghe và duyệt thủ công.</p>';
-    host2.innerHTML='<div class="frame-header"><b>FRAME ACCURATE EDITOR · 30 FPS</b><span class="tag">BEFORE / AFTER</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử 360p đã cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>DIALOGUE LOCK · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CONTINUITY QA · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Preview là file 360p riêng, không xuất thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
+    host2.innerHTML='<div class="frame-header"><b>FRAME ACCURATE EDITOR · 30 FPS</b><span class="tag">BEFORE / AFTER</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử 360p đã cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>DIALOGUE LOCK · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CONTINUITY QA · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Preview là file 360p riêng, không xuất thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
     if(q('frameQaAck'))q('frameQaAck').onchange=e=>{d.frameQaAck=e.target.checked;persist()};
     q('frameZoom').onchange=e=>{d.frameZoom=Number(e.target.value);persist();drawFrameWorkspace()};
     q('frameUndo').onclick=()=>history(-1);q('frameRedo').onclick=()=>history(1);
@@ -743,7 +758,7 @@ window.musePostWorkspace=async(host,step)=>{
      const x=await call('post_frame_validate',{...gemArgs(),plan:getPlan()});
      if(!alive())return;
      d.smartCuts=null;d.smartPlan=null;d.smartIds=null;d.smartTarget=null;
-     d.frameDraft={inventory:x.inventory,plan:x.plan,edits:x.edits};d.frameUndo=[];d.frameRedo=[];invalidateReview();
+     d.frameDraft={inventory:x.inventory,plan:x.plan,edits:x.edits,waveform:x.waveform};d.frameUndo=[];d.frameRedo=[];invalidateReview();
      q('gemCutsReview').textContent='JSON hợp lệ · '+x.plan.discard_segments.length+' đề xuất · xem timeline BEFORE / AFTER phía dưới.';
      timeline();drawFrameWorkspace();persist();q('postResult').textContent='Chưa cắt ghép. Kiểm tra đề xuất, xem thử và duyệt.';
      q('frameWorkspace').scrollIntoView({block:'nearest'});
