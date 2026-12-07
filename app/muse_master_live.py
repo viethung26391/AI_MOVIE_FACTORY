@@ -85,6 +85,12 @@ def observe(root,index,name,pilot):
     from .muse_studio_post import inside
     j=index[name];task=j["task"]
     if j["state"] in TERMINAL:return
+    existing=read(root).get(name)
+    if existing and existing.get("task")==task:
+        try:
+            checked_image(root,existing)
+            j["state"]="MEDIA_VERIFIED";j.pop("error",None);save_jobs(root,index);return
+        except (OSError,ValueError):pass
     receipt_path=task+".direct.receipt.json"
     if not (root/receipt_path).exists():
         j["state"]="SUBMISSION_UNVERIFIED";save_jobs(root,index);return
