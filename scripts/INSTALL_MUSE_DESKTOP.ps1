@@ -186,7 +186,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.6') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate')) {
+        if ($Page.Content.Contains('DESKTOP V2.6.1') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate') -and $Page.Content.Contains('embedded 0.5s thumbnails')) {
             $Live = $true
             break
         }
@@ -194,5 +194,5 @@ for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 800
 }
 if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
-Write-Host 'DESKTOP V2.6 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host 'DESKTOP V2.6.1 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
 Write-Host "ACTIVE RELEASE: $Release"
