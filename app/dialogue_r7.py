@@ -5,7 +5,7 @@ from __future__ import annotations
 import json, math, re, unicodedata, uuid, difflib, os, subprocess, shutil, tempfile
 from pathlib import Path
 from .contracts import ContractError, make_zip, load_zip, get_json, utcnow, sha256, dump_json
-from .media import file_sha256, probe_media
+from .media import file_sha256, probe_media, quiet_run
 
 MODES={'rich':(70,80),'auto':(0,100),'normal':(40,60),'narration':(80,90),'silent':(0,0)}
 LANGS={'vi-VN':(1.5,5.0),'en-US':(1.0,3.5)}
@@ -276,7 +276,7 @@ def export_repair(store,pid,sid,path,guide):
         with tempfile.TemporaryDirectory(dir=runtime_directory()) as tmp:
             dur=probe_media(sh['media_path'])['duration_seconds']
             for ix,t in enumerate([0,max(0,dur/2),max(0,dur-.3)]):
-                f=Path(tmp)/f'{ix}.jpg';p1=subprocess.run(['ffmpeg','-v','error','-ss',str(t),'-i',sh['media_path'],'-frames:v','1','-vf','scale=640:-2','-y',str(f)],capture_output=True,timeout=30)
+                f=Path(tmp)/f'{ix}.jpg';p1=quiet_run(['ffmpeg','-v','error','-ss',str(t),'-i',sh['media_path'],'-frames:v','1','-vf','scale=640:-2','-y',str(f)],capture_output=True,timeout=30)
                 if p1.returncode==0 and f.is_file():files[f'references/frame_{ix}.jpg']=f.read_bytes()
     make_zip(Path(path),task|{'package_type':'REPAIR_REQUEST'},files);store.create_package(pid,rid,'REPAIR_SHOT',task['base_revision'],path);return rid
 
