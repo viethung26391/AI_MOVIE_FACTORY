@@ -10,7 +10,7 @@ FPS=30
 GRID=500
 PROMPT="""You are a professional film editor and continuity supervisor. Analyze the attached complete rough-cut video with its original audio, the timecoded contact sheets sampled every 0.5 seconds, and GEMINI_ANALYSIS_REQUEST.json.
 
-Your job is to remove unnecessary dead time, frozen or stiff poses, awkward waiting, redundant motion, weak reactions, repeated beats, unnatural AI movement and empty frames. Improve pacing, engagement and continuity without losing the story. Preserve every intelligible spoken line, meaningful action, intentional dramatic pause, sound cue and character identity. Never cut during a spoken word or essential action. Check the actual audio, not just the still thumbnails. If evidence is uncertain, keep the footage. Do not mistake intentional stillness for a defect.
+Your job is to remove unnecessary dead time, frozen or stiff poses, awkward waiting, redundant motion, weak reactions, repeated beats, unnatural AI movement and empty frames. Improve pacing, engagement and continuity without losing the story. Preserve every intelligible spoken line, meaningful action, intentional dramatic pause, sound cue and character identity. Never cut during a spoken word or essential action. Check the actual audio, not just the still thumbnails. The scene map includes the scripted dialogue as context; actual spoken audio takes priority. Do not remove lines simply because the generated performance differs from the script. If evidence is uncertain, keep the footage. Do not mistake intentional stillness for a defect.
 
 The 360p proxy is for analysis only. The tool will edit the original 720p media. Burned-in GLOBAL_FRAME and time are navigation aids; the JSON scene map defines the exact source-local milliseconds. Each scene has a source_id, global_start_ms, global_end_ms and duration_ms. Use integer source-local start_ms and end_ms in multiples of 500; only the exact last endpoint duration_ms may be off-grid. Intervals are half-open [start_ms,end_ms). Keep at least one interval per scene, in original order, with no overlaps. Multiple intervals in one scene are allowed to remove an internal dead section. Do not cross scene boundaries, reorder, invent footage, change speed, add transitions or cut to satisfy a target at the expense of content. A target duration is a preference, not a requirement. If no safe cut is needed, keep the full scene. Verify every cut by watching the actual video and listening to adjacent audio. Timestamp accuracy is limited by the observed material; report uncertainty in notes, never fabricate frame observations.
 
@@ -24,6 +24,7 @@ def request_inventory(root,aspect,data):
     ids=data.get("ids");episode=data.get("episode")
     if type(episode) is not int or episode<1 or not isinstance(ids,list) or not 1<=len(ids)<=200 or any(not isinstance(k,str) for k in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid scene inventory")
     registry=post.state(root)["sources"];latest=auto.latest_sources(root);rows=[];offset=0
+    script={s["sceneNumber"]:s for e in data.get("project",{}).get("episodes",[]) if e["episodeNumber"]==episode for s in e["scenes"]}
     for k in ids:
         row=registry.get(k)
         if not row or not row.get("approved") or not row.get("shot") or row["shot"]["episode"]!=episode or not auto.current(root,row,latest):raise ValueError("Use current approved episode sources")
@@ -34,6 +35,9 @@ def request_inventory(root,aspect,data):
         if frames<15:raise ValueError("Source shorter than 0.5 seconds")
         duration=round(frames*1000/FPS)
         rows.append({"scene":row["shot"]["scene"],"source_id":h,"path":row["path"],"duration_ms":duration,"frames":frames,"global_start_frame":offset,"global_start_ms":round(offset*1000/FPS),"global_end_ms":round((offset+frames)*1000/FPS),"has_audio":info["has_audio"]})
+        scene=script.get(row["shot"]["scene"],{})
+        rows[-1]["title"]=str(scene.get("title",""))[:300]
+        rows[-1]["script_dialogue"]=str(scene.get("dialogue",""))[:10000]
         offset+=frames
     if [r["scene"] for r in rows]!=sorted(set(r["scene"] for r in rows)):raise ValueError("Sources must follow scene order")
     target=data.get("target_ms",0)
