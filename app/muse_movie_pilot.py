@@ -81,29 +81,26 @@ def safe_project_path(root, rel):
     return candidate
 
 def load_sdk():
-    if not (SDK / "muse_runtime.py").is_file():
-        raise RuntimeError("Installed Center SDK missing")
-    if str(SDK) not in sys.path:
-        sys.path.insert(0, str(SDK))
-    from unified_center import Center
-    from muse_runtime import make_manifest, execute
-    return Center, make_manifest, execute
+    from app.muse_direct_connection import Direct, make_manifest, execute
+    return Direct, make_manifest, execute
 
 def preflight():
-    Center, _, _ = load_sdk()
-    d = Center.from_saved(TOOL).discover()
-    muse = d["providers"]["muse"]
-    return {"state":"CENTER_OBSERVED", "muse":{k:muse.get(k) for k in ("granted","state","production","account_count","available","busy","configured_concurrency","video_options")}}
+    from app.muse_direct_connection import preflight as inspect_direct
+    return {"state":"MUSE_DIRECT_PREFLIGHT","muse":inspect_direct()}
 
 def run_action(data, base):
     action = data["action"]
     if action == "preflight":
         return preflight()
+    if action in ("connection_set","connection_clear"):
+        from app import muse_direct_connection as direct
+        if action=="connection_set":return direct.configure(data.get("base"),data.get("token"))
+        return direct.disconnect()
     p,aspect=data["project"],data["aspect"]
     if not isinstance(p,dict) or aspect not in ASPECTS:
         raise ValueError("Invalid project")
     # Immutable project identity. Re-importing identical JSON resolves to same directory.
-    project = "muse-movie-" + digest({"project":p,"aspect":aspect})[:24]
+    project = "muse-direct-" + digest({"project":p,"aspect":aspect})[:24]
     root = base / project
     root.mkdir(exist_ok=True)
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
@@ -142,14 +139,19 @@ def run_action(data, base):
         return {"state":"MANIFEST_READY","task":task,"root":str(root)}
     center = Center.from_saved(TOOL)
     cap = center.discover()["providers"]["muse"]
-    if action=="submit" and (cap.get("production") is not True or cap.get("state")!="OBSERVED"):
+    direct=cap.get("route")=="MUSE2API_DIRECT"
+    if action=="submit" and not direct and (cap.get("production") is not True or cap.get("state")!="OBSERVED"):
         raise RuntimeError("Muse production not observed by Center")
     if action == "submit":
-        if data.get("approve") is not True or not isinstance(cap.get("available"),int) or cap["available"]<1:
-            raise ValueError("Explicit approval and available slot required")
-        opts=cap.get("video_options",{})
-        if s.get("durationSeconds",10) not in opts.get("duration",[]) or aspect not in opts.get("size",[]):
-            raise ValueError("Requested duration/aspect not in live Center capabilities")
+        if data.get("approve") is not True:
+            raise ValueError("Explicit approval required")
+        if direct:
+            if cap.get("state")!="MODELS_REACHABLE":raise ValueError("Configure reachable Muse2API in Settings")
+            if paths and data.get("referenceTrial") is not True:raise ValueError("Confirm direct video reference trial before submission")
+        else:
+            if not isinstance(cap.get("available"),int) or cap["available"]<1:raise ValueError("Available slot required")
+            opts=cap.get("video_options",{})
+            if s.get("durationSeconds",10) not in opts.get("duration",[]) or aspect not in opts.get("size",[]):raise ValueError("Requested duration/aspect not in live Center capabilities")
         # Marker is created BEFORE attempting any submission; ambiguous attempts require status.
         marker = root / (task+".submit.json")
         save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
@@ -168,7 +170,7 @@ def run_action(data, base):
         if (info["width"],info["height"])!=ASPECTS[aspect]:
             raise RuntimeError("Muse output not native 720p")
         from app.muse_studio_post import register
-        registered=register(root,path.relative_to(root).as_posix(),aspect,"CENTER_MUSE_VERIFIED",result["sha256"],task)
+        registered=register(root,path.relative_to(root).as_posix(),aspect,("DIRECT_MUSE_VERIFIED" if direct else "CENTER_MUSE_VERIFIED"),result["sha256"],task)
         return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"],"post_source":registered["source"]}
     # Do not relay raw SDK receipts, tokens, or provider response bodies to browser.
     return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
@@ -180,7 +182,7 @@ def serve(base):
     panel=r"""<script>
 let pilotRefs={};
 const pilot=async(action,approve=false)=>{
-  const shot=current(),e=project.episodes[ep],data={action,project,aspect,episode:e.episodeNumber,scene:shot.sceneNumber,references:pilotRefs,approve};
+  const shot=current(),e=project.episodes[ep],data={action,project,aspect,episode:e.episodeNumber,scene:shot.sceneNumber,references:pilotRefs,approve,referenceTrial:approve&&Object.keys(pilotRefs).length>0};
   const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
   const x=await response.json();if(!response.ok)throw Error(x.error);return x;
 };
@@ -190,7 +192,7 @@ b.onclick=async()=>{try{
   const boundProject=project,boundEp=ep,boundSh=sh,boundAspect=aspect;
   for(const [id,action] of [['pilotHealth','preflight'],['pilotPrepare','prepare'],['pilotSubmit','submit'],['pilotStatus','status'],['pilotCollect','collect']]){
     $(id).onclick=async()=>{if(project!==boundProject||ep!==boundEp||sh!==boundSh||aspect!==boundAspect){toast('Shot đã thay đổi, mở lại LIVE.');return}
-    if(action==='submit'&&!confirm('Gửi đúng một shot qua Center? Có thể phát sinh lượt Muse.'))return;
+    if(action==='submit'&&!confirm('Gửi đúng một shot qua Muse2API? Nếu có ảnh reference, đây là thử nghiệm khả năng video reference của gateway. Có thể phát sinh lượt Muse.'))return;
     pilotRefs=Object.fromEntries([...document.querySelectorAll('.pilot-ref')].map(el=>[x.masters[Number(el.dataset.i)],el.value.trim()]));
     for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=true;
     $('pilotResult').textContent='Đang gọi SDK...';
@@ -201,16 +203,16 @@ b.onclick=async()=>{try{
 }catch(e){toast(e.message)}};
 
 
-const healthBtn=document.createElement('button');healthBtn.className='muse-connection';healthBtn.textContent='CENTER · Kiểm tra';healthBtn.title='Đọc trạng thái Muse từ Gateway Center, không phát sinh credit';document.querySelector('.top').insertBefore(healthBtn,$('saveBtn'));
+const healthBtn=document.createElement('button');healthBtn.className='muse-connection';healthBtn.textContent='MUSE2API · Kiểm tra';healthBtn.title='Kiểm tra Muse2API local, không phát sinh credit';document.querySelector('.top').insertBefore(healthBtn,$('saveBtn'));
 async function checkConnection(){
- healthBtn.disabled=true;healthBtn.textContent='CENTER · Checking';
+ healthBtn.disabled=true;healthBtn.textContent='MUSE2API · Checking';
  try{
  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'preflight'})});
  const x=await res.json();if(!res.ok)throw Error(x.error);const m=x.muse||{};
- const ready=m.granted===true&&m.production===true&&m.state==='OBSERVED';healthBtn.dataset.state=ready?'ready':'blocked';
- healthBtn.textContent='MUSE · '+(ready?'OBSERVED':String(m.state||'NOT VERIFIED'))+(Number.isFinite(m.available)?' / '+m.available+' free':'');
+ const ready=m.state==='MODELS_REACHABLE';healthBtn.dataset.state=ready?'ready':'blocked';
+ healthBtn.textContent='MUSE · '+(ready?'REACHABLE':String(m.state||'NOT VERIFIED'))+(Number.isFinite(m.available)?' / '+m.available+' free':'');
  healthBtn.title=JSON.stringify(m);
- }catch(e){healthBtn.dataset.state='blocked';healthBtn.textContent='CENTER · BLOCKED';healthBtn.title=e.message}
+ }catch(e){healthBtn.dataset.state='blocked';healthBtn.textContent='MUSE2API · BLOCKED';healthBtn.title=e.message}
  finally{healthBtn.disabled=false}
 }
 healthBtn.onclick=checkConnection;checkConnection();
@@ -252,11 +254,11 @@ window.museMasterLive=async(asset)=>{
   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,...extra})});
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  };
- modal('MASTER LIVE · '+asset.name,'<p>Muse2API qua Gateway Center · 1 phương án · giữ nguyên prompt.</p><div class="studio-code">'+esc(asset.prompt)+'</div><div class="studio-tools"><button id="masterPrepare">Prepare</button><button class="primary" id="masterSubmit">Tạo ảnh Muse</button><button id="masterStatus">Trạng thái</button><button id="masterCollect">Nhận ảnh</button><button id="masterApprove" disabled>Duyệt & khóa Master</button></div><div id="masterPreview"></div><pre id="masterResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+ modal('MASTER LIVE · '+asset.name,'<p>Muse2API trực tiếp · 1 phương án · giữ nguyên prompt.</p><div class="studio-code">'+esc(asset.prompt)+'</div><div class="studio-tools"><button id="masterPrepare">Prepare</button><button class="primary" id="masterSubmit">Tạo ảnh Muse</button><button id="masterStatus">Trạng thái</button><button id="masterCollect">Nhận ảnh</button><button id="masterApprove" disabled>Duyệt & khóa Master</button></div><div id="masterPreview"></div><pre id="masterResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
  let row=null,busy=false;
  function display(r){row=r||null;const el=$('masterPreview');if(!el)return;el.innerHTML=row&&row.preview?'<img style="max-width:100%;max-height:440px;object-fit:contain;border-radius:10px" src="'+esc(row.preview)+'" alt="Master Muse đã xác minh">':'<p>Chưa có ảnh đã xác minh.</p>';$('masterApprove').disabled=!row||!row.preview||row.approved===true;$('masterSubmit').disabled=!!row}
  async function act(action,extra={}){
-  if(busy)return;busy=true;const result=$('masterResult');result.textContent='Đang gọi Center...';
+  if(busy)return;busy=true;const result=$('masterResult');result.textContent='Đang gọi Muse2API...';
   try{const r=await call(action,extra);if($('masterResult')!==result)return;result.textContent=JSON.stringify(r,null,2);if(r.master){display(r.master);window.dispatchEvent(new CustomEvent('muse-master-updated',{detail:{project:boundProject,asset:asset.name,row:r.master}}))}}
   catch(e){result.textContent=e.message+' · Không tự gửi lại.'}finally{busy=false}
  }
@@ -273,6 +275,19 @@ window.museMasterRegistry=async()=>{
  const x=await res.json();if(!res.ok)throw Error(x.error);
  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters}}));
 };
+
+window.museConnectionSettings=()=>{
+ modal('MUSE2API CONNECTION · DIRECT','<p>Chỉ sử dụng Muse2API local. Không cần token Center, GPT, Gemini hoặc Flow.</p><label class="label">Base URL (cổng local hoặc tunnel local)</label><input class="field" id="directBase" value="http://127.0.0.1:18610" autocomplete="off"><label class="label">Muse2API Client API key</label><input class="field" id="directToken" type="password" autocomplete="off" placeholder="Nhập token Muse2API"><p>Token chỉ giữ trong RAM của tiến trình Python; đóng tool sẽ cần nhập lại. Không lưu GitHub, JSON, localStorage hay log. REACHABLE chỉ xác nhận endpoint models, chưa chứng minh tạo media LIVE.</p><div class="studio-tools"><button class="primary" id="directSave">Kiểm tra & kết nối</button><button id="directClear">Ngắt kết nối</button></div><pre id="directResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+ const result=$('directResult');
+ async function call(action,extra={}){
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,...extra})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+ }
+ let busy=false;
+ $('directSave').onclick=async()=>{if(busy)return;busy=true;const key=$('directToken').value,base=$('directBase').value.trim();$('directToken').value='';result.textContent='Đang kiểm tra...';try{const r=await call('connection_set',{base,token:key});result.textContent=JSON.stringify(r,null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
+ $('directClear').onclick=async()=>{if(busy)return;busy=true;try{result.textContent=JSON.stringify(await call('connection_clear'),null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
+};
+const directSettingsBtn=document.createElement('button');directSettingsBtn.textContent='Token Muse2API';directSettingsBtn.onclick=window.museConnectionSettings;document.querySelector('.top').insertBefore(directSettingsBtn,$('saveBtn'));
 </script>"""
     page=page.replace("</body>",panel.replace("SESSION",json.dumps(session))+"</body>")
     class Handler(BaseHTTPRequestHandler):
@@ -323,7 +338,7 @@ window.museMasterRegistry=async()=>{
         def attach_previews(self,d,r):
             from app.muse_studio_post import inside
             from app.media import file_sha256
-            root=base/("muse-movie-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24])
+            root=base/("muse-direct-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24])
             def ticket(row):
                 try:
                     p=inside(root,row["path"],{".mp4",".mov",".mkv",".png",".jpg",".jpeg",".webp"})
