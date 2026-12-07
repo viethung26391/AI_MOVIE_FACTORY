@@ -181,10 +181,11 @@ def run_action(data, base):
                 validated=glob.validate(root,aspect,data) if data.get("global_v3") is True else frame.validate(root,aspect,data)
                 if action=="post_frame_validate":
                     validated["waveform"]=frame.timeline_waveform(root,aspect,validated["inventory"])
-                    frame.save_qa(root,data["episode"],validated)
+                    if not (data.get("global_v3") is True and data.get("baseline") is True):frame.save_qa(root,data["episode"],validated)
                     return validated
                 if action=="post_frame_stills":return frame.stills(root,aspect,validated,data.get("index"))
                 if action=="post_frame_preview":return frame.output(root,aspect,data,frame.preview_variant(validated,data.get("mode"),data.get("index")),preview=True)
+                if data.get("global_v3") is True:glob.check_preview(root,data,validated)
                 return frame.output(root,aspect,data,validated)
             validated=smart.validate(root,aspect,data)
             if action=="post_smart_validate":return validated
@@ -626,7 +627,7 @@ window.musePostWorkspace=async(host,step)=>{
     const t=document.createElement('textarea');t.readOnly=true;t.rows=4;t.value=x.prompt_text;f.append(t);
     q('postPreview').innerHTML=video(x.analysis.proxy);q('monitorInfo').textContent='BẢN PHÂN TÍCH · 360p · GLOBAL FRAME · SÓNG ÂM';
     const empty={schema:'HUNGPV_SMART_CUT_V3',analysis_id:x.analysis.analysis_id,master_sha256:x.analysis.master.sha256,fps:30,total_frames:x.analysis.total_frames,discard_segments:[],protected_dialogue:[],qa_alerts:[]};
-    const v=await call('post_frame_validate',{...gemArgs(),plan:empty});if(!alive())return;
+    const v=await call('post_frame_validate',{...gemArgs(),plan:empty,baseline:true});if(!alive())return;
     d.plan='';q('gemPlan').value='';q('gemImport').value='';d.frameDraft={inventory:v.inventory,plan:v.plan,wire_plan:v.wire_plan,edits:v.edits,waveform:v.waveform,baseline:true};d.frameUndo=[];d.frameRedo=[];invalidateReview();timeline();drawFrameWorkspace();persist();
     q('postResult').textContent='Gói đã lưu: '+x.root+'\\'+x.analysis.proxy.path.split('/')[0]+'\\';
    });
@@ -657,10 +658,10 @@ window.musePostWorkspace=async(host,step)=>{
     total=keep.reduce((n,s)=>n+s.b-s.a,0);
     return {keep,discard,blocked,total,removed:x.inventory.total_frames-total};
    }
-   function frameDisplay(){return (model()?.keep||[]).map(k=>({...d.clips.find(v=>v.id===k.id),in:k.a/30,out:k.b/30}))}
+   
    const frameArgs=()=>({...gemArgs(),plan:draft().wire_plan,edits:draft().edits});
-   function invalidateReview(){d.audio=false;q('gemAudio').checked=false;d.frameQaAck=false;}
-   function changedPlan(){clearSmart();invalidateReview();drawFrameWorkspace();timeline();persist()}
+   function invalidateReview(){d.audio=false;q('gemAudio').checked=false;d.frameQaAck=false;if(d.frameDraft)d.frameDraft.previewPath=null;}
+   function changedPlan(){if(frameValid()){d.frameDraft.pending=true;invalidateReview();q('gemCutsReview').textContent='JSON đã thay đổi. Bấm Kiểm tra & xem đề xuất.';}else clearSmart();drawFrameWorkspace();timeline();persist()}
    q('gemImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){q('postResult').textContent='JSON quá lớn.';return}d.plan=await file.text();q('gemPlan').value=d.plan;changedPlan()};
    q('gemPlan').oninput=()=>{d.plan=q('gemPlan').value;changedPlan()};
    function drawFrameWorkspace(){
@@ -704,7 +705,7 @@ window.musePostWorkspace=async(host,step)=>{
     const cards=x.plan.discard_segments.map((cut,i)=>{
      const e=x.edits[i],r=inv.scenes.find(r=>r.scene===cut.scene),a=e.start_frame,b=e.end_frame_exclusive;
      const number=(side,val,min,max)=>'<div class="frame-adjust"><button data-frame-nudge="'+i+':'+side+':-1">−1F</button><input type="number" step="1" min="'+min+'" max="'+max+'" value="'+val+'" data-frame-field="'+i+':'+side+'"><button data-frame-nudge="'+i+':'+side+':1">+1F</button></div>';
-     return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(vi(cut.confidence))+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (exclusive)</small><div class="frame-fields"><div><label>FRAME BẮT ĐẦU BỎ</label>'+number('start_frame',a,0,b-1)+'</div><div><label>FRAME GIỮ TIẾP (không tính vào đoạn bỏ)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
+     return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(vi(cut.confidence))+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (không gồm frame cuối)</small><div class="frame-fields"><div><label>FRAME BẮT ĐẦU BỎ</label>'+number('start_frame',a,0,b-1)+'</div><div><label>FRAME GIỮ TIẾP (không tính vào đoạn bỏ)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
     }).join('');
     const protectedHtml=(x.plan.protected_dialogue||[]).map(a=>'<p>'+sceneLabel(a.scene)+' · F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' + 5F · '+esc(a.dialogue)+'</p>').join('')||'<p class="muted">Không có đoạn thoại được định vị trong JSON; vẫn phải nghe và duyệt thủ công.</p>';
     host2.innerHTML='<div class="frame-header"><b>GLOBAL FRAME EDITOR · 30 FPS</b><span class="tag">BEFORE / AFTER</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử 360p đã cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.concat(m.keep.filter(s=>s.b-s.a<9).map(s=>'Đoạn giữ F'+s.a+'–'+s.b+' ngắn dưới 9F; kiểm tra chớp hình.')).map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>BẢO VỆ THOẠI / ÂM THANH · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CẢNH BÁO CHẤT LƯỢNG · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Bản xem thử là video 360p riêng, không phải thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
@@ -745,11 +746,12 @@ window.musePostWorkspace=async(host,step)=>{
    }
    async function preview(mode,index){
     await act(async()=>{
-     if(!frameValid())throw Error('Nhập và kiểm tra JSON trước.');
+     if(!frameValid()||draft().pending)throw Error('Nhập và kiểm tra JSON trước.');
      if(mode==='after'&&model().blocked.length)throw Error(model().blocked.join('; '));
      const x=await call('post_frame_preview',{...frameArgs(),mode,index});if(!alive())return;
      const target=mode==='before'?'frameBeforeMonitor':mode==='after'?'frameAfterMonitor':'frameInspect';
-     q(target).innerHTML=video(x.export);q(target).querySelector('video')?.play().catch(()=>{});
+     if(mode==='after'){draft().previewPath=x.export.path;persist();}
+      q(target).innerHTML=video(x.export);q(target).querySelector('video')?.play().catch(()=>{});
      q('postResult').textContent='Preview '+mode+' · '+x.export.frames+'F · '+x.export.duration.toFixed(3)+'s (không phải thành phẩm)';
     });
    }
@@ -761,7 +763,8 @@ window.musePostWorkspace=async(host,step)=>{
    q('gemValidate').onclick=()=>act(async()=>{
     q('gemCutsReview').textContent='Đang kiểm tra JSON…';
     try{
-     const x=await call('post_frame_validate',{...gemArgs(),plan:getPlan()});
+     const input=getPlan();if(frameValid()&&input.analysis_id!==draft().inventory.analysis_id)throw Error('Mã phân tích không khớp gói đang mở. Hãy dùng đúng file kết quả của gói này.');
+     const x=await call('post_frame_validate',{...gemArgs(),plan:input});
      if(!alive())return;
      d.smartCuts=null;d.smartPlan=null;d.smartIds=null;d.smartTarget=null;
      d.frameDraft={inventory:x.inventory,plan:x.plan,wire_plan:x.wire_plan,edits:x.edits,waveform:x.waveform};d.frameUndo=[];d.frameRedo=[];invalidateReview();
@@ -772,13 +775,15 @@ window.musePostWorkspace=async(host,step)=>{
    });
    const mixArgs=()=>({tracks:JSON.parse(d.tracks),subtitle:d.srt.trim(),subtitleLanguage:d.lang});
    async function renderFrame(){
-    if(!frameValid())throw Error('Nhập và kiểm tra JSON để tạo timeline đề xuất.');
+    if(!frameValid()||draft().pending)throw Error('Nhập và kiểm tra JSON để tạo timeline đề xuất.');
+     if(!draft().previewPath)throw Error('Bấm Xem thử phim sau cắt trước khi xuất.');
     if(model().blocked.length)throw Error(model().blocked.join('; '));
     if(!d.audio)throw Error('Xác nhận đã xem và kiểm tra âm thanh.');
     if(draft().plan.qa_alerts.some(a=>['HIGH','CRITICAL'].includes(a.severity)&&a.recommended_action==='RERENDER_SCENE')&&!d.frameQaAck)throw Error('Xác nhận cảnh báo QA nghiêm trọng.');
-    if(!confirm('Dựng bản 720p từ '+model().total+' frame giữ lại? Video nguồn giữ nguyên.'))return;
+    const short=model().keep.some(s=>s.b-s.a<9);if(short&&!confirm('Có đoạn giữ dưới 9 frame. Anh đã xem và chấp nhận nguy cơ chớp hình?'))return;
+     if(!confirm('Dựng bản 720p từ '+model().total+' frame giữ lại? Video nguồn giữ nguyên.'))return;
     playing=false;
-    const x=await call('post_frame_render',{...frameArgs(),...mixArgs(),review:true,qa_ack:d.frameQaAck===true});
+    const x=await call('post_frame_render',{...frameArgs(),...mixArgs(),review:true,qa_ack:d.frameQaAck===true,preview_path:draft().previewPath,short_ack:true});
     d.draft=x.export.path;d.final=x.export.path;persist();
     if(alive()){q('postPreview').innerHTML=video(x.export);q('monitorInfo').textContent='PROGRAM · FRAME ACCURATE 720p';q('postResult').textContent='Đã dựng 720p · '+x.export.frames+' frame xác minh · '+x.export.duration.toFixed(3)+'s'}
    }
