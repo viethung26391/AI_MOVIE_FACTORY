@@ -17,6 +17,23 @@ class AutoProductionTests(unittest.TestCase):
         self.root=self.base/("muse-direct-"+pilot.digest({"project":self.p,"aspect":self.aspect})[:24]);self.root.mkdir()
         self.task="shot-"+"a"*40
         self.src={"id":"a"*64,"task":self.task,"path":"a.mp4","approved":True,"shot":{"episode":1,"scene":1,"version":1}}
+    def test_recorded_session_pool_live_fixture(self):
+        accounts=[{"account_id":str(i),"state":"SESSION_OK_RECORDED","busy":False,"cooldown_remaining_sec":0,"job_id":None} for i in range(10)]
+        pool={"state":"OBSERVED","accounts":accounts}
+        m=auto.dispatch_capacity(pool,0)
+        self.assertEqual((m["free"],m["capacity"],m["reason"]),(10,10,"READY"))
+        self.assertEqual(auto.dispatch_capacity(pool,14)["capacity"],1)
+        self.assertEqual(auto.dispatch_capacity(pool,15)["capacity"],0)
+    def test_pool_excludes_busy_cooldown_unknown_and_active_job(self):
+        idle={"state":"SESSION_OK_RECORDED","busy":False,"cooldown_remaining_sec":0,"job_id":None}
+        pool={"state":"OBSERVED","accounts":[idle,{**idle,"busy":True},{**idle,"busy":None},{**idle,"cooldown_remaining_sec":10},{**idle,"state":"UNKNOWN"},{**idle,"job_id":"task-1"},{**idle,"cooldown_remaining_sec":None}]}
+        self.assertEqual(auto.dispatch_capacity(pool,0)["capacity"],1)
+        pool["accounts"]=pool["accounts"][1:]
+        self.assertEqual(auto.dispatch_capacity(pool,0)["reason"],"NO_ELIGIBLE_IDLE_ACCOUNT")
+    def test_unknown_pool_conservative_limit(self):
+        pool={"state":"UNAVAILABLE","accounts":[]}
+        self.assertEqual(auto.dispatch_capacity(pool,0)["capacity"],1)
+        self.assertEqual(auto.dispatch_capacity(pool,1)["capacity"],0)
     def test_wait_then_unlock(self):
         r=auto.readiness(self.root,self.p,1,2)
         self.assertEqual(r["wait"],["EP1 S01"])
