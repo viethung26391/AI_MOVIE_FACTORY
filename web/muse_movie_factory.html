@@ -309,16 +309,27 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    const hay=body.toLowerCase(),hits=[...speakers].filter(n=>{const needle=n.toLowerCase(),at=hay.indexOf(needle);return at>=0&&!/[\p{L}\p{N}_]/u.test(hay[at-1]||'')&&!/[\p{L}\p{N}_]/u.test(hay[at+needle.length]||'')});
    if(hits.length===1)return hits[0];
   }
-  return 'Chưa có tên trong JSON';
+  return 'Chưa khai báo tên hiển thị';
  }
- let masterSelected=new Set(),masterBatch={busy:false,total:0,done:0,ok:0,failed:0,errors:[]};
+ let masterQueue={running:false,items:{}},masterSelected=new Set(),masterBatch={busy:false,total:0,done:0,ok:0,failed:0,errors:[]};
  function masterEligible(a,action){
   if(['voice','audio'].includes(a.category))return false;
   const live=liveMasters[a.name],job=liveMasterJobs[a.name];
+  if(action==='master_status')return !!job?.task&&!['QUEUED','QUEUE_BLOCKED'].includes(job.state);
   if(live?.approved)return false;
+  if(job?.state==='QUEUE_BLOCKED')return action===job.queue_action;
   if(action==='master_submit')return !live&&!job;
   if(action==='master_approve')return !!(live?.preview&&job?.state==='MEDIA_VERIFIED'&&live.task===job.task);
   return !!(job&&['FAILED','MEDIA_VERIFIED'].includes(job.state));
+ }
+ function masterDiagnostic(j){
+  if(!j)return '';
+  const labels={CONTENT_POLICY:'Nội dung bị chặn theo chính sách (phân loại từ phản hồi Muse)',QUOTA_OR_CREDIT:'Muse báo giới hạn lượt hoặc tín dụng',NO_AVAILABLE_ACCOUNT:'Không có tài khoản phù hợp',RATE_LIMIT:'Giới hạn tốc độ gửi',ACCOUNT_AUTH:'Lỗi xác thực hoặc phiên đăng nhập',INVALID_INPUT:'Dữ liệu đầu vào không hợp lệ',TIMEOUT:'Hết thời gian phản hồi',CONNECTION:'Lỗi kết nối',CANCELLED:'Muse đã hủy nhiệm vụ',PROVIDER_INTERNAL:'Muse báo lỗi xử lý',PROVIDER_REASON_UNKNOWN:'Muse không cung cấp nguyên nhân nhận diện được',SUBMIT_RESPONSE_UNVERIFIED:'Chưa xác minh phản hồi gửi',MISSING_PROVIDER_JOB_ID:'Thiếu mã nhiệm vụ Muse',MISSING_PROVIDER_RECEIPT:'Không tìm thấy biên nhận nhiệm vụ',STATUS_UNAVAILABLE:'Không đọc được trạng thái Muse',MEDIA_DOWNLOAD_OR_DECODE_UNVERIFIED:'Chưa xác minh tải hoặc giải mã ảnh',PROVIDER_JOB_MISMATCH:'Mã nhiệm vụ không khớp',QUEUE_PRECHECK_FAILED:'Kiểm tra trước gửi không đạt',DISPATCH_CHECKPOINT_UNVERIFIED:'Chưa xác minh checkpoint gửi',HTTP_401:'HTTP 401 · lỗi xác thực',HTTP_403:'HTTP 403 · bị từ chối',HTTP_429:'HTTP 429 · giới hạn yêu cầu'};
+  const desc=code=>labels[code]||(code&&/^HTTP_[0-9]{3}$/.test(code)?'HTTP '+code.slice(5):'Chưa có nguyên nhân xác minh');
+  const stamp=v=>v?new Date(v).toLocaleString('vi-VN'):'Chưa ghi nhận';
+  const code=j.queue_error||j.diagnostic_code||(j.state==='FAILED'?'PROVIDER_REASON_UNKNOWN':null);
+  const retry=j.state==='FAILED'?'Có thể tạo lại khi anh xác nhận':j.state==='QUEUE_BLOCKED'?'Có thể đưa lại vào hàng đợi':j.state==='MEDIA_VERIFIED'?'Đã có ảnh xác minh':'Không tự gửi lại nhiệm vụ';
+  return '<div class="master-diagnostic" style="font-size:11px;overflow-wrap:anywhere;margin:8px 0;padding:7px;border:1px solid var(--line);border-radius:6px">'+(code?'<b>'+esc(desc(code))+'</b><br>':'')+'<span>'+esc(retry)+'</span><details><summary>Chi tiết nhiệm vụ</summary><div>Mã Muse: '+esc(j.job||'Chưa có')+'</div><div>Mã nội bộ: '+esc(j.task||'Chưa cấp')+'</div><div>Vào hàng đợi: '+esc(stamp(j.queued_at))+'</div><div>Bắt đầu: '+esc(stamp(j.started_at))+'</div><div>Kiểm tra: '+esc(stamp(j.checked_at))+'</div><div>Kết thúc: '+esc(stamp(j.finished_at))+'</div>'+(j.check_error?'<div>'+esc(desc(j.check_error))+'</div>':'')+'</details></div>';
  }
  function masterItems(action,selectedOnly){
   return (project.masterAssets||[]).filter(a=>(!selectedOnly||masterSelected.has(a.name))&&masterEligible(a,action)).map(a=>({name:a.name,task:liveMasterJobs[a.name]?.task,sha256:liveMasters[a.name]?.sha256}));
@@ -331,6 +342,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    const [action,scope]=b.dataset.masterBatch.split(':');const n=masterItems(action,scope==='selected').length;
    b.disabled=masterBatch.busy||!n;b.textContent=b.dataset.label+' ('+n+')';
   });
+  const qs=$('masterQueueStatus');if(qs)qs.textContent=(masterQueue.running?'Đang điều phối':'Đã dừng')+' · Chờ '+Object.values(liveMasterJobs).filter(j=>j.state==='QUEUED').length+' · Đang tạo '+Object.values(liveMasterJobs).filter(j=>['PROCESSING','DOWNLOADING'].includes(j.state)).length;
   const progress=$('masterBatchProgress');if(progress)progress.textContent=masterBatch.total?(masterBatch.busy?'Đang xử lý ':'Đã xử lý ')+masterBatch.done+'/'+masterBatch.total+' · OK '+masterBatch.ok+' · Lỗi '+masterBatch.failed:'';
   const errors=$('masterBatchErrors');if(errors)errors.textContent=masterBatch.errors.join('\n');
  }
@@ -341,7 +353,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  function saveLibrary(){try{localStorage.setItem(storageKey,JSON.stringify(library));return true}catch(_){return false}}
  function saveProject(){const id=project.seriesId||project.title;library[id]={project:structuredClone(project),aspect};const ok=saveLibrary();note('Lưu JSON '+(ok?'vào bộ nhớ trình duyệt':'trong phiên hiện tại')+': '+project.title);toast(ok?'Đã lưu JSON. Media chưa lưu theo dự án.':'Không lưu được lâu dài; hãy xuất JSON.');render();}
  function release(map){Object.values(map).forEach(v=>URL.revokeObjectURL(v.url))}
- function apply(d,origin){const r=validateIntake(d,'16:9');release(loaded);release(masterFiles);release(sceneFiles);masterFiles={};sceneFiles={};liveMasters=Object.create(null);liveMasterJobs=Object.create(null);masterSelected=new Set();masterBatch={busy:false,total:0,done:0,ok:0,failed:0,errors:[]};loaded={};approved={};project=r.project;aspect=r.aspect;ep=sh=0;source=origin;note('Nạp JSON: '+project.title+' · '+r.shots.length+' shot');refresh();go(3);toast('Đã nhập JSON hợp lệ. Chưa gửi Muse.')}
+ function apply(d,origin){const r=validateIntake(d,'16:9');release(loaded);release(masterFiles);release(sceneFiles);masterFiles={};sceneFiles={};liveMasters=Object.create(null);liveMasterJobs=Object.create(null);masterSelected=new Set();masterQueue={running:false,items:{}};masterBatch={busy:false,total:0,done:0,ok:0,failed:0,errors:[]};loaded={};approved={};project=r.project;aspect=r.aspect;ep=sh=0;source=origin;note('Nạp JSON: '+project.title+' · '+r.shots.length+' shot');refresh();go(3);toast('Đã nhập JSON hợp lệ. Chưa gửi Muse.')}
  const stats=()=>({master:(project.masterAssets||[]).length,episodes:project.episodes.length,shots:all().length,images:Object.keys(sceneFiles).length,videos:Object.keys(loaded).length,qc:Object.values(approved).filter(Boolean).length});
  const heading=(title,desc,extra='')=>'<section class="studio-panel"><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p>'+extra+'</section>';
  const buttons=items=>'<div class="studio-tools">'+items.map(([a,b])=>'<button data-action="'+a+'">'+esc(b)+'</button>').join('')+'</div>';
@@ -372,27 +384,27 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
 
   if(page===3){
    const assets=project.masterAssets||[],locked=assets.filter(a=>liveMasters[a.name]?.approved).length;
-   const stateName={PROCESSING:'ĐANG TẠO',SUBMIT_ATTEMPTED:'ĐANG GỬI',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',DOWNLOADING:'ĐANG TẢI VỀ',RECOVERY_REQUIRED:'ĐANG KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ TRẠNG THÁI',FAILED:'LỖI TẠO ẢNH',MEDIA_VERIFIED:'CHỜ DUYỆT'};
+   const stateName={QUEUED:'CHỜ MUSE RẢNH',QUEUE_BLOCKED:'CHẶN TRƯỚC KHI GỬI',PROCESSING:'ĐANG TẠO',SUBMIT_ATTEMPTED:'ĐANG GỬI',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',DOWNLOADING:'ĐANG TẢI VỀ',RECOVERY_REQUIRED:'ĐANG KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ TRẠNG THÁI',FAILED:'LỖI TẠO ẢNH',MEDIA_VERIFIED:'CHỜ DUYỆT'};
    const batchButton=(act,scope,label,style='')=>'<button data-master-batch="'+act+':'+scope+'" data-label="'+label+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
    view.innerHTML=heading('02 · TẠO MASTER',locked+'/'+assets.filter(a=>!['voice','audio'].includes(a.category)).length+' ảnh đã khóa · Tự theo dõi và nhận ảnh')+
-   '<section id="masterBatchBar" class="studio-panel master-batch-bar"><div class="studio-tools"><button data-master-select="all">Chọn tất cả</button><button data-master-select="none">Bỏ chọn</button><b id="masterSelectedCount"></b></div><div class="studio-tools">'+batchButton('master_submit','all','Tạo tất cả','primary')+batchButton('master_approve','all','Duyệt tất cả')+'</div><div class="studio-tools">'+batchButton('master_submit','selected','Tạo ô chọn')+batchButton('master_approve','selected','Duyệt ô chọn')+batchButton('master_regenerate','selected','Tạo lại ô chọn')+'</div><span id="masterBatchProgress" role="status" class="muted"></span><pre id="masterBatchErrors" class="muted" style="white-space:pre-wrap;margin:0"></pre></section>'+
+   '<section id="masterBatchBar" class="studio-panel master-batch-bar"><div class="studio-tools"><button data-master-select="all">Chọn tất cả</button><button data-master-select="none">Bỏ chọn</button><b id="masterSelectedCount"></b></div><div class="studio-tools">'+batchButton('master_submit','all','Tạo tất cả','primary')+batchButton('master_approve','all','Duyệt tất cả')+'</div><div class="studio-tools">'+batchButton('master_submit','selected','Tạo ô chọn')+batchButton('master_approve','selected','Duyệt ô chọn')+batchButton('master_regenerate','selected','Tạo lại ô chọn')+'</div><div class="studio-tools"><button data-master-queue="master_queue_pause">Tạm dừng hàng đợi</button><button data-master-queue="master_queue_resume">Tiếp tục hàng đợi</button><span id="masterQueueStatus" class="muted"></span></div><span id="masterBatchProgress" role="status" class="muted"></span><pre id="masterBatchErrors" class="muted" style="white-space:pre-wrap;margin:0"></pre></section>'+
    '<div id="masterGrid" class="master-card-grid">'+assets.map((a,i)=>{
      const live=liveMasters[a.name],job=liveMasterJobs[a.name],visual=!['voice','audio'].includes(a.category);
-     const active=job&&!['MEDIA_VERIFIED','FAILED'].includes(job.state),latest=live&&(!job||live.task===job.task);
-     const label=active?(stateName[job.state]||'CHƯA RÕ'):job?.state==='FAILED'?'LỖI TẠO ẢNH':latest&&live.approved?'ĐÃ KHÓA':latest?'CHỜ DUYỆT':visual?'CHƯA TẠO':'ÂM THANH';
+     const active=job&&!['MEDIA_VERIFIED','FAILED','QUEUE_BLOCKED'].includes(job.state),latest=live&&(!job||live.task===job.task);
+     const label=active?(stateName[job.state]||'CHƯA RÕ'):job?.state==='FAILED'?'MUSE BÁO THẤT BẠI':job?.state==='QUEUE_BLOCKED'?'CHẶN TRƯỚC KHI GỬI':latest&&live.approved?'ĐÃ KHÓA':latest?'CHỜ DUYỆT':visual?'CHƯA TẠO':'ÂM THANH';
      const tone=active?'running':label==='ĐÃ KHÓA'?'approved':job?.state==='FAILED'?'failed':'';
      const pic=live?.preview?{url:live.preview}:null;
      const id=a.assetId||(/^[A-Z][A-Z0-9_]*_\d+$/i.test(a.name)?a.name:'');
      const name=masterLabel(a,project),title=(id?id+': ':'')+name;
-     const assignment=job?.account_id?'Muse · '+esc(job.account_id):job?.job?'Muse · chưa xác nhận tài khoản':'';
+     const matched=(livePool.accounts||[]).find(x=>job?.job&&x.job_id===job.job);const account=job?.account_id||matched?.account_id;const assignment=account?'Muse · '+esc(account):job?.job?'Muse · chưa xác nhận tài khoản':'Chưa được gán Muse';
      const selectable=visual&&!live?.approved&&!active;
      const checked=selectable&&masterSelected.has(a.name);
      const action=(key,label,style='')=>'<button '+(style?'class="'+style+'" ':'')+'data-master-action="'+i+':'+key+'" '+(masterBatch.busy||!masterEligible(a,key)?'disabled':'')+'>'+label+'</button>';
-     const actions=visual?(active?'<button disabled>Đang xử lý…</button>':latest&&live.approved?'<span class="tag">MASTER LOCKED</span>':job||live?action('master_approve','Duyệt','primary')+action('master_regenerate','Tạo lại'):action('master_submit','Tạo ảnh','primary')):'';
-     return '<section class="studio-panel master-card '+(checked?'master-selected':'')+'"><div class="headrow"><label class="master-check"><input type="checkbox" data-master-check="'+i+'" '+(checked?'checked ':'')+(!selectable||masterBatch.busy?'disabled':'')+'><span class="tag">'+esc(a.category)+'</span></label><span class="master-state '+tone+'">'+label+'</span></div>'+preview(pic,'image')+'<h3 title="'+esc(title)+'">'+esc(title)+'</h3><div class="master-meta"><span>V'+(job?.version||live?.version||1)+'</span><span>'+assignment+'</span></div>'+(active&&live?'<small class="muted">Ảnh phiên bản trước · đang chờ bản mới</small>':'')+'<div class="studio-tools">'+actions+'</div></section>'
+     const actions=visual?(active?(job.state==='QUEUED'?'<button disabled>Chờ tài khoản rảnh</button>':action('master_status','Kiểm tra lại')):job?.state==='QUEUE_BLOCKED'?action(job.queue_action,'Đưa lại vào hàng đợi'):latest&&live.approved?'<span class="tag">ĐÃ KHÓA</span>':job||live?action('master_approve','Duyệt','primary')+action('master_regenerate','Tạo lại')+action('master_status','Kiểm tra lại'):action('master_submit','Tạo ảnh','primary')):'';
+     const diag=masterDiagnostic(job);return '<section class="studio-panel master-card '+(checked?'master-selected':'')+'"><div class="headrow"><label class="master-check"><input type="checkbox" data-master-check="'+i+'" '+(checked?'checked ':'')+(!selectable||masterBatch.busy?'disabled':'')+'><span class="tag">'+esc(a.category)+'</span></label><span class="master-state '+tone+'">'+label+'</span></div>'+preview(pic,'image')+'<h3 title="'+esc(title)+'">'+esc(title)+'</h3><div class="master-meta"><span>V'+(job?.version||live?.version||1)+'</span><span>'+assignment+'</span></div>'+(active&&live?'<small class="muted">Ảnh phiên bản trước · đang chờ bản mới</small>':'')+diag+'<div class="studio-tools">'+actions+'</div></section>'
    }).join('')+'</div>';
    $('masterGrid').onchange=e=>{const el=e.target;if(el.dataset.masterCheck===undefined)return;const a=assets[Number(el.dataset.masterCheck)];if(!a)return;if(el.checked)masterSelected.add(a.name);else masterSelected.delete(a.name);el.closest('.master-card').classList.toggle('master-selected',el.checked);refreshMasterToolbar()};
-   $('masterBatchBar').onclick=e=>{const b=e.target.closest('button');if(!b||masterBatch.busy)return;if(b.dataset.masterSelect){masterSelected=b.dataset.masterSelect==='all'?new Set(assets.filter(a=>['master_submit','master_approve','master_regenerate'].some(act=>masterEligible(a,act))).map(a=>a.name)):new Set();render();return}if(b.dataset.masterBatch){const [act,scope]=b.dataset.masterBatch.split(':');const items=masterItems(act,scope==='selected');if(items.length&&window.museMasterBatch)window.museMasterBatch(items,act)}};
+   $('masterBatchBar').onclick=e=>{const b=e.target.closest('button');if(!b||masterBatch.busy)return;if(b.dataset.masterQueue){window.museMasterQueueControl?.(b.dataset.masterQueue).catch(e=>toast(e.message));return}if(b.dataset.masterSelect){masterSelected=b.dataset.masterSelect==='all'?new Set(assets.filter(a=>['master_submit','master_approve','master_regenerate'].some(act=>masterEligible(a,act))).map(a=>a.name)):new Set();render();return}if(b.dataset.masterBatch){const [act,scope]=b.dataset.masterBatch.split(':');const items=masterItems(act,scope==='selected');if(items.length&&window.museMasterBatch)window.museMasterBatch(items,act)}};
    refreshMasterToolbar();
   }
   if(page===7){
@@ -446,9 +458,9 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  window.addEventListener('muse-master-batch',e=>{if(e.detail.project===project){const was=masterBatch.busy;masterBatch=e.detail;if(page===3){if(was!==masterBatch.busy)render();else refreshMasterToolbar()}}});
  window.addEventListener('muse-master-action',e=>{if(e.detail.project===project){if(e.detail.row)liveMasters[e.detail.asset]=e.detail.row;if(e.detail.job)liveMasterJobs[e.detail.asset]=e.detail.job;if(page===3)render();drawPool()}});
  window.addEventListener('muse-master-registry',e=>{if(e.detail.project===project){
-   const prev=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?Boolean(v):v);
+   const prev=JSON.stringify([liveMasters,liveMasterJobs,masterQueue],(k,v)=>k==='preview'?Boolean(v):v);
    liveMasters=Object.assign(Object.create(null),e.detail.rows);liveMasterJobs=Object.assign(Object.create(null),e.detail.jobs||{});
-   const next=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?Boolean(v):v);
+   masterQueue=e.detail.queue||{running:false,items:{}};const next=JSON.stringify([liveMasters,liveMasterJobs,masterQueue],(k,v)=>k==='preview'?Boolean(v):v);
    if(page===3&&(prev!==next||!$('masterGrid')))render();drawPool()
  }});
  drawPool();
@@ -457,7 +469,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.8 · GLOBAL FRAME EDITOR';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.8.1 · MASTER DIAGNOSTICS';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
