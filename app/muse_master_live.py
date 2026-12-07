@@ -144,6 +144,12 @@ def process(data,root,project,pilot):
     prompt=a.get("prompt")
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>200000:raise ValueError("Invalid Master prompt")
     row=rows.get(name);j=index.get(name)
+    if action in ("master_approve","master_regenerate") and "expected_task" in data:
+        if not j or j["task"]!=data["expected_task"]:
+            raise ValueError("Master version changed; review current image again")
+    if action=="master_approve" and "expected_sha256" in data:
+        if not row or row["sha256"]!=data["expected_sha256"]:
+            raise ValueError("Master image changed; review current image again")
     if action=="master_approve":
         if not row or not j or j["state"]!="MEDIA_VERIFIED" or row.get("task")!=j["task"] or data.get("review") is not True:
             raise ValueError("Collect and review latest image first")
