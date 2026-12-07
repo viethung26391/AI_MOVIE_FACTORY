@@ -1,31 +1,77 @@
-"""Explicit Muse2API-only route. Credentials stay in server RAM, never in project files."""
+"""Muse VM LAN route. Only the dedicated management address is authorized by default."""
 import json, re, subprocess, uuid
 from pathlib import Path
 from . import media
 
+VM_BASE="http://192.168.231.2:19610"
 _config=None
+_store=None
+_restore_error=None
 
-def configure(base,token):
+def init_store(folder):
+    global _store,_restore_error
+    from .muse_desktop_credentials import Store
+    _store=Store(folder)
+    try:
+        saved=_store.read()
+        if saved:
+            configure(saved["base"],saved["token"],remember=None)
+    except Exception:
+        _restore_error="SAVED_TOKEN_OR_VM_UNAVAILABLE"
+
+def checked_base(base):
+    if not isinstance(base,str):raise ValueError("Muse VM address required")
+    base=base.strip().rstrip("/")
+    if base.endswith("/v1"):base=base[:-3]
+    if base not in (VM_BASE,"http://127.0.0.1:19610"):
+        raise ValueError("Only the dedicated Muse VM LAN address or explicit legacy recovery tunnel is allowed")
+    return base
+
+def probe(client):
+    data=client.health()
+    models=data.get("gateway_models",{}) if isinstance(data,dict) else {}
+    entries=models.get("data",[]) if isinstance(models,dict) else []
+    ids=[x.get("id","") for x in entries if isinstance(x,dict)] if isinstance(entries,list) else []
+    if not any(isinstance(i,str) and "muse" in i.lower() for i in ids):
+        raise ValueError("MUSE_MODEL_IDENTITY_NOT_VERIFIED")
+    return ids
+
+def error_code(exc):
+    msg=str(exc)
+    m=re.search(r"\bHTTP (401|403|404|429|5[0-9]{2})\b",msg)
+    return ("HTTP_"+m.group(1)) if m else ("MUSE_MODEL_IDENTITY_NOT_VERIFIED" if msg=="MUSE_MODEL_IDENTITY_NOT_VERIFIED" else "VM_API_UNAVAILABLE")
+
+def configure(base,token,remember=None):
     from .providers import MuseClient
-    global _config
+    global _config,_restore_error
+    base=checked_base(base)
     if not isinstance(token,str) or not 1<=len(token)<=512 or not token.isascii() or any(c.isspace() for c in token):
         raise ValueError("Enter the Muse2API client API key")
-    client=MuseClient(token,base_url=base)
-    try:client.health()
-    except Exception:raise ValueError("Muse2API models check failed; verify local URL and client key") from None
+    client=MuseClient(token,base_url=base,timeout=12,allow_vm=True)
+    try:probe(client)
+    except Exception as exc:
+        client.session.close()
+        raise ValueError(error_code(exc)+" - check Muse VM and client API key") from None
+    if _store is not None:
+        if remember is True:_store.save(base,token)
+        elif remember is False:_store.clear()
+    if _config is not None:_config.session.close()
     _config=client
-    return preflight()
+    _restore_error=None
+    return {"route":"MUSE2API_DIRECT","configured":True,"state":"MODELS_REACHABLE","base":client.base,"production":None,"remembered":bool(_store and _store.path.exists())}
 
 def preflight():
-    if _config is None:return {"route":"MUSE2API_DIRECT","configured":False,"state":"TOKEN_REQUIRED","production":None}
-    try:_config.health()
-    except Exception:return {"route":"MUSE2API_DIRECT","configured":True,"state":"UNREACHABLE","production":None}
-    return {"route":"MUSE2API_DIRECT","configured":True,"state":"MODELS_REACHABLE","base":_config.base,"production":None}
+    if _config is None:return {"route":"MUSE2API_DIRECT","configured":False,"state":"TOKEN_REQUIRED","base":VM_BASE,"production":None,"restore_error":_restore_error}
+    try:probe(_config)
+    except Exception as exc:return {"route":"MUSE2API_DIRECT","configured":True,"state":"UNREACHABLE","reason":error_code(exc),"base":_config.base,"production":None}
+    return {"route":"MUSE2API_DIRECT","configured":True,"state":"MODELS_REACHABLE","base":_config.base,"production":None,"remembered":bool(_store and _store.path.exists())}
 
 def disconnect():
-    global _config
+    global _config,_restore_error
+    if _store is not None:_store.clear()
     if _config is not None:_config.session.close()
     _config=None
+    _restore_error=None
     return preflight()
 
 class Direct:
