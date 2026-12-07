@@ -1,0 +1,199 @@
+"""Persistent production queue and continuity resolution. Never guess an unresolved scene ID."""
+import json, os, re, uuid
+from . import muse_studio_post as post, media
+QUEUE="PRODUCTION_QUEUE.json"
+def read(root):
+    if not (root/QUEUE).exists():return {"episodes":{}}
+    return json.loads(post.inside(root,QUEUE,{".json"}).read_text(encoding="utf-8"))
+def write(root,d):
+    read(root)
+    tmp=root/("queue-"+uuid.uuid4().hex+".tmp")
+    try:
+        with tmp.open("x",encoding="utf-8") as f:
+            json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,root/QUEUE)
+    finally:tmp.unlink(missing_ok=True)
+def key(ep,sc):return (ep,sc)
+def scene_map(p):
+    return {(e["episodeNumber"],s["sceneNumber"]):s for e in p["episodes"] for s in e["scenes"]}
+def resolve(p,ep,ref):
+    if not isinstance(ref,str):raise ValueError("Invalid scene reference")
+    m=scene_map(p);ref=ref.strip().upper()
+    found=[]
+    for (e,n),s in m.items():
+        ids={str(s.get("sceneId","")).upper(),f"EP{e:04d}_SC{n:03d}",f"EP{e}_S{n}",f"EP{e:02d}_SC{n:02d}",f"EP{e:03d}_SC{n:03d}"}
+        if e==ep:ids.update({f"S{n:02d}",f"SC{n:03d}",f"SC{n:02d}",f"S{n}",f"SCENE_{n:03d}"})
+        if ref and ref in ids:found.append((e,n))
+    if len(found)!=1:raise ValueError("Unresolved scene reference: "+ref[:100])
+    return found[0]
+def frame_ref(p,ep,ref):
+    if not isinstance(ref,str):raise ValueError("Invalid frame reference")
+    m=re.fullmatch(r"(.+?)[._:\-](LAST_FRAME|END_FRAME|FIRST_FRAME|START_FRAME|END|START|LAST|FIRST)",ref.strip(),re.I)
+    if not m:raise ValueError("Unresolved frame reference: "+ref[:100])
+    return resolve(p,ep,m[1]),("last" if m[2].upper() in ("LAST_FRAME","END_FRAME","END","LAST") else "first")
+def graph(p):
+    result={}
+    for k,s in scene_map(p).items():
+        try:
+            ep,sc=k
+            mode=str(s.get("continuityMode","INDEPENDENT")).upper()
+            generation=str(s.get("generationMode","")).upper()
+            if mode=="EXTEND" or generation in ("EXTEND","VIDEO_EXTEND"):raise ValueError("Native EXTEND not verified")
+            deps=s.get("dependencies") or []
+            if not isinstance(deps,list):raise ValueError("Invalid dependencies")
+            links=list(dict.fromkeys(resolve(p,ep,v) for v in deps))
+            frames=[]
+            for field in ("startFrameReference","endFrameReference"):
+                ref=s.get(field)
+                if not ref or str(ref).upper() in ("NONE","NULL"):continue
+                # End-frame target control is not documented by this Muse client.
+                if field=="endFrameReference":raise ValueError("Explicit end-frame target not supported by Muse client")
+                dep,which=frame_ref(p,ep,ref)
+                frames.append((dep,which))
+                if dep not in links:links.append(dep)
+            if mode=="CONTINUOUS" and not frames:
+                if len(links)==1:dep=links[0]
+                elif not links:
+                    earlier=[x for x in scene_map(p) if x[0]==ep and x[1]<sc]
+                    if not earlier:raise ValueError("Continuous shot has no predecessor")
+                    dep=max(earlier);links.append(dep)
+                else:raise ValueError("Continuous shot has ambiguous predecessor")
+                frames.append((dep,"last"))
+            if k in links:raise ValueError("Self dependency")
+            result[k]={"deps":links,"frames":frames,"error":None}
+        except (ValueError,KeyError,TypeError) as exc:result[k]={"deps":[],"frames":[],"error":str(exc)}
+    def visit(k,stack,done):
+        if k in stack:raise ValueError("Circular scene dependency")
+        if k in done:return
+        stack.add(k)
+        for d in result[k]["deps"]:visit(d,stack,done)
+        stack.remove(k);done.add(k)
+    for k in result:
+        try:visit(k,set(),set())
+        except ValueError as exc:result[k]["error"]=str(exc)
+    return result
+def latest_sources(root):
+    sources={}
+    for v in post.state(root)["sources"].values():
+        s=v.get("shot")
+        if not s:continue
+        k=(s["episode"],s["scene"])
+        if k not in sources or s["version"]>sources[k]["shot"]["version"]:sources[k]=v
+    return sources
+def lineage(root,task):
+    p=root/(task+".lineage.json")
+    if not p.exists():return []
+    return json.loads(post.inside(root,p.name,{".json"}).read_text(encoding="utf-8"))
+def current(root,row,sources,seen=None):
+    if not row or row.get("rejected"):return False
+    seen=set() if seen is None else set(seen)
+    task=row.get("task")
+    if not task:return False
+    if task in seen:return False
+    seen.add(task)
+    for d in lineage(root,task):
+        src=sources.get((d["episode"],d["scene"]))
+        if not src or src["id"]!=d["id"] or src.get("task")!=d["task"] or not current(root,src,sources,seen):return False
+    return True
+def readiness(root,p,ep,sc,strict=False,*,g=None,sources=None):
+    g=graph(p) if g is None else g
+    spec=g[(ep,sc)]
+    if spec["error"]:return {"error":spec["error"],"wait":[],"lineage":[],"frames":[]}
+    sources=latest_sources(root) if sources is None else sources
+    wait=[];proof=[]
+    for dep in spec["deps"]:
+        src=sources.get(dep)
+        if not current(root,src,sources) or (strict and not src.get("approved")):
+            wait.append(f"EP{dep[0]} S{dep[1]:02d}")
+        else:proof.append({"episode":dep[0],"scene":dep[1],"id":src["id"],"task":src["task"]})
+    return {"error":None,"wait":wait,"lineage":proof,"frames":spec["frames"]}
+def frame(root,aspect,src,which):
+    p,h,_=post.verify(root,src["path"],aspect,src["id"])
+    name=f"frame-{h}-{which}.png";dest=root/name
+    evidence=root/(name+".json")
+    if evidence.exists():
+        r=json.loads(post.inside(root,evidence.name,{".json"}).read_text(encoding="utf-8"))
+        if r.get("source")!=h or r.get("sha256")!=media.file_sha256(post.inside(root,name,{".png"})):raise ValueError("Frame checkpoint changed")
+        return name
+    if dest.exists():raise ValueError("Unverified existing frame")
+    temp=root/("frame-"+uuid.uuid4().hex+".png")
+    try:
+        cmd=[media._tool("ffmpeg"),"-nostdin","-v","error","-i",str(p)]
+        if which=="last":cmd+=["-vf","reverse"]
+        cmd+=["-frames:v","1",str(temp)]
+        media.quiet_run(cmd,capture_output=True,check=True,timeout=120)
+        if media.file_sha256(p)!=h:raise ValueError("Source changed during frame extraction")
+        digest=media.file_sha256(temp)
+        os.replace(temp,dest)
+        with evidence.open("x",encoding="utf-8") as f:json.dump({"source":h,"sha256":digest},f);f.flush();os.fsync(f.fileno())
+        return name
+    finally:temp.unlink(missing_ok=True)
+def references(root,p,aspect,ep,sc,strict=False):
+    sources=latest_sources(root)
+    r=readiness(root,p,ep,sc,strict,sources=sources)
+    if r["error"] or r["wait"]:raise ValueError(r["error"] or "Waiting for "+", ".join(r["wait"]))
+    refs={}
+    for dep,which in r["frames"]:
+        refs[f"CONTINUITY_EP{dep[0]}_S{dep[1]}_{which.upper()}_FRAME"]=frame(root,aspect,sources[dep],which)
+    return refs,r["lineage"]
+def queue_view(root,ep):
+    q=read(root)["episodes"].get(str(ep),{})
+    return {"running":bool(q.get("running")),"strict":bool(q.get("strict")),"items":q.get("items",{})}
+def queue_action(root,p,aspect,data,pilot,rows):
+    ep=data["episode"];action=data["action"]
+    d=read(root);episodes=d["episodes"]
+    q=episodes.setdefault(str(ep),{"running":False,"strict":False,"items":{}})
+    if action=="queue_pause":q["running"]=False
+    elif action=="queue_resume":
+        if not q["items"]:raise ValueError("No queue")
+        q["running"]=True
+    elif action=="queue_add":
+        if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
+        selected=data.get("scenes")
+        if not isinstance(selected,list) or not selected or len(selected)>1000 or any(type(v) is not int for v in selected):raise ValueError("Select scenes")
+        known={r["scene"]:r for r in rows if r["episode"]==ep}
+        if any(s not in known for s in selected):raise ValueError("Unknown scene")
+        q["strict"]=data.get("strict") is True
+        q["running"]=True
+        for s in selected:
+            r=known[s];v=r["versions"][-1] if r["versions"] else None
+            phase=v["state"] if v else "NEW"
+            if phase not in ("NEW","PREPARED","REJECTED","FAILED"):continue
+            if phase in ("FAILED","REJECTED") and data.get("retry") is not True:continue
+            old=q["items"].get(str(s))
+            if old and old.get("version")==r["next_version"] and old["state"] in ("QUEUED","DISPATCHING","SENT","UNVERIFIED"):continue
+            q["items"][str(s)]={"version":r["next_version"],"state":"QUEUED"}
+        d["project"]=p;d["aspect"]=aspect
+    else:raise ValueError("Unknown queue action")
+    write(root,d)
+    return {"state":"QUEUE_UPDATED","queue":queue_view(root,ep)}
+def dispatch(root,base,pilot,capacity):
+    """One acknowledged submission per tick; never retry an ambiguous dispatch."""
+    from . import muse_shot_cards as cards
+    if capacity<1:return
+    d=read(root);p=d.get("project");aspect=d.get("aspect")
+    if not p or aspect not in post.ASPECTS:return
+    expected="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]
+    if root.name!=expected:return
+    rows=cards.snapshot(root,p,aspect,pilot)["scenes"]
+    for ep,q in d["episodes"].items():
+        if not q.get("running"):continue
+        for sc,item in q["items"].items():
+            r=next((r for r in rows if r["episode"]==int(ep) and r["scene"]==int(sc)),None)
+            if not r:continue
+            v=r["versions"][-1] if r["versions"] else None
+            if item["state"]=="DISPATCHING":
+                item["state"]="SENT" if v and v["version"]==item["version"] and v["state"] not in ("PREPARED","SUBMISSION_UNVERIFIED") else "UNVERIFIED"
+                write(root,d);continue
+            if item["state"]!="QUEUED":continue
+            if r["next_version"]!=item["version"] or (v and v["state"] not in ("PREPARED","FAILED","REJECTED")):
+                item["state"]="SKIPPED";write(root,d);continue
+            if not r["can_create"]:continue
+            if readiness(root,p,int(ep),int(sc),q.get("strict",False))["wait"]:continue
+            item["state"]="DISPATCHING";write(root,d)
+            try:
+                pilot.run_action({"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)},base)
+                item["state"]="SENT"
+            except Exception:
+                item["state"]="UNVERIFIED"
+            write(root,d);return
