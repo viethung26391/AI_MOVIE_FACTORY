@@ -93,8 +93,30 @@ def run_action(data, base):
     if action == "preflight":
         return preflight()
     if action == "muse_monitor":
-        from app.muse_direct_connection import pool_snapshot
-        return pool_snapshot()
+        from app.muse_direct_connection import pool_snapshot,observed_id
+        from app.muse_studio_post import inside
+        snapshot=pool_snapshot()
+        p,aspect=data.get("project"),data.get("aspect")
+        links={}
+        if isinstance(p,dict) and aspect in ASPECTS:
+            root=base/("muse-direct-"+digest({"project":p,"aspect":aspect})[:24])
+            if root.is_dir() and not root.is_symlink() and root.resolve()==root and not getattr(root.lstat(),"st_file_attributes",0)&1024:
+                titles={(e.get("episodeNumber"),s.get("sceneNumber")):s.get("title","") for e in p.get("episodes",[]) if isinstance(e,dict) for s in e.get("scenes",[]) if isinstance(s,dict)}
+                for binding in root.glob("ep-*-sc-*.binding.json"):
+                    m=re.fullmatch(r"ep-(\d+)-sc-(\d+)(?:-v(\d+))?\.binding\.json",binding.name)
+                    if not m:continue
+                    try:
+                        row=json.loads(inside(root,binding.name,{".json"}).read_text(encoding="utf-8"))
+                        task=row.get("task")
+                        if not isinstance(task,str) or not re.fullmatch(r"shot-[0-9a-f]{40}",task):continue
+                        rec=json.loads(inside(root,task+".direct.receipt.json",{".json"}).read_text(encoding="utf-8"))
+                        jid=observed_id(rec.get("job"))
+                        if rec.get("task")!=task or not jid:continue
+                        epn,scn=int(m[1]),int(m[2])
+                        links[jid]={"label":f"EP {epn} · S{scn}: "+str(titles.get((epn,scn),""))[:160],"version":int(m[3] or 1)}
+                    except (OSError,ValueError,KeyError,TypeError):continue
+        snapshot["shot_jobs"]=links
+        return snapshot
     if action in ("connection_set","connection_clear"):
         from app import muse_direct_connection as direct
         if action=="connection_set":return direct.configure(data.get("base"),data.get("token"),remember=data.get("remember") is True)
@@ -401,7 +423,7 @@ let monitorBusy=false;
 async function monitor(){
  if(monitorBusy)return;monitorBusy=true;
  try{
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'muse_monitor'})});
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'muse_monitor',project,aspect})});
   const x=await res.json();if(!res.ok)throw Error(x.error);
   window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:x}));
  }catch(e){window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:{state:'UNAVAILABLE',accounts:[]}}))}finally{monitorBusy=false}
