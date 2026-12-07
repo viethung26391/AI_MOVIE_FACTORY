@@ -66,7 +66,9 @@ def process(data,root,project,pilot):
     if action=="master_submit":
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
         cap=center.discover()["providers"]["muse"]
-        if cap.get("production") is not True or cap.get("state")!="OBSERVED" or not isinstance(cap.get("available"),int) or cap["available"]<1:
+        if cap.get("route")=="MUSE2API_DIRECT":
+            if cap.get("state")!="MODELS_REACHABLE":raise ValueError("Configure Muse2API token and local URL in Settings")
+        elif cap.get("production") is not True or cap.get("state")!="OBSERVED" or not isinstance(cap.get("available"),int) or cap["available"]<1:
             raise ValueError("Muse production is not OBSERVED or no free slot")
         marker=root/(task+".submit.json")
         pilot.save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
