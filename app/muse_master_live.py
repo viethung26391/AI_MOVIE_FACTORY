@@ -28,7 +28,7 @@ def checked_image(root,row,decode=False):
     p=inside(root,row["path"],IMAGE_EXT)
     if media.file_sha256(p)!=row["sha256"]:raise ValueError("Master image changed")
     if decode:
-        subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-frames:v","1","-f","null","-"],capture_output=True,check=True,timeout=90)
+        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-frames:v","1","-f","null","-"],capture_output=True,check=True,timeout=90)
         if media.file_sha256(p)!=row["sha256"]:raise ValueError("Master changed during verification")
     return p
 
