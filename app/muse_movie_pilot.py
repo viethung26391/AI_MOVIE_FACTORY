@@ -96,13 +96,19 @@ def run_action(data, base):
     action = data["action"]
     if action == "preflight":
         return preflight()
-    p,s,aspect,names = prepare_spec(data)
+    p,aspect=data["project"],data["aspect"]
+    if not isinstance(p,dict) or aspect not in ASPECTS:
+        raise ValueError("Invalid project")
     # Immutable project identity. Re-importing identical JSON resolves to same directory.
     project = "muse-movie-" + digest({"project":p,"aspect":aspect})[:24]
     root = base / project
     root.mkdir(exist_ok=True)
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
+    if action.startswith("post_"):
+        from app.muse_studio_post import process
+        return process(root,aspect,data)
+    p,s,aspect,names = prepare_spec(data)
     if action == "project":
         return {"state":"PROJECT_READY","root":str(root),"masters":names}
     if action not in ("prepare","submit","status","collect"):
@@ -141,7 +147,9 @@ def run_action(data, base):
         info=probe_media(path)
         if (info["width"],info["height"])!=ASPECTS[aspect]:
             raise RuntimeError("Muse output not native 720p")
-        return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"]}
+        from app.muse_studio_post import register
+        registered=register(root,path.relative_to(root).as_posix(),aspect,"CENTER_MUSE_VERIFIED",result["sha256"],task)
+        return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"],"post_source":registered["source"]}
     # Do not relay raw SDK receipts, tokens, or provider response bodies to browser.
     return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
 
@@ -170,6 +178,32 @@ b.onclick=async()=>{try{
     finally{for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=false}
   }}
 }catch(e){toast(e.message)}};
+
+const postButton=document.createElement('button');postButton.textContent='Hậu kỳ LIVE';postButton.className='primary';document.querySelector('.top').insertBefore(postButton,$('saveBtn'));
+postButton.onclick=async()=>{
+ const boundProject=project,boundAspect=aspect;
+ const call=async(action,extra={})=>{
+  if(project!==boundProject||aspect!==boundAspect)throw Error('Dự án đã đổi');
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,...extra})});
+  const d=await res.json();if(!res.ok)throw Error(d.error);return d;
+ };
+ let clips=[];
+ async function draw(){
+  const r=await call('post_list'),rows=Object.values(r.sources);
+  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section"><b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>').join(''));
+  function timeline(){
+   $('postTimeline').innerHTML=clips.map((v,i)=>'<div class="section"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-up="'+i+'">↑</button><button data-down="'+i+'">↓</button><button data-remove="'+i+'">Xóa</button></div><label>In (s)</label><input class="field" type="number" min="0" step=".01" data-in="'+i+'" value="'+v.in+'"><label>Out (s)</label><input class="field" type="number" min="0" step=".01" data-out="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn clip.</p>';
+  }
+  timeline();
+  $('postTimeline').onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const type of ['up','down','remove'])if(b.dataset[type]!==undefined){const i=Number(b.dataset[type]);if(type==='remove')clips.splice(i,1);else{const j=i+(type==='up'?-1:1);if(j>=0&&j<clips.length)[clips[i],clips[j]]=[clips[j],clips[i]]}timeline()}};
+  $('postTimeline').oninput=e=>{for(const k of ['in','out'])if(e.target.dataset[k]!==undefined)clips[Number(e.target.dataset[k])][k]=Number(e.target.value)};
+  async function act(fn){const result=$('postResult');const btns=[...document.querySelectorAll('#dialogContent button')];btns.forEach(b=>b.disabled=true);result.textContent='Đang xử lý...';try{await fn()}catch(e){result.textContent=e.message}finally{btns.forEach(b=>b.disabled=false)}}
+  $('postImport').onclick=()=>act(async()=>{await call('post_import',{path:$('postPath').value.trim()});await draw()});
+  $('postSources').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.postApprove!==undefined){const v=rows[Number(b.dataset.postApprove)];if(!v.approved&&!confirm('Đã xem video và xác nhận nhân vật, chuyển động, lời thoại, âm thanh, continuity đạt?'))return;act(async()=>{await call(v.approved?'post_reject':'post_approve',{id:v.id,review:true});if(v.approved)clips=clips.filter(c=>c.id!==v.id);await draw()})}if(b.dataset.postAdd!==undefined){const v=rows[Number(b.dataset.postAdd)];if(v.approved&&!clips.some(c=>c.id===v.id)){clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}}};
+  $('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse($('postTracks').value),subtitle:$('postSrt').value.trim(),subtitleLanguage:$('postLang').value,resolution:$('postResolution').value});$('postResult').textContent=JSON.stringify(x,null,2)});
+ }
+ try{await draw()}catch(e){toast(e.message)}
+};
 </script>"""
     page=page.replace("</body>",panel.replace("SESSION",json.dumps(session))+"</body>")
     class Handler(BaseHTTPRequestHandler):
