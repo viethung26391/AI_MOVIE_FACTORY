@@ -77,6 +77,43 @@ def disconnect():
 def observed_id(value):
     return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}",value) else None
 
+class DiagnosticError(ValueError):
+    """Safe diagnostic code only; never expose provider payload, URLs or credentials."""
+    def __init__(self,code):
+        super().__init__(code)
+        self.code=code
+
+def diagnostic_code(value, fallback="PROVIDER_REASON_UNKNOWN"):
+    if isinstance(value,DiagnosticError):return value.code
+    if isinstance(value,dict):
+        value=" ".join(str(value.get(k,""))[:500] for k in ("code","type","message","detail","error","error_code","error_message"))
+    s=str(value or "")[:2500].lower()
+    m=re.search(r"\bhttp[ _-]?(400|401|403|404|408|409|413|422|429|5[0-9]{2})\b",s)
+    if m:return "HTTP_"+m.group(1)
+    for code,pattern in (
+        ("CONTENT_POLICY",r"content.policy|safety|moderation|policy.violation|blocked.prompt|nsfw"),
+        ("QUOTA_OR_CREDIT",r"quota|credit|insufficient.balance|out.of.balance|resource.exhausted"),
+        ("NO_AVAILABLE_ACCOUNT",r"no.available.account|no.eligible|no.idle.account|all.accounts.busy|pool.exhausted"),
+        ("RATE_LIMIT",r"rate.limit|too.many.requests|throttl"),
+        ("ACCOUNT_AUTH",r"unauthoriz|authentication|invalid.token|expired.token|session.expired|login.required"),
+        ("INVALID_INPUT",r"invalid.prompt|invalid.input|invalid.request|validation.error"),
+        ("TIMEOUT",r"timeout|timed.out|deadline.exceeded"),
+        ("CONNECTION",r"connection|network|unreachable|không kết nối"),
+        ("CANCELLED",r"cancelled|canceled"),
+        ("PROVIDER_INTERNAL",r"internal.server.error|service.unavailable|generation.failed"),
+    ):
+        if re.search(pattern,s):return code
+    return fallback
+
+def provider_diagnostic(response):
+    raw=response.get("gateway_raw",{})
+    raw=raw if isinstance(raw,dict) else {}
+    for item in (response.get("error"),raw.get("error"),raw.get("error_code"),raw.get("error_message"),raw.get("failure_reason"),raw.get("reason")):
+        code=diagnostic_code(item)
+        if code!="PROVIDER_REASON_UNKNOWN":return code
+    if str(raw.get("status","")).lower() in ("cancelled","canceled"):return "CANCELLED"
+    return "PROVIDER_REASON_UNKNOWN"
+
 def observed_account(response):
     raw=response.get("gateway_raw",{})
     return observed_id(raw.get("account_id")) if isinstance(raw,dict) else None
@@ -142,19 +179,19 @@ def execute(center,root,manifest,task,action,allow_generation=False):
             if kind=="image":r=client.image(manifest["prompt"],references=refs,idempotency_key=task)
             else:
                 r=client.video(manifest["prompt"],references=refs,duration=manifest["duration"],size=manifest["size"],allow_unverified_references=bool(refs),idempotency_key=task)
-        except Exception:raise ValueError("Muse2API submission not verified. Do not resend; inspect gateway task history.") from None
+        except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"SUBMIT_RESPONSE_UNVERIFIED")) from None
         job=r.get("jobid")
-        if not isinstance(job,str) or not job or len(job)>200:raise ValueError("Missing provider job ID; do not resend")
+        if not isinstance(job,str) or not job or len(job)>200:raise DiagnosticError("MISSING_PROVIDER_JOB_ID")
         save_new(path,{"task":task,"kind":kind,"job":job,"base":client.base,"manifest":manifest})
-        return {"state":str(r.get("status","UNKNOWN")),"job":job,"account_id":observed_account(r)}
+        return {"state":str(r.get("status","UNKNOWN")),"job":job,"account_id":observed_account(r),"diagnostic_code":provider_diagnostic(r) if r.get("status")=="failed" else None}
     if action not in ("status","collect"):raise ValueError("Unknown action")
     if not path.exists():raise ValueError("No direct provider receipt. Do not resend an ambiguous submission.")
     receipt=json.loads(inside(root,path.name,{".json"}).read_text(encoding="utf-8"))
     if receipt["manifest"]!=manifest or receipt["base"]!=client.base or receipt["kind"]!=kind:raise ValueError("Original task binding changed")
     try:r=client.job(receipt["job"],kind)
-    except Exception:raise ValueError("Muse2API status unavailable; preserve original task") from None
-    if r.get("jobid")!=receipt["job"]:raise ValueError("Provider job mismatch")
-    if action=="status":return {"state":str(r.get("status","UNKNOWN")),"job":receipt["job"],"account_id":observed_account(r)}
+    except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"STATUS_UNAVAILABLE")) from None
+    if r.get("jobid")!=receipt["job"]:raise DiagnosticError("PROVIDER_JOB_MISMATCH")
+    if action=="status":return {"state":str(r.get("status","UNKNOWN")),"job":receipt["job"],"account_id":observed_account(r),"diagnostic_code":provider_diagnostic(r) if r.get("status")=="failed" else None}
     if r.get("status")!="completed":raise ValueError("Task not completed")
     assets=r.get("result",{}).get("assets",[])
     if len(assets)!=1:raise ValueError("Expected one media result")
@@ -171,7 +208,7 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     try:
         client.download(asset["assetId"],dest,expected_kind=kind)
         media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(dest),"-map","0:v:0","-f","null","-"],capture_output=True,check=True,timeout=360)
-    except Exception:raise ValueError("Muse media download/decode not verified") from None
+    except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"MEDIA_DOWNLOAD_OR_DECODE_UNVERIFIED")) from None
     row={"kind":kind,"decoded":True,"relative_path":dest.name,"sha256":media.file_sha256(dest)}
     save_new(evidence,row)
     return row
