@@ -158,12 +158,27 @@ def run_action(data, base):
             src=state(root)["sources"].get(data.get("id"))
             if src and src.get("shot") and not auto.current(root,src,auto.latest_sources(root)):
                 raise ValueError("Continuity reference changed; regenerate scene")
+        # Only server-validated smart cuts can use multiple segments from one scene.
+        data={k:v for k,v in data.items() if k!="_smart_validated"}
+        if action in ("post_smart_proxy","post_smart_validate","post_smart_render"):
+            from app import muse_smart_cut as smart, muse_shot_cards
+            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+            ep_rows=[r for r in rows if r["episode"]==data.get("episode")]
+            expected=[r["versions"][-1]["source"]["id"] for r in ep_rows if r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
+            if not ep_rows or len(expected)!=len(ep_rows) or data.get("ids")!=expected:
+                raise ValueError("Smart Cut requires all current approved scenes in script order")
+            if action=="post_smart_proxy":return smart.export(root,aspect,data)
+            validated=smart.validate(root,aspect,data)
+            if action=="post_smart_validate":return validated
+            if data.get("review") is not True:raise ValueError("Review proposed cuts and audio first")
+            data={**data,"action":"post_render","clips":validated["clips"],"resolution":"720p","_smart_validated":True}
+            action="post_render"
         if action=="post_render" and data.get("episode") is not None:
             from app import muse_shot_cards
             rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
             expected=[r["versions"][-1]["source"]["id"] for r in rows if r["episode"]==data["episode"] and r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
             total=sum(r["episode"]==data["episode"] for r in rows)
-            if total==0 or len(expected)!=total or [x.get("id") for x in data.get("clips",[])]!=expected:
+            if total==0 or len(expected)!=total or list(dict.fromkeys(x.get("id") for x in data.get("clips",[])))!=expected:
                 raise ValueError("Every current approved scene must be present in script order")
         return process(root,aspect,data)
     p,s,aspect,names = prepare_spec(data)
@@ -752,7 +767,10 @@ if(DESKTOP_FLAG){
                     tickets[t]=entry
                     return "/media/"+t
                 except (ValueError,OSError,KeyError):return None
-            if r.get("state")=="SHOT_REGISTRY":
+            if r.get("state")=="GEMINI_PROXY_READY":
+                r["analysis"]["proxy"]["preview"]=ticket(r["analysis"]["proxy"])
+                for row in r["analysis"]["thumbnails"]:row["preview"]=ticket(row)
+            elif r.get("state")=="SHOT_REGISTRY":
                 for scene in r["scenes"]:
                     for v in scene["versions"]:
                         if v["source"]:v["source"]["preview"]=ticket(v["source"])
@@ -785,7 +803,7 @@ if(DESKTOP_FLAG){
                         from app import muse_direct_connection as direct
                         key="muse-direct-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24]
                         r["queue"]["scheduler"]={"reason":"TOKEN_REQUIRED"} if direct._config is None else scheduler_status.get(key,scheduler_status.get("worker",{"reason":"WAITING_WORKER"}))
-                    if r.get("state") in ("SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
+                    if r.get("state") in ("GEMINI_PROXY_READY","SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
