@@ -31,6 +31,8 @@ try {
         'app/muse_master_live.py',
         'tests/test_muse_master_live.py',
         'app/muse_studio_post.py',
+        'app/muse_master_live.py',
+        'tests/test_muse_master_automatic.py',
         'tests/test_muse_inline_post.py',
         'scripts/INSTALL_MUSE_DESKTOP.ps1'
     )
@@ -45,6 +47,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'DESKTOP TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_desktop_upgrade.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'DESKTOP UPGRADE TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_master_automatic.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'MASTER AUTOMATION TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_inline_post.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'INLINE POST TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_master_live.py' -v
@@ -165,7 +169,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.1') -and $Page.Content.Contains('cinema-timeline')) {
+        if ($Page.Content.Contains('DESKTOP V2.2') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip')) {
             $Live = $true
             break
         }
@@ -173,5 +177,5 @@ for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 800
 }
 if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
-Write-Host 'DESKTOP V2.1 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host 'DESKTOP V2.2 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
 Write-Host "ACTIVE RELEASE: $Release"
