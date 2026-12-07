@@ -133,6 +133,11 @@ def run_action(data, base):
         from app import muse_auto_production as auto
         r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])
         r["queue"]=auto.queue_view(root,data.get("episode",1))
+        from app import muse_frame_editor as frame
+        qa=frame.load_qa(root)
+        for row in r["scenes"]:
+            latest=row["versions"][-1].get("source") if row["versions"] else None
+            row["qa_alerts"]=[a for a in qa.get(str(row["episode"]),{}).get("alerts",[]) if latest and a["source_id"]==latest["id"]]
         return r
     if action in ("queue_add","queue_pause","queue_resume"):
         from app import muse_auto_production as auto, muse_shot_cards
@@ -160,7 +165,7 @@ def run_action(data, base):
                 raise ValueError("Continuity reference changed; regenerate scene")
         # Only server-validated smart cuts can use multiple segments from one scene.
         data={k:v for k,v in data.items() if k!="_smart_validated"}
-        if action in ("post_smart_proxy","post_smart_validate","post_smart_render"):
+        if action in ("post_smart_proxy","post_smart_validate","post_smart_render","post_frame_validate","post_frame_preview","post_frame_render","post_frame_stills"):
             from app import muse_smart_cut as smart, muse_shot_cards
             rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
             ep_rows=[r for r in rows if r["episode"]==data.get("episode")]
@@ -168,6 +173,15 @@ def run_action(data, base):
             if not ep_rows or len(expected)!=len(ep_rows) or data.get("ids")!=expected:
                 raise ValueError("Smart Cut requires all current approved scenes in script order")
             if action=="post_smart_proxy":return smart.export(root,aspect,data)
+            if action.startswith("post_frame_"):
+                from app import muse_frame_editor as frame
+                validated=frame.validate(root,aspect,data)
+                if action=="post_frame_validate":
+                    frame.save_qa(root,data["episode"],validated)
+                    return validated
+                if action=="post_frame_stills":return frame.stills(root,aspect,validated,data.get("index"))
+                if action=="post_frame_preview":return frame.output(root,aspect,data,frame.preview_variant(validated,data.get("mode"),data.get("index")),preview=True)
+                return frame.output(root,aspect,data,validated)
             validated=smart.validate(root,aspect,data)
             if action=="post_smart_validate":return validated
             if data.get("review") is not True:raise ValueError("Review proposed cuts and audio first")
@@ -420,13 +434,13 @@ window.museShotCards=(host,review=false)=>{
    const v=latest(r),src=v?.source,p=phase(r),key=String(r.scene),st=status(r);keep.add(key);
    let el=Array.from(grid.children).find(n=>n.dataset.scene===key);
    if(!el){el=document.createElement('section');el.dataset.scene=key;el.className=review?'studio-panel qc-row':'studio-panel shot-card';grid.append(el)}
-   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,queue.items?.[r.scene]?.job,queue.items?.[r.scene]?.error_type,selected.has(r.scene),review&&current===r.scene]);
+   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,queue.items?.[r.scene]?.job,queue.items?.[r.scene]?.error_type,selected.has(r.scene),review&&current===r.scene,r.qa_alerts]);
    if(el.dataset.signature===signature)continue;
    el.dataset.signature=signature;el.classList.toggle('master-selected',selected.has(r.scene)||(review&&current===r.scene));
    const check='<input type="checkbox" data-scene-check="'+key+'" '+(selected.has(r.scene)?'checked':'')+'>';
    const head='<div class="headrow"><label class="master-check">'+check+'<span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span></label><span class="master-state '+(p==='APPROVED'?'approved':p==='FAILED'?'failed':'running')+'">'+esc(st)+'</span></div>';
    const name='<h3>'+esc(r.title)+'</h3>';
-   if(review){el.innerHTML=head+name+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
+   if(review){const qa=(r.qa_alerts||[]).map(a=>'<div class="frame-qa-alert"><b>'+esc(a.severity+' · '+a.issue_type)+'</b><small>'+esc(a.detail+' · '+a.recommended_action)+'</small></div>').join('');el.innerHTML=head+name+qa+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
    const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
    const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'');
    el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
@@ -434,7 +448,7 @@ window.museShotCards=(host,review=false)=>{
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
   if(review){
    const r=rows.find(r=>r.scene===current),v=r&&latest(r),src=v?.source,monitor=q('qcMonitor');
-   q('qcTitle').textContent=r?'S'+String(r.scene).padStart(2,'0')+' · '+r.title+' · '+status(r):'Chưa có cảnh';
+   q('qcTitle').textContent=r?'S'+String(r.scene).padStart(2,'0')+' · '+r.title+' · '+status(r)+(r.qa_alerts?.length?' · GEMINI QA: '+r.qa_alerts.length+' cảnh báo':''):'Chưa có cảnh';
    const sig=String(current)+':'+(src?.preview||'');
    if(monitor.dataset.signature!==sig){monitor.dataset.signature=sig;monitor.innerHTML=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="cinema-monitor empty">Chưa có video để duyệt</div>';const player=monitor.querySelector('video');if(player)player.onended=()=>{if(playingAll)move(1,true)}}
   }
@@ -810,6 +824,8 @@ if(DESKTOP_FLAG){
             if r.get("state")=="GEMINI_PROXY_READY":
                 r["analysis"]["proxy"]["preview"]=ticket(r["analysis"]["proxy"])
                 for row in r["analysis"]["thumbnails"]:row["preview"]=ticket(row)
+            elif r.get("state")=="FRAME_STILLS_READY":
+                for row in r["stills"]:row["preview"]=ticket(row)
             elif r.get("state")=="SHOT_REGISTRY":
                 for scene in r["scenes"]:
                     for v in scene["versions"]:
@@ -820,7 +836,7 @@ if(DESKTOP_FLAG){
             elif r.get("state")=="POST_REGISTRY":
                 for row in list(r["sources"].values())+r["exports"]:row["preview"]=ticket(row)
             elif r.get("state")=="MEDIA_VERIFIED":r["preview"]=ticket(r["post_source"])
-            elif r.get("state") in ("DRAFT_RENDERED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):r["export"]["preview"]=ticket(r["export"])
+            elif r.get("state") in ("FRAME_PREVIEW_READY","DRAFT_RENDERED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):r["export"]["preview"]=ticket(r["export"])
 
         def do_POST(self):
             if not self.valid_host() or self.path!="/pilot" or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):
@@ -843,7 +859,7 @@ if(DESKTOP_FLAG){
                         from app import muse_direct_connection as direct
                         key="muse-direct-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24]
                         r["queue"]["scheduler"]={"reason":"TOKEN_REQUIRED"} if direct._config is None else scheduler_status.get(key,scheduler_status.get("worker",{"reason":"WAITING_WORKER"}))
-                    if r.get("state") in ("GEMINI_PROXY_READY","SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
+                    if r.get("state") in ("FRAME_STILLS_READY","FRAME_PREVIEW_READY","GEMINI_PROXY_READY","SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
