@@ -48,8 +48,6 @@ def prepare_spec(data):
             raise ValueError("Unknown Master")
         if assets[name]["category"] not in ("style", "voice", "audio"):
             refs.append(name)
-    if s.get("dependencies") or s.get("startFrameReference") or s.get("endFrameReference") or s.get("continuityMode") in ("CONTINUOUS", "EXTEND"):
-        raise ValueError("Pilot supports independent shots only; continuity requires verified prior frames")
     if s.get("dialogue") and not isinstance(s["dialogue"],str):
         raise ValueError("Dialogue must be text")
     return p, s, aspect, refs
@@ -132,7 +130,14 @@ def run_action(data, base):
         raise ValueError("Unsafe project path")
     if action=="shot_list":
         from app import muse_shot_cards
-        return muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])
+        from app import muse_auto_production as auto
+        r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])
+        r["queue"]=auto.queue_view(root,data.get("episode",1))
+        return r
+    if action in ("queue_add","queue_pause","queue_resume"):
+        from app import muse_auto_production as auto, muse_shot_cards
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+        return auto.queue_action(root,p,aspect,data,sys.modules[__name__],rows)
     if action=="shot_create":
         from app import muse_shot_cards, muse_master_live
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
@@ -147,6 +152,19 @@ def run_action(data, base):
         return muse_master_live.process(data,root,project,sys.modules[__name__])
     if action.startswith("post_"):
         from app.muse_studio_post import process
+        from app import muse_auto_production as auto
+        if action=="post_approve":
+            from app.muse_studio_post import state
+            src=state(root)["sources"].get(data.get("id"))
+            if src and src.get("shot") and not auto.current(root,src,auto.latest_sources(root)):
+                raise ValueError("Continuity reference changed; regenerate scene")
+        if action=="post_render" and data.get("episode") is not None:
+            from app import muse_shot_cards
+            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+            expected=[r["versions"][-1]["source"]["id"] for r in rows if r["episode"]==data["episode"] and r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
+            total=sum(r["episode"]==data["episode"] for r in rows)
+            if total==0 or len(expected)!=total or [x.get("id") for x in data.get("clips",[])]!=expected:
+                raise ValueError("Every current approved scene must be present in script order")
         return process(root,aspect,data)
     p,s,aspect,names = prepare_spec(data)
     version=data.get("version",1)
@@ -174,13 +192,35 @@ def run_action(data, base):
     bindings = data.get("references",{})
     if not isinstance(bindings,dict) or set(bindings)!=set(names):
         raise ValueError("Bind all required Master images before execution")
+    from app import muse_auto_production as auto
+    if action in ("prepare","submit"):
+        extra,proof=auto.references(root,p,aspect,data["episode"],data["scene"],data.get("strict") is True)
+        if set(extra)&set(bindings):raise ValueError("Continuity reference collision")
+        bindings={**bindings,**extra}
+        names=[*names,*extra]
+    else:
+        # Status/collect use original immutable receipt in worker, not a new frame.
+        prior=json.loads(binding_path.read_text(encoding="utf-8"))
+        bindings=prior["references"];names=list(bindings)
+        proof=auto.lineage(root,prior["task"])
+    if len(names)>10:raise ValueError("Muse supports at most 10 references")
     paths = [safe_project_path(root,bindings[n]) for n in names]
     from app.media import file_sha256
     task = "shot-" + digest({"project":project,"ep":data["episode"],"scene":data["scene"],"refs":[file_sha256(x) for x in paths]})[:40]
+    if proof:
+        task="shot-"+digest({"base_task":task,"lineage":proof})[:40]
     if version>1:task="shot-"+digest({"base_task":task,"version":version})[:40]
     Center, make_manifest, execute = load_sdk()
-    manifest = make_manifest(TOOL, project, root, task, "video", provider_prompt(s,names), [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
+    prompt=provider_prompt(s,names)
+    if any(n.startswith("CONTINUITY_EP") for n in names):
+        prompt+="\nUse the designated continuity frame as the visual starting-state reference; preserve identity, positions and motion continuity."
+    manifest = make_manifest(TOOL, project, root, task, "video", prompt, [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
     binding={"task":task,"references":bindings}
+    if proof and action in ("prepare","submit"):
+        lineage_path=root/(task+".lineage.json")
+        if lineage_path.exists():
+            if auto.lineage(root,task)!=proof:raise ValueError("Continuity lineage changed")
+        else:save_new(lineage_path,proof)
     if binding_path.exists():
         if binding_path.is_symlink() or getattr(binding_path.lstat(),"st_file_attributes",0)&1024 or json.loads(binding_path.read_text(encoding="utf-8"))!=binding:
             raise ValueError("Shot binding already locked; inspect original task and references")
@@ -239,10 +279,10 @@ def serve(base,desktop=False):
         direct.init_store(base.parent/"CONFIG")
     closing=threading.Event()
     def master_recovery():
-        from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots
+        from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto
         cursor={}
         turn=0
-        # Poll existing receipts only, one checkpoint at a time; never submit.
+        # Recover receipts, then dispatch only explicitly authorized persisted queue items.
         while not closing.wait(5):
             if direct._config is None:continue
             turn+=1
@@ -250,7 +290,7 @@ def serve(base,desktop=False):
                 for root in base.glob("muse-direct-*"):
                     if closing.is_set():return
                     if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
-                    if not (root/masters.JOBS).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
+                    if not (root/masters.JOBS).is_file() and not (root/auto.QUEUE).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
                     if not lock.acquire(blocking=False):break
                     try:
                         if closing.is_set():return
@@ -267,6 +307,19 @@ def serve(base,desktop=False):
                             if n in index:
                                 index[n]=index.pop(n)
                                 masters.save_jobs(root,index)
+                        if (root/auto.QUEUE).is_file() and not closing.is_set():
+                            pool=direct.pool_snapshot()
+                            active=0
+                            for other in base.glob("muse-direct-*"):
+                                if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
+                                active+=len(shots.pending(other))
+                                active+=sum(j.get("state") not in masters.TERMINAL and (other/(j["task"]+".direct.receipt.json")).exists() for j in masters.jobs(other).values())
+                            if pool.get("state")=="OBSERVED" and pool.get("accounts"):
+                                free=sum(a.get("busy") is False and str(a.get("state","")).upper() in ("READY","IDLE","AVAILABLE","ACTIVE") and not a.get("cooldown_remaining_sec") for a in pool["accounts"])
+                                capacity=min(free,max(0,15-active))
+                            else:
+                                capacity=max(0,1-active)
+                            auto.dispatch(root,base,sys.modules[__name__],capacity)
                     except Exception:pass
                     finally:lock.release()
             except Exception:pass
