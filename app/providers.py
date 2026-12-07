@@ -78,12 +78,12 @@ class GeminiClient:
             raise ProviderError(f'Gemini không trả kết quả hợp lệ: {type(ex).__name__}') from ex
 
 
-def _local_base(value):
+def _local_base(value, allow_vm=False):
     url = str(value or MUSE2API_DEFAULT).strip().rstrip('/')
     if url.endswith('/v1'):
         url = url[:-3]
     p = urlparse(url)
-    if (p.scheme != 'http' or p.hostname not in ('127.0.0.1', 'localhost')
+    if (p.scheme != 'http' or not (p.hostname in ('127.0.0.1', 'localhost') or (allow_vm and p.hostname == '192.168.231.2' and p.port == 19610))
             or not p.port or p.username or p.password or p.path not in ('', '/')
             or p.query or p.fragment):
         raise ProviderError('Muse2API chỉ chấp nhận địa chỉ HTTP loopback, ví dụ http://127.0.0.1:18610')
@@ -157,10 +157,11 @@ def _normalize_job(raw, kind):
 
 class MuseClient:
     """Client for self-hosted czg86389-hub/muse2api v1.6.12, not other gateways."""
-    def __init__(self, token, base_url=MUSE2API_DEFAULT, timeout=40, admin_key=''):
+    def __init__(self, token, base_url=MUSE2API_DEFAULT, timeout=40, admin_key='', *, allow_vm=False):
         if not token:
             raise ProviderError('Chưa nhập Muse2API client API key')
-        self.base = _local_base(base_url)
+        self.base = _local_base(base_url, allow_vm=allow_vm)
+        self.allow_vm = allow_vm
         self.timeout = timeout
         self.admin_key = (admin_key or token).strip()
         self.session = requests.Session()
@@ -183,7 +184,7 @@ class MuseClient:
             raise ProviderError('Không kết nối được Muse2API cục bộ: ' + str(ex)) from ex
 
     def fork(self):
-        return MuseClient(self.session.headers["Authorization"].removeprefix("Bearer "),self.base,self.timeout,self.admin_key)
+        return MuseClient(self.session.headers["Authorization"].removeprefix("Bearer "),self.base,self.timeout,self.admin_key,allow_vm=self.allow_vm)
 
     def health(self):
         # Fork publishes /v1/models, not /healthz or /readyz.
@@ -292,7 +293,15 @@ class MuseClient:
         url = urljoin(self.base + '/', asset_url)
         p = urlparse(url)
         bp = urlparse(self.base)
-        if (p.scheme != 'http' or p.hostname not in ('localhost', '127.0.0.1')
+        # VM may advertise its loopback URL. Rebase only its media path onto
+        # the explicitly authorized private LAN origin, never follow a redirect.
+        if (self.allow_vm and bp.hostname == '192.168.231.2' and
+                p.scheme == 'http' and p.hostname in ('localhost','127.0.0.1') and
+                p.port == 19610 and not p.username and not p.password and not p.fragment):
+            url = self.base + p.path + ('?' + p.query if p.query else '')
+            p = urlparse(url)
+        if (p.scheme != 'http' or (p.hostname != bp.hostname and not
+                (p.hostname in ('localhost','127.0.0.1') and bp.hostname in ('localhost','127.0.0.1')))
                 or p.port != bp.port or not p.path.startswith('/v1/media/')
                 or p.username or p.password or p.fragment):
             raise ProviderError('Không tải từ URL khác gateway cục bộ /v1/media/ (chặn SSRF)')
