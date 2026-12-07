@@ -170,7 +170,7 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     if dest.exists():raise ValueError("Unverified existing media; do not overwrite")
     try:
         client.download(asset["assetId"],dest,expected_kind=kind)
-        subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(dest),"-map","0:v:0","-f","null","-"],capture_output=True,check=True,timeout=360)
+        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(dest),"-map","0:v:0","-f","null","-"],capture_output=True,check=True,timeout=360)
     except Exception:raise ValueError("Muse media download/decode not verified") from None
     row={"kind":kind,"decoded":True,"relative_path":dest.name,"sha256":media.file_sha256(dest)}
     save_new(evidence,row)
