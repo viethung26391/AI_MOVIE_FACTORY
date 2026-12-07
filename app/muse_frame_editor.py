@@ -64,15 +64,28 @@ def hud_filter(row,w,h,f):
         f"drawtext={common}:y=50:fontsize=23:fontcolor=0x80ffba:text='LOCAL  F{l}',"
         f"drawtext={common}:y=72:fontsize=10:text='G {gt}  L {lt}'")
 
-def waveform_raw(source,path,frames):
-    """Real PCM peak envelope, 60 frame bins around the current frame.
-    Each output row is a raster, never synthetic audio observations.
-    """
+def audio_peaks(source,frames):
     p=media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-i",str(source),"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","-"],capture_output=True,check=True,timeout=3600)
     a=array.array("h");a.frombytes(p.stdout)
     import sys
     if sys.byteorder!="little":a.byteswap()
-    peaks=[max((abs(x) for x in a[i*SAMPLES:(i+1)*SAMPLES]),default=0) for i in range(frames)]
+    return [max((abs(x) for x in a[i*SAMPLES:(i+1)*SAMPLES]),default=0) for i in range(frames)]
+
+def timeline_waveform(root,aspect,inv):
+    out={}
+    for r in inv["scenes"]:
+        if r["has_audio"]:
+            src,sha,_=post.verify(root,r["path"],aspect,r["source_id"])
+            out[r["source_id"]]=[round(v*1000/32768) for v in audio_peaks(src,r["frames"])]
+            if media.file_sha256(src)!=sha:raise ValueError("Source changed during waveform extraction")
+        else:out[r["source_id"]]=[0]*r["frames"]
+    return out
+
+def waveform_raw(source,path,frames):
+    """Real PCM peak envelope, 60 frame bins around the current frame.
+    Each output row is a raster, never synthetic audio observations.
+    """
+    peaks=audio_peaks(source,frames)
     width,height=180,32
     with path.open("xb") as out:
         for n in range(frames):
@@ -251,7 +264,8 @@ def render_segments(root,aspect,validated,dest,preview=False):
         if any(media.file_sha256(p)!=sha for sha,(p,_) in sources.items()):raise ValueError("Source changed during render")
         if legacy._count_frames(dest)!=validated["total_frames"]:raise ValueError("Final frame count mismatch")
         info=media.probe_media(dest)
-        if (info["width"],info["height"])!=(w,h) or abs(info["duration_seconds"]-validated["total_frames"]/30)>.08:raise ValueError("Output timing mismatch")
+        from fractions import Fraction
+        if (info["width"],info["height"])!=(w,h) or Fraction(info["fps"])!=30 or abs(info["duration_seconds"]-validated["total_frames"]/30)>.08:raise ValueError("Output timing mismatch")
         return info
 
 def output(root,aspect,data,validated,preview=False):
