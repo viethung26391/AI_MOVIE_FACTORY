@@ -213,12 +213,12 @@ def validate(root,aspect,data):
     if len(segments)>400:raise ValueError("Too many retained segments")
     return {"state":"FRAME_PLAN_READY","analysis_id":inv["analysis_id"],"inventory":inv,"plan":plan,"edits":edits,"segments":segments,"removed":removed,"blocked":blocked,"total_frames":total,"duration_ms":round(total*1000/30),"qa_alerts":plan["qa_alerts"]}
 
-def _audio_filter(a,b,fade):
+def _audio_filter(a,b,fade_in,fade_out):
     samples=(b-a)*SAMPLES
     s=f"aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=start_sample={a*SAMPLES}:end_sample={b*SAMPLES},asetpts=PTS-STARTPTS"
-    if fade:
-        n=min(1440,samples//2)
-        if n:s+=f",afade=t=in:ss=0:ns={n},afade=t=out:ss={samples-n}:ns={n}"
+    n=min(1440,samples//2)
+    if n and fade_in:s+=f",afade=t=in:ss=0:ns={n}"
+    if n and fade_out:s+=f",afade=t=out:ss={samples-n}:ns={n}"
     return s
 
 def render_segments(root,aspect,validated,dest,preview=False):
@@ -240,8 +240,8 @@ def render_segments(root,aspect,validated,dest,preview=False):
             if not info["has_audio"]:args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
             vf=normalization(r["frames"])+f",trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS,scale={w}:{h},setsar=1"
             # Fade only actual edited boundaries, not natural full-scene joins.
-            af=_audio_filter(a,b,a>0 or b<r["frames"])
-            legacy._ff([*args,"-map","0:v:0","-map","0:a:0" if info["has_audio"] else "1:a:0","-vf",vf,"-af",af,"-t",f"{(b-a)/30:.9f}","-c:v","libx264","-preset","veryfast","-crf","24" if preview else "18","-pix_fmt","yuv420p","-threads","2","-c:a","pcm_s16le","-ar","48000","-ac","2",part])
+            af=_audio_filter(a,b,a>0,b<r["frames"])
+            legacy._ff([*args,"-map","0:v:0","-map","0:a:0" if info["has_audio"] else "1:a:0","-vf",vf,"-af",af,"-t",f"{(b-a)/30:.9f}","-c:v","libx264","-preset","veryfast","-crf","0","-pix_fmt","yuv420p","-threads","2","-c:a","pcm_s16le","-ar","48000","-ac","2",part])
             if legacy._count_frames(part)!=b-a:raise ValueError("Segment frame count mismatch")
             parts.append((part,b-a))
         listing=work/"concat.txt";listing.write_text("".join(f"file '{p.name}'\nduration {n/30:.9f}\n" for p,n in parts),encoding="ascii")
@@ -289,6 +289,34 @@ def output(root,aspect,data,validated,preview=False):
     if preview:return {"state":"FRAME_PREVIEW_READY","root":str(root),"export":receipt}
     d=post.state(root);d["exports"].append(receipt);post.save(root,d)
     return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
+
+def preview_variant(validated,mode,index=None):
+    if mode=="after":return validated
+    inv=validated["inventory"];rows={r["scene"]:r for r in inv["scenes"]}
+    if mode=="before":
+        segments=[stamp(r,0,r["frames"]) for r in inv["scenes"]]
+    elif mode=="discard":
+        if type(index) is not int or not 0<=index<len(validated["edits"]):raise ValueError("Invalid discard selection")
+        e=validated["edits"][index];r=rows[validated["plan"]["discard_segments"][index]["scene"]]
+        segments=[stamp(r,e["start_frame"],e["end_frame_exclusive"])]
+    else:raise ValueError("Invalid preview mode")
+    total=sum(s["end_frame_exclusive"]-s["start_frame"] for s in segments)
+    return {**validated,"segments":segments,"total_frames":total,"blocked":[]}
+
+def stills(root,aspect,validated,index):
+    if type(index) is not int or not 0<=index<len(validated["edits"]):raise ValueError("Invalid cut selection")
+    e=validated["edits"][index];cut=validated["plan"]["discard_segments"][index]
+    r=next(r for r in validated["inventory"]["scenes"] if r["scene"]==cut["scene"])
+    src,sha,_=post.verify(root,r["path"],aspect,r["source_id"])
+    folder=root/("FRAME_STILLS_"+uuid.uuid4().hex);folder.mkdir()
+    out=[]
+    for label,n in (("LAST_KEEP_BEFORE",e["start_frame"]-1),("FIRST_DISCARD",e["start_frame"]),("LAST_DISCARD",e["end_frame_exclusive"]-1),("FIRST_KEEP_AFTER",e["end_frame_exclusive"])):
+        if not 0<=n<r["frames"]:continue
+        p=folder/(label+".png")
+        legacy._ff(["-i",src,"-vf",normalization(r["frames"])+f",select='eq(n,{n})',scale=360:-2","-frames:v","1",p])
+        out.append({**legacy.artifact(root,p),"label":label,"frame":n,"global_frame":r["global_start_frame"]+n})
+    if media.file_sha256(src)!=sha:raise ValueError("Source changed while extracting frames")
+    return {"state":"FRAME_STILLS_READY","stills":out}
 
 def save_qa(root,episode,result):
     path=root/"FRAME_QA.json";d=load_qa(root)
