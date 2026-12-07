@@ -1,5 +1,5 @@
 """Smart Cut contract and real local FFmpeg proxy acceptance; no Muse or Gemini calls."""
-import json, tempfile, unittest
+import json, tempfile, unittest, hashlib
 from pathlib import Path
 from unittest.mock import patch
 from app import muse_smart_cut as sc
@@ -14,8 +14,8 @@ class SmartCutTests(unittest.TestCase):
             {"scene":1,"source_id":"a","keep":[{"start_ms":0,"end_ms":500},{"start_ms":1000,"end_ms":1500}],"notes":"Remove middle pause"},
             {"scene":2,"source_id":"b","keep":[{"start_ms":0,"end_ms":1500}],"notes":"Keep"}]}
     def validate(self,plan):
-        with patch.object(sc,"request_inventory",return_value=self.inventory()):
-            return sc.validate(None,"16:9",{"plan":plan})
+        with tempfile.TemporaryDirectory() as td, patch.object(sc,"request_inventory",return_value=self.inventory()):
+            return sc.validate(Path(td).resolve(),"16:9",{"plan":plan,"episode":1})
     def test_internal_cut(self):
         r=self.validate(self.plan())
         self.assertEqual(r["duration_ms"],2500)
@@ -33,6 +33,36 @@ class SmartCutTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.validate(p)
         p=self.plan();p["scenes"].pop()
         with self.assertRaises(ValueError):self.validate(p)
+    def test_saved_package_survives_changed_target(self):
+        def inventory(target):
+            inv=self.inventory()
+            inv.update(episode=1,aspect="16:9",target_ms=target or None)
+            inv.pop("analysis_id")
+            inv["analysis_id"]=hashlib.sha256(json.dumps(inv,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            return inv
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            folder=root/"GEMINI_ANALYSIS_fixture";folder.mkdir()
+            original=inventory(2500)
+            (folder/"GEMINI_ANALYSIS_REQUEST.json").write_text(json.dumps(original),encoding="utf-8")
+            plan=self.plan();plan["analysis_id"]=original["analysis_id"]
+            def current(root,aspect,data):return inventory(data["target_ms"])
+            with patch.object(sc,"request_inventory",side_effect=current):
+                out=sc.validate(root,"16:9",{"episode":1,"plan":plan,"target_ms":2000})
+                self.assertEqual(out["duration_ms"],2500)
+                plan["analysis_id"]="COPY_FROM_REQUEST"
+                with self.assertRaisesRegex(ValueError,"Matching source package ID"):
+                    sc.validate(root,"16:9",{"episode":1,"plan":plan,"target_ms":2000})
+            plan["analysis_id"]=original["analysis_id"]
+            def changed(root,aspect,data):
+                inv=current(root,aspect,data)
+                inv["scenes"][0]["source_id"]="different"
+                inv.pop("analysis_id")
+                inv["analysis_id"]=hashlib.sha256(json.dumps(inv,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+                return inv
+            with patch.object(sc,"request_inventory",side_effect=changed):
+                with self.assertRaisesRegex(ValueError,"Analysis ID mismatch"):
+                    sc.validate(root,"16:9",{"episode":1,"plan":plan,"target_ms":2000})
     def test_real_proxy_with_audio_and_silent_scene(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td).resolve();inv=self.inventory()
