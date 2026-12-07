@@ -149,3 +149,13 @@ def validate(root,aspect,data):
     if p.get("schema")!=SCHEMA:raise ValueError("Gói cũ V1/V2. Hãy tạo gói phim tổng V3 và gửi Gemini lại.")
     x=resolve(root,aspect,data,p.get("analysis_id"))
     return parse(x,p,data.get("edits"))
+
+def check_preview(root,data,v):
+    if v["warnings"] and data.get("short_ack") is not True:raise ValueError("Xác nhận các đoạn giữ dưới 9 frame trước khi xuất")
+    path=data.get("preview_path")
+    if not isinstance(path,str):raise ValueError("Hãy xem thử bản sau cắt trước khi xuất phim")
+    p=post.inside(root,path,{".mp4"})
+    if not p.parent.name.startswith("FRAME_PREVIEW_") or p.name!="preview_360p.mp4":raise ValueError("Bản xem thử không hợp lệ")
+    receipt=post.inside(root,p.parent.name+"/FRAME_EDIT_PLAN.json",{".json"})
+    x=json.loads(receipt.read_text(encoding="utf-8"))
+    if x.get("preview_mode")!="after" or x.get("plan")!=v["wire_plan"] or x.get("edits")!=v["edits"] or x.get("segments")!=v["segments"] or x.get("video_sha256")!=media.file_sha256(p):raise ValueError("Điểm cắt đã thay đổi. Tạo lại bản xem thử sau cắt.")
