@@ -1,0 +1,26 @@
+// No third-party dependencies. Run from repository root: node tests/test_muse_sequence_duration.cjs
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const html = fs.readFileSync('web/muse_movie_factory.html','utf8');
+const from = html.indexOf('function planMuseSequences(');
+const to = html.indexOf('function buildIntakePlan(',from);
+assert(from>=0 && to>from);
+const fn = vm.runInNewContext(html.slice(from,to)+'\nplanMuseSequences');
+const make = () => ({episodes:[{episodeNumber:1,title:'A',targetDurationSeconds:90,scenes:Array.from({length:9},(_,i)=>({sceneNumber:i+1,durationSeconds:10,sceneGroupId:'A'}))}]});
+const durations = (mode,cap,p=make()) => fn(p,mode,cap).episodes[0].groups.map(g=>g.durationSeconds).join(',');
+assert.equal(durations('auto'),'60,30');
+assert.equal(durations('60'),'60,30');
+assert.equal(durations('30'),'30,30,30');
+assert.equal(durations('10'),'10,10,10,10,10,10,10,10,10');
+assert.equal(durations('custom',45),'40,40,10');
+let p=make();p.episodes[0].scenes[2].continuityMode='LOCATION_JUMP';assert.equal(durations('60',60,p),'20,60,10');
+p=make();p.episodes[0].scenes.slice(3).forEach(s=>s.sceneGroupId='B');assert.equal(durations('auto',60,p),'30,60');
+p=make();p.episodes[0].scenes[0].dialogue=Array(40).fill('word').join(' ');assert.equal(fn(p).episodes[0].warnings[0].kind,'DIALOGUE_TIMING_REVIEW');
+p=make();p.episodes[0].targetDurationSeconds=100;assert.equal(fn(p).episodes[0].warnings[0].deltaSeconds,-10);
+assert.equal(fn(make()).dispatchEnabled,false);
+assert.equal(fn(make()).episodes[0].groups[0].shots[5].endSeconds,60);
+p=make();delete p.episodes[0].scenes[0].sceneGroupId;assert.equal(fn(p).episodes[0].groups[0].requiresEditorialReview,true);
+for(const [m,c] of [['custom',9],['custom',61],['bad',30]])assert.throws(()=>fn(make(),m,c));
+p=make();p.episodes[0].scenes[0].durationSeconds=11;assert.throws(()=>fn(p));
+console.log('MUSE_SEQUENCE_DURATION: 16 checks PASS');
