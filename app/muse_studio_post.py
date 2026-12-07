@@ -54,7 +54,7 @@ def register(root,rel,aspect,origin="LOCAL_IMPORT",expected_hash=None,task=None)
     old=d["sources"].get(h)
     if old and old["path"]!=p.relative_to(root).as_posix():
         raise ValueError("Identical bytes already registered")
-    row={"id":h,"path":p.relative_to(root).as_posix(),"duration":info["duration_seconds"],"audio":info["has_audio"],"origin":origin,"task":task,"approved":bool(old and old["approved"])}
+    row={"id":h,"path":p.relative_to(root).as_posix(),"duration":info["duration_seconds"],"audio":info["has_audio"],"origin":old["origin"] if old and old["origin"]=="CENTER_MUSE_VERIFIED" else origin,"task":old["task"] if old and old["origin"]=="CENTER_MUSE_VERIFIED" else task,"approved":bool(old and old["approved"])}
     d["sources"][h]=row;save(root,d)
     return {"state":"TECHNICAL_PASS_REVIEW_REQUIRED" if not row["approved"] else "LOCAL_APPROVED","source":row}
 
@@ -73,11 +73,13 @@ def process(root,aspect,data):
         return {"state":"LOCAL_APPROVED" if row["approved"] else "REVIEW_REQUIRED","source":row}
     if action!="post_render":raise ValueError("Unknown post action")
     from . import postproduction as pp
-    clips=[];hashes={};ids=set()
+    if not isinstance(data.get("clips"),list) or not 1<=len(data["clips"])<=400 or not isinstance(data.get("tracks",[]),list) or len(data.get("tracks",[]))>12:
+        raise ValueError("Invalid number of timeline clips or tracks")
+    clips=[];hashes={};ids=set();ordered_ids=[]
     for item in data["clips"]:
         row=d["sources"][item["id"]]
         if not row["approved"] or row["id"] in ids:raise ValueError("Every source must be approved and unique")
-        ids.add(row["id"])
+        ids.add(row["id"]);ordered_ids.append(row["id"])
         p,h,info=verify(root,row["path"],aspect,row["id"])
         a,b=float(item["in"]),float(item["out"])
         if not math.isfinite(a+b) or not 0<=a<b<=info["duration_seconds"]+.001:raise ValueError("Invalid trim interval")
@@ -110,6 +112,6 @@ def process(root,aspect,data):
     if aspect=="9:16":w,h=h,w
     if (info["width"],info["height"])!=(w,h):raise ValueError("Output resolution mismatch")
     subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(path),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
-    receipt={"path":path.relative_to(root).as_posix(),"sha256":media.file_sha256(path),"resolution":target,"duration":info["duration_seconds"],"sources":list(ids),"upscale":"LANCZOS_NOT_AI" if target!="720p" else "NONE","status":"DRAFT_FINAL_REVIEW_REQUIRED"}
+    receipt={"path":path.relative_to(root).as_posix(),"sha256":media.file_sha256(path),"resolution":target,"duration":info["duration_seconds"],"sources":ordered_ids,"upscale":"LANCZOS_NOT_AI" if target!="720p" else "NONE","status":"DRAFT_FINAL_REVIEW_REQUIRED"}
     d["exports"].append(receipt);save(root,d)
     return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
