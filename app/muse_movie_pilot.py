@@ -202,28 +202,39 @@ def serve(base,desktop=False):
     tickets={}
     page=HTML.read_text(encoding="utf-8")
     panel=r"""<script>
-let pilotRefs={},pilotVersion=1;
-const pilot=async(action,approve=false)=>{
-  const shot=current(),e=project.episodes[ep],data={action,project,aspect,episode:e.episodeNumber,scene:shot.sceneNumber,version:pilotVersion,references:pilotRefs,approve,referenceTrial:approve&&Object.keys(pilotRefs).length>0};
-  const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
-  const x=await response.json();if(!response.ok)throw Error(x.error);return x;
-};
-const b=document.createElement('button');b.textContent='Muse LIVE · 1 shot';b.className='primary';document.querySelector('.top').insertBefore(b,$('saveBtn'));
-b.onclick=async()=>{try{
-  pilotVersion=Number(prompt('Phiên bản cảnh: 1 = bản đầu, 2 trở lên = làm lại sau khi từ chối bản trước','1')||1);pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png" value="'+esc(x.references?.[n]||'')+'">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Muse2API</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
-  const boundProject=project,boundEp=ep,boundSh=sh,boundAspect=aspect;
-  for(const [id,action] of [['pilotHealth','preflight'],['pilotPrepare','prepare'],['pilotSubmit','submit'],['pilotStatus','status'],['pilotCollect','collect']]){
-    $(id).onclick=async()=>{if(project!==boundProject||ep!==boundEp||sh!==boundSh||aspect!==boundAspect){toast('Shot đã thay đổi, mở lại LIVE.');return}
-    if(action==='submit'&&!confirm('Gửi đúng một shot qua Muse2API? Nếu có ảnh reference, đây là thử nghiệm khả năng video reference của gateway. Có thể phát sinh lượt Muse.'))return;
-    pilotRefs=Object.fromEntries([...document.querySelectorAll('.pilot-ref')].map(el=>[x.masters[Number(el.dataset.i)],el.value.trim()]));
-    for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=true;
-    $('pilotResult').textContent='Đang gọi Muse2API...';
-    try{const result=await pilot(action,action==='submit');$('pilotResult').textContent=JSON.stringify(result,null,2);if(result.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=result.preview;$('pilotResult').after(v)}}
-    catch(e){$('pilotResult').textContent=e.message+' — Không tự gửi lại.'}
-    finally{for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=false}
-  }}
-}catch(e){toast(e.message)}};
 
+window.museShotLive=async(host)=>{
+ if(!host)return;
+ const boundProject=project,boundAspect=aspect,boundEpisode=ep,boundShot=sh;
+ const shot=project.episodes[ep].scenes[sh],episode=project.episodes[ep].episodeNumber;
+ const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode&&sh===boundShot;
+ const q=id=>host.querySelector('#'+id);
+ let version=1,refs={},busy=false;
+ host.innerHTML='<h3>EP '+episode+' · S'+shot.sceneNumber+' · '+esc(shot.title)+'</h3><label class="label">Prompt video</label><div class="studio-code">'+esc(shot.videoPrompt)+'</div><label class="label">Lời thoại</label><div class="studio-code">'+esc(shot.dialogue||'—')+'</div><label class="label">Phiên bản cảnh (2+ sau khi từ chối bản trước)</label><input id="shotVersion" class="field" type="number" min="1" max="99" value="1"><div id="shotRefs"></div><div class="studio-tools"><button id="shotPrepare">Chuẩn bị</button><button id="shotSubmit" class="primary">Tạo video</button><button id="shotStatus">Trạng thái</button><button id="shotCollect">Nhận video 720p</button></div><p class="muted">Chỉ gửi shot độc lập đã xác minh hợp đồng. Không tự gửi lại tác vụ lỗi.</p><pre id="shotResult" class="studio-code"></pre><div id="shotPreview"></div>';
+ async function call(action,extra={}){
+  if(!alive())throw Error('Cảnh đã đổi');
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,scene:shot.sceneNumber,version,references:refs,...extra})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+ }
+ async function run(fn){if(busy)return;busy=true;const btns=[...host.querySelectorAll('button,input')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);q('shotResult').textContent='Đang xử lý…';try{await fn()}catch(e){if(alive())q('shotResult').textContent=e.message+' · Không tự gửi lại.'}finally{busy=false;btns.forEach(b=>b.disabled=false)}}
+ async function bind(){
+  refs={};q('shotRefs').innerHTML='';q('shotPreview').innerHTML='';
+  version=Number(q('shotVersion').value);
+  const x=await call('project');if(!alive())return;
+  refs=x.references||{};
+  q('shotRefs').innerHTML='<p class="muted">Ảnh Master đã khóa tự điền. Kiểm tra đầy đủ trước khi tạo.</p>'+x.masters.map(n=>'<label class="label">'+esc(n)+'</label><input class="field" data-shot-ref="'+esc(n)+'" value="'+esc(refs[n]||'')+'" placeholder="Đường dẫn ảnh trong dự án">').join('');
+  q('shotResult').textContent=x.task?'Checkpoint: '+x.task:'Chưa gửi cảnh này.';
+ }
+ q('shotVersion').onchange=()=>run(bind);
+ for(const [id,action] of [['shotPrepare','prepare'],['shotSubmit','submit'],['shotStatus','status'],['shotCollect','collect']]){
+  q(id).onclick=()=>run(async()=>{if(Number(q('shotVersion').value)!==version)throw Error('Chọn lại phiên bản cảnh');refs=Object.fromEntries([...host.querySelectorAll('[data-shot-ref]')].map(el=>[el.dataset.shotRef,el.value.trim()]));
+   if(action==='submit'&&!confirm('Tạo đúng một video Muse? Có thể phát sinh lượt. Video reference chưa LIVE PASS.'))return;
+   const x=await call(action,{approve:action==='submit',referenceTrial:action==='submit'&&Object.keys(refs).length>0});if(!alive())return;
+   q('shotResult').textContent=JSON.stringify(x,null,2);if(x.preview)q('shotPreview').innerHTML='<video class="post-media-preview" controls src="'+esc(x.preview)+'"></video><p>Video đã đăng ký vào bước 04 · Duyệt cảnh.</p>';
+  });
+ }
+ await run(bind);
+};
 
 const healthBtn=document.createElement('button');healthBtn.className='muse-connection';healthBtn.textContent='MUSE2API · Kiểm tra';healthBtn.title='Kiểm tra Muse2API local, không phát sinh credit';document.querySelector('.top').insertBefore(healthBtn,$('saveBtn'));
 async function checkConnection(){
@@ -348,7 +359,7 @@ window.museConnectionSettings=()=>{
  $('directClear').onclick=async()=>{if(busy)return;busy=true;try{result.textContent=JSON.stringify(await call('connection_clear'),null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
  call('preflight').then(r=>{if($('directResult')!==result)return;const m=r.muse||{};if(m.base)$('directBase').value=m.base;result.textContent=JSON.stringify(m,null,2)}).catch(e=>{result.textContent=e.message});
 };
-const directSettingsBtn=document.createElement('button');directSettingsBtn.textContent='Token Muse2API';directSettingsBtn.onclick=window.museConnectionSettings;document.querySelector('.top').insertBefore(directSettingsBtn,$('saveBtn'));
+
 if(DESKTOP_FLAG){
  const exitBtn=document.createElement('button');exitBtn.textContent='Thoát Studio';exitBtn.title='Dừng backend local, không dừng Muse VM';document.querySelector('.top').append(exitBtn);
  exitBtn.onclick=async()=>{if(!confirm('Thoát Studio? Các tác vụ Muse đã gửi vẫn chạy trên VM. Lưu bản nháp trước khi thoát.'))return;
