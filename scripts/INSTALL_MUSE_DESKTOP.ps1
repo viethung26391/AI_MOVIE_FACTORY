@@ -194,7 +194,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.8') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate') -and $Page.Content.Contains('Ghép phim gốc') -and $Page.Content.Contains('post_frame_preview') -and $Page.Content.Contains('frameWorkspace') -and $Page.Content.Contains('GLOBAL FRAME EDITOR')) {
+        if ($Page.Content.Contains('DESKTOP V2.8') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate') -and $Page.Content.Contains('global_v3') -and $Page.Content.Contains('post_frame_preview') -and $Page.Content.Contains('frameWorkspace') -and $Page.Content.Contains('GLOBAL FRAME EDITOR')) {
             $Live = $true
             break
         }
