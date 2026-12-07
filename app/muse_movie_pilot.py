@@ -388,7 +388,7 @@ window.museMasterAction=async(asset,action)=>{
  if(!['master_submit','master_regenerate','master_approve'].includes(action))return;
  masterBusy=true;
  try{
-  if(action==='master_regenerate'&&!confirm('Tạo ảnh phiên bản mới? Ảnh cũ giữ nguyên; có thể phát sinh lượt Muse.'))return;
+  // Tạo lại is an explicit generation request; the backend preserves prior files and enforces terminal state.
   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,approve:action!=='master_approve',review:action==='master_approve'})});
   const x=await res.json();if(!res.ok)throw Error(x.error);
   if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:asset.name,row:x.master,job:x.job}}));
