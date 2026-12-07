@@ -125,15 +125,51 @@ def export(root,aspect,data):
     inv["proxy"]={**artifact(root,combined),"main_width":w,"main_height":h,"canvas_width":w,"canvas_height":h+h//2+40,"thumbnail_layout":"two_samples_per_global_second","sample_interval_ms":500,"frame_index_base":0}
     inv["thumbnails"]=[{**artifact(root,p),"first_sample_ms":i*6000,"sample_count":min(12,samples-i*12)} for i,p in enumerate(thumbs)]
     request=folder/"GEMINI_ANALYSIS_REQUEST.json";request.write_text(json.dumps(inv,indent=2,ensure_ascii=False),encoding="utf-8")
-    prompt=folder/"GEMINI_PROMPT.txt";prompt.write_text(PROMPT,encoding="utf-8")
+    prompt_text=PROMPT.replace('"analysis_id":"COPY_FROM_REQUEST"','"analysis_id":"'+inv["analysis_id"]+'"')
+    prompt=folder/"GEMINI_PROMPT.txt";prompt.write_text(prompt_text,encoding="utf-8")
     for p in segments:p.unlink()
     listing.unlink()
     proxy.unlink()
-    return {"state":"GEMINI_PROXY_READY","analysis":inv,"request":artifact(root,request),"prompt":artifact(root,prompt),"prompt_text":PROMPT,"root":str(root)}
+    return {"state":"GEMINI_PROXY_READY","analysis":inv,"request":artifact(root,request),"prompt":artifact(root,prompt),"prompt_text":prompt_text,"root":str(root)}
+
+def resolve_inventory(root,aspect,data,analysis_id):
+    """Use the exact saved analysis contract, not an editable target preference."""
+    inv=request_inventory(root,aspect,{**data,"target_ms":0})
+    if inv["analysis_id"]==analysis_id:return inv
+    # A previously exported request is trusted only after recomputing its
+    # identity from current, approved, hash-verified source media.
+    candidates=[]
+    for folder in root.glob("GEMINI_ANALYSIS_*"):
+        if not folder.is_dir() or folder.is_symlink() or folder.resolve()!=folder or getattr(folder.lstat(),"st_file_attributes",0)&1024:continue
+        try:
+            path=post.inside(root,folder.name+"/GEMINI_ANALYSIS_REQUEST.json",{".json"})
+            if path.stat().st_size>4*1024*1024:continue
+            saved=json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(saved,dict) or saved.get("schema")!=SCHEMA or saved.get("episode")!=data["episode"] or saved.get("aspect")!=aspect:continue
+            target=saved.get("target_ms") or 0
+            if type(target) is not int or target<0 or target>inv["total_ms"]:continue
+            candidate={**inv,"target_ms":target or None}
+            candidate.pop("analysis_id",None)
+            candidate["analysis_id"]=hashlib.sha256(json.dumps(candidate,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            if any(saved.get(k)!=v for k,v in candidate.items()):continue
+            candidates.append(candidate["analysis_id"])
+            if candidate["analysis_id"]==analysis_id:return candidate
+        except (OSError,ValueError,KeyError,TypeError):continue
+    # Preserve compatibility with requests generated using the current target.
+    target=data.get("target_ms",0)
+    if target:
+        current=request_inventory(root,aspect,data)
+        if current["analysis_id"]==analysis_id:return current
+    expected=", ".join(dict.fromkeys(candidates)) if candidates else inv["analysis_id"]
+    raise ValueError("Analysis ID mismatch. Gemini returned: "+str(analysis_id)[:80]+". Matching source package ID(s): "+expected[:600]+". Copy exact ID from original request; no need to re-export if sources match.")
 
 def validate(root,aspect,data):
-    inv=request_inventory(root,aspect,data);plan=data.get("plan")
-    if not isinstance(plan,dict) or set(plan)!={"schema","analysis_id","scenes"} or plan["schema"]!=SCHEMA or plan["analysis_id"]!=inv["analysis_id"]:raise ValueError("Analysis ID mismatch; export a fresh analysis package")
+    plan=data.get("plan")
+    if not isinstance(plan,dict):raise ValueError("Gemini must return one JSON object")
+    if set(plan)!={"schema","analysis_id","scenes"}:raise ValueError("JSON fields must be exactly schema, analysis_id, scenes")
+    if plan["schema"]!=SCHEMA:raise ValueError("Invalid Smart Cut schema; expected "+SCHEMA)
+    if not isinstance(plan["analysis_id"],str):raise ValueError("analysis_id must be copied from request")
+    inv=resolve_inventory(root,aspect,data,plan["analysis_id"])
     rows=plan["scenes"]
     if not isinstance(rows,list) or len(rows)!=len(inv["scenes"]):raise ValueError("Every scene required")
     clips=[];notes=[]
