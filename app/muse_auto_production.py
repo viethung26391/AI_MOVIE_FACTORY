@@ -46,9 +46,16 @@ def graph(p):
             for field in ("startFrameReference","endFrameReference"):
                 ref=s.get(field)
                 if not ref or str(ref).upper() in ("NONE","NULL"):continue
-                # End-frame target control is not documented by this Muse client.
-                if field=="endFrameReference":raise ValueError("Explicit end-frame target not supported by Muse client")
-                dep,which=frame_ref(p,ep,ref)
+                # A self LAST_FRAME label declares an output checkpoint, not a target image.
+                if field=="endFrameReference":
+                    dep,which=frame_ref(p,ep,ref)
+                    if dep==k and which=="last":continue
+                    raise ValueError("Explicit end-frame target not supported by Muse client")
+                if str(ref).upper() in ("PREVIOUS_SCENE_LAST_FRAME","PREVIOUS_SCENE_END_FRAME","PREVIOUS_LAST_FRAME","PREVIOUS_END_FRAME"):
+                    earlier=[x for x in scene_map(p) if x[0]==ep and x[1]<sc]
+                    if not earlier:raise ValueError("Previous frame has no predecessor")
+                    dep,which=max(earlier),"last"
+                else:dep,which=frame_ref(p,ep,ref)
                 frames.append((dep,which))
                 if dep not in links:links.append(dep)
             if mode=="CONTINUOUS" and not frames:
