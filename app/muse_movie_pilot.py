@@ -602,7 +602,7 @@ window.musePostWorkspace=async(host,step)=>{
     const label=document.createElement('p');label.textContent='Gói phân tích · '+(x.analysis.total_ms/1000).toFixed(2)+'s · '+x.analysis.thumbnails.length+' bảng ảnh';f.append(label);
     appendDownload(f,'Tải video 360p',x.analysis.proxy);
     x.analysis.thumbnails.forEach((row,i)=>appendDownload(f,'Thumbnail '+(i+1),row));
-    for(const [title,fn] of [['Tải JSON yêu cầu',()=>saveText('GEMINI_ANALYSIS_REQUEST.json',JSON.stringify(x.analysis,null,2),'application/json')],['Tải prompt',()=>saveText('GEMINI_PROMPT.txt',x.prompt_text)],['Copy prompt',async()=>{try{await navigator.clipboard.writeText(x.prompt_text);q('postResult').textContent='Đã copy prompt.'}catch(e){saveText('GEMINI_PROMPT.txt',x.prompt_text)}}]]){
+    for(const [title,fn] of [['Tải JSON yêu cầu',()=>saveText('GEMINI_ANALYSIS_REQUEST.json',JSON.stringify(x.analysis,(k,v)=>k==='preview'?undefined:v,2),'application/json')],['Tải prompt',()=>saveText('GEMINI_PROMPT.txt',x.prompt_text)],['Copy prompt',async()=>{try{await navigator.clipboard.writeText(x.prompt_text);q('postResult').textContent='Đã copy prompt.'}catch(e){saveText('GEMINI_PROMPT.txt',x.prompt_text)}}]]){
      const b=document.createElement('button');b.textContent=title;b.onclick=fn;f.append(b)
     }
     const t=document.createElement('textarea');t.readOnly=true;t.rows=4;t.value=x.prompt_text;f.append(t);
