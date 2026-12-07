@@ -330,71 +330,133 @@ def serve(base,desktop=False):
     panel=r"""<script>
 
 
+
+const sceneSelections=new WeakMap();
 window.museShotCards=(host,review=false)=>{
  if(!host)return;
  const boundProject=project,boundAspect=aspect,boundEpisode=project.episodes[ep].episodeNumber;
- let busy=false,rows=[],timer=null;
+ let map=sceneSelections.get(project);if(!map){map=new Map();sceneSelections.set(project,map)}
+ const selKey=boundAspect+':'+boundEpisode+':'+review;
+ if(!map.has(selKey))map.set(selKey,new Set());
+ const selected=map.get(selKey);
+ let busy=false,rows=[],queue={items:{}},current=null,strict=false;
  const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&project.episodes[ep]?.episodeNumber===boundEpisode;
+ const q=id=>host.querySelector('#'+id);
  async function call(action,extra={}){
   if(!alive())throw Error('Tập phim đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode:boundEpisode,...extra})});
-  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+  const data={action,project:boundProject,aspect:boundAspect,episode:boundEpisode,...extra};
+  for(let i=0;i<8;i++){
+   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
+   const x=await res.json();
+   if(res.status===409&&x.error==='Pilot busy'&&i<7){await new Promise(r=>setTimeout(r,500+i*200));continue}
+   if(!res.ok)throw Error(x.error||'Request failed');return x;
+  }
  }
- const labels={PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI'};
- const q=id=>host.querySelector('#'+id);
- host.innerHTML='<div class="shot-summary" id="shotSummary">Đang đọc cảnh…</div><div class="shot-card-grid" id="shotGrid"></div><div id="shotMessage" class="muted small" role="status"></div>';
+ const latest=r=>r.versions.at(-1),phase=r=>latest(r)?.state||'NEW';
+ const labels={PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI',STALE:'CẦN KIỂM TRA LẠI'};
+ const status=r=>{
+  const p=phase(r),job=queue.items?.[r.scene];
+  if(['NEW','PREPARED','FAILED','REJECTED'].includes(p)&&job?.state==='UNVERIFIED')return 'KIỂM TRA NHIỆM VỤ';
+  if(['NEW','PREPARED','FAILED','REJECTED'].includes(p)){
+   if(r.blocked)return 'CẦN XỬ LÝ';
+   if(r.missing.length)return 'THIẾU MASTER';
+   if(r.waiting?.length)return 'CHỜ CẢNH TRƯỚC';
+   if(job?.state==='QUEUED')return queue.running?'ĐANG XẾP HÀNG':'TẠM DỪNG';
+  }
+  return labels[p]||'SẴN SÀNG';
+ };
+ const createable=r=>['NEW','PREPARED'].includes(phase(r))&&!r.blocked&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
+ const approveable=r=>phase(r)==='REVIEW_REQUIRED'&&!!latest(r)?.source?.preview;
+ const redoable=r=>['REVIEW_REQUIRED','APPROVED','STALE','REJECTED','FAILED'].includes(phase(r))&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
+ const btn=(id,label,style='')=>'<button id="'+id+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
+ host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Chờ duyệt cảnh trước</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
+ if(!review)q('strictQC').onchange=e=>strict=e.target.checked;
+ function toolbar(){
+  const picked=rows.filter(r=>selected.has(r.scene));
+  q('sceneCount').textContent=picked.length+' ô đã chọn';
+  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>v.state==='QUEUED')};
+  for(const [id,enabled] of Object.entries(rules))q(id).disabled=busy||!enabled;
+ }
+ let playingAll=false;
+ function move(delta,play=false){
+  if(!rows.length)return;
+  const i=rows.findIndex(r=>r.scene===current);
+  if(i+delta<0||i+delta>=rows.length){playingAll=false;return}
+  current=rows[i+delta].scene;draw();if(play){const v=q('qcMonitor').querySelector('video');if(v)v.play().catch(()=>{});else move(delta,play)}
+ }
  function draw(){
-  const grid=q('shotGrid'),approved=rows.filter(r=>r.versions.at(-1)?.state==='APPROVED').length;
-  q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt';
+  const grid=q('shotGrid'),approved=rows.filter(r=>phase(r)==='APPROVED').length;
+  const sent=rows.filter(r=>['PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
+  q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
+  if(!rows.some(r=>r.scene===current))current=(rows.find(approveable)||rows[0])?.scene;
   const keep=new Set();
   for(const r of rows){
-   const v=r.versions.at(-1),src=v?.source,phase=v?.state||'NEW',key=String(r.scene);
-   keep.add(key);
+   const v=latest(r),src=v?.source,p=phase(r),key=String(r.scene),st=status(r);keep.add(key);
    let el=Array.from(grid.children).find(n=>n.dataset.scene===key);
-   if(!el){el=document.createElement('section');el.dataset.scene=key;el.className='studio-panel shot-card';grid.append(el)}
-   // Do not replace a playing video on every polling tick.
-   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.can_create,r.next_version,v?.version,phase,v?.account_id,src?.id,!!src?.preview]);
+   if(!el){el=document.createElement('section');el.dataset.scene=key;el.className=review?'studio-panel qc-row':'studio-panel shot-card';grid.append(el)}
+   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,selected.has(r.scene),review&&current===r.scene]);
    if(el.dataset.signature===signature)continue;
-   el.dataset.signature=signature;
-   const status=labels[phase]||(r.blocked?'CHƯA HỖ TRỢ':r.missing.length?'THIẾU MASTER':'CHƯA TẠO');
-   const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(status)+'</b></div>';
-   const missing=r.missing.length?'<span class="shot-missing">Thiếu '+esc(r.missing.join(', '))+'</span>':'';
-   const button=(act,label,disabled=false,style='')=>'<button data-shot-card="'+act+'" '+(disabled?'disabled ':'')+(style?'class="'+style+'"':'')+'>'+label+'</button>';
-   let buttons='';
-   if(phase==='REVIEW_REQUIRED')buttons=button('approve','Duyệt',!src?.preview,'primary')+button('redo','Tạo lại',!src?.preview);
-   else if(phase==='APPROVED')buttons='<span class="tag">ĐÃ KHÓA</span>';
-   else if(r.can_create&&!review)buttons=button('create',['REJECTED','FAILED'].includes(phase)?'Tạo lại':'Tạo video',false,'primary');
-   else if(r.can_create&&review&&['REJECTED','FAILED'].includes(phase))buttons=button('create','Tạo lại',false,'primary');
-   else if(phase==='FAILED')buttons='<span class="tag">Kiểm tra lỗi · không tự gửi lại</span>';
-   else buttons='<button disabled>'+esc(status)+'</button>';
-   el.innerHTML='<div class="headrow"><span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span><span class="master-state '+(phase==='APPROVED'?'approved':phase==='FAILED'?'failed':'running')+'">'+esc(status)+'</span></div><div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div><h3>'+esc(r.title)+'</h3><div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+missing+(r.blocked?'<small class="muted">'+esc(r.blocked)+'</small>':'')+'<div class="studio-tools">'+buttons+'</div>';
+   el.dataset.signature=signature;el.classList.toggle('master-selected',selected.has(r.scene)||(review&&current===r.scene));
+   const check='<input type="checkbox" data-scene-check="'+key+'" '+(selected.has(r.scene)?'checked':'')+'>';
+   const head='<div class="headrow"><label class="master-check">'+check+'<span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span></label><span class="master-state '+(p==='APPROVED'?'approved':p==='FAILED'?'failed':'running')+'">'+esc(st)+'</span></div>';
+   const name='<h3>'+esc(r.title)+'</h3>';
+   if(review){el.innerHTML=head+name+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
+   const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
+   const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'');
+   el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
   }
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
+  if(review){
+   const r=rows.find(r=>r.scene===current),v=r&&latest(r),src=v?.source,monitor=q('qcMonitor');
+   q('qcTitle').textContent=r?'S'+String(r.scene).padStart(2,'0')+' · '+r.title+' · '+status(r):'Chưa có cảnh';
+   const sig=String(current)+':'+(src?.preview||'');
+   if(monitor.dataset.signature!==sig){monitor.dataset.signature=sig;monitor.innerHTML=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="cinema-monitor empty">Chưa có video để duyệt</div>';const player=monitor.querySelector('video');if(player)player.onended=()=>{if(playingAll)move(1,true)}}
+  }
+  toolbar();
  }
  async function refresh(){
   if(!alive()||busy)return;
-  busy=true;
-  try{const x=await call('shot_list');if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);draw();q('shotMessage').textContent='Tự cập nhật trạng thái và nhận video khi hoàn thành.'}
+  busy=true;try{const x=await call('shot_list');if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);queue=x.queue||{items:{}};if(!review&&q('strictQC')&&!q('strictQC').matches(':focus'))q('strictQC').checked=strict=queue.running?queue.strict:strict;draw()}
   catch(e){if(alive())q('shotMessage').textContent=e.message}
-  finally{busy=false}
+  finally{busy=false;if(alive())toolbar()}
  }
- host.onclick=async e=>{
-  const b=e.target.closest('[data-shot-card]');if(!b||busy||!alive())return;
-  const r=rows.find(v=>v.scene===Number(b.closest('[data-scene]').dataset.scene));if(!r)return;
-  const v=r.versions.at(-1),act=b.dataset.shotCard;
-  if(act==='redo'&&!confirm('Từ chối bản này và tạo video phiên bản mới? Có thể phát sinh lượt Muse.'))return;
-  busy=true;b.disabled=true;
-  try{
-   if(act==='approve')await call('post_approve',{id:v.source.id,review:true});
-   else if(act==='redo'){
-    await call('post_reject',{id:v.source.id});
-    await call('shot_create',{scene:r.scene,approve:true});
-   }else if(act==='create')await call('shot_create',{scene:r.scene,approve:true});
-   if(alive())q('shotMessage').textContent='Đã cập nhật checkpoint.';
-  }catch(err){if(alive())q('shotMessage').textContent=err.message+' · Không tự gửi lại.'}
-  finally{busy=false;if(b.isConnected)b.disabled=false;await refresh()}
- };
- async function tick(){if(!alive())return;await refresh();if(alive())timer=setTimeout(tick,6000)}
+ async function act(fn){
+  if(busy)return;busy=true;toolbar();let msg='';
+  try{await fn();msg='Đã lưu checkpoint.'}catch(e){msg=e.message+' · Không tự gửi lại.'}
+  finally{busy=false;if(alive()){q('shotMessage').textContent=msg;await refresh()}}
+ }
+ const add=(items,retry=false)=>call('queue_add',{scenes:items.map(r=>r.scene),approve:true,strict:review?queue.strict:strict,retry});
+ async function batchCreate(items){if(items.length&&confirm('Đưa '+items.length+' cảnh vào hàng đợi Muse? Tool sẽ tự gửi khi đủ điều kiện.'))await act(()=>add(items))}
+ async function batchReview(items,redo=false){
+  if(!items.length||!confirm((redo?'Tạo lại ':'Duyệt ')+items.length+' cảnh? '+(redo?'Các cảnh phụ thuộc có thể cần kiểm tra lại.':'Xác nhận đã xem nội dung các cảnh.')))return;
+  await act(async()=>{
+   for(const r of items){
+    const v=latest(r);
+    if(redo){if(v?.source&&!v.source.rejected)await call('post_reject',{id:v.source.id});await add([r],true)}
+    else await call('post_approve',{id:v.source.id,review:true});
+   }
+  });
+ }
+ q('sceneAll').onclick=()=>{for(const r of rows)if(review?(approveable(r)||redoable(r)):createable(r))selected.add(r.scene);draw()};
+ q('sceneNone').onclick=()=>{selected.clear();draw()};
+ q('shotGrid').onchange=e=>{if(e.target.dataset.sceneCheck===undefined)return;const n=Number(e.target.dataset.sceneCheck);if(e.target.checked)selected.add(n);else selected.delete(n);draw()};
+ q('shotGrid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.sceneOpen){playingAll=false;current=Number(b.dataset.sceneOpen);draw()}if(b.dataset.sceneCreate){const r=rows.find(r=>r.scene===Number(b.dataset.sceneCreate));if(r&&createable(r))batchCreate([r])}};
+ if(review){
+  q('sceneApproveAll').onclick=()=>batchReview(rows.filter(approveable));
+  q('sceneApproveSel').onclick=()=>batchReview(rows.filter(r=>selected.has(r.scene)&&approveable(r)));
+  q('sceneRedoSel').onclick=()=>batchReview(rows.filter(r=>selected.has(r.scene)&&redoable(r)),true);
+  q('qcPrev').onclick=()=>{playingAll=false;move(-1)};
+  q('qcNext').onclick=()=>{playingAll=false;move(1)};
+  q('qcPlayAll').onclick=()=>{playingAll=true;current=rows.find(r=>latest(r)?.source?.preview)?.scene;draw();q('qcMonitor').querySelector('video')?.play().catch(()=>{})};
+  q('qcApprove').onclick=async()=>{const r=rows.find(r=>r.scene===current);if(r&&approveable(r)){await act(()=>call('post_approve',{id:latest(r).source.id,review:true}));if(alive())move(1)}};
+  q('qcRedo').onclick=()=>batchReview(rows.filter(r=>r.scene===current&&redoable(r)),true);
+ }else{
+  q('sceneCreateAll').onclick=()=>batchCreate(rows.filter(createable));
+  q('sceneCreateSel').onclick=()=>batchCreate(rows.filter(r=>selected.has(r.scene)&&createable(r)));
+  q('scenePause').onclick=()=>act(()=>call('queue_pause'));
+  q('sceneResume').onclick=()=>act(()=>call('queue_resume'));
+ }
+ async function tick(){if(!alive())return;await refresh();if(alive())setTimeout(tick,5000)}
  tick();
 };
 window.museShotLive=host=>window.museShotCards(host,false);
