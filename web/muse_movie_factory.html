@@ -63,6 +63,17 @@ button{border-radius:8px;transition:border-color .15s,background .15s,box-shadow
 .cinema-timeline #postTimeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px}
 .cinema-upscale{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.cinema-upscale .upscale-controls{grid-column:1/-1}.cinema-export{min-height:520px}.cinema-export .cinema-monitor{max-width:900px;margin:14px auto}.post-status{min-height:50px}
 @media(max-width:1250px){.cinema-editor{grid-template-columns:minmax(200px,1fr) minmax(320px,2fr)}.cinema-inspector{grid-column:1/-1;max-height:none}.cinema-upscale{grid-template-columns:1fr}.cinema-upscale .upscale-controls{grid-column:auto}}
+</style><style>
+.master-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:14px}
+.master-card{display:flex;flex-direction:column;gap:9px;min-width:0}
+.master-card .studio-preview{aspect-ratio:4/3;min-height:0;height:auto;display:flex;align-items:center;justify-content:center;background:#0a121b;border:1px solid #304251;border-radius:8px}
+.master-card .studio-preview img{width:100%;height:100%;object-fit:contain}
+.master-card h3{font-size:15px;line-height:1.35;overflow-wrap:anywhere;margin:0}
+.master-meta{display:flex;gap:8px;flex-wrap:wrap;color:#91a9ba;font-size:11px;overflow-wrap:anywhere}
+.master-card .studio-tools{margin-top:auto}.master-state{font-size:11px;color:#97aebd;font-weight:700}.master-state.running{color:#77d7e3}.master-state.approved{color:#86e3ba}.master-state.failed{color:#ff9c9c}
+.muse-pool-strip{margin:0 14px 9px;padding:9px 12px;border:1px solid #2d4453;border-radius:10px;background:#111d27;display:flex;align-items:center;gap:12px;min-width:0}
+.pool-title{display:flex;flex-direction:column;gap:4px;flex-shrink:0;color:#acd8d6;font-size:11px}.pool-title span{color:#90a6b3}
+.pool-cards{display:flex;gap:8px;overflow-x:auto;flex:1;min-width:0}.pool-card{min-width:132px;max-width:210px;display:flex;flex-direction:column;gap:3px;padding:6px 9px;border:1px solid #344959;border-radius:6px;color:#acc0cc;font-size:10px;overflow-wrap:anywhere}.pool-card.working{border-color:#519b94;background:#173d3a;color:#a8eadc}.pool-card b,.pool-card small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pool-card small{color:#8ea8b8}
 </style></head><body>
 <header class="top"><div class="brand"><div class="logo">M</div><div><strong>HUNGPV MUSE</strong><small>MOVIE FACTORY PRO</small></div></div><span class="status"><span class="dot"></span>LOCAL UI · CHƯA KẾT NỐI CENTER</span><span class="spacer"></span><span class="tag">MUSE · 720p LOCK</span><button id="importBtn">↥ ADD JSON</button><button id="planBtn">Lập hàng đợi</button><button id="durationBtn">Thời lượng Muse</button><button class="primary" id="saveBtn">Lưu bản nháp</button><input id="jsonInput" type="file" accept=".json,application/json" hidden></header>
 <nav class="workflow" id="workflow"><button data-tab="project">01 &nbsp; Dự án</button><span class="sep">›</span><button data-tab="master">02 &nbsp; Master Assets</button><span class="sep">›</span><button class="active" data-tab="production">03 &nbsp; Sản xuất</button><span class="sep">›</span><button data-tab="qc">04 &nbsp; QC & Duyệt</button><span class="sep">›</span><button data-tab="post">05 &nbsp; Hậu kỳ</button><span class="sep">›</span><button data-tab="export">06 &nbsp; Xuất phim</button></nav>
@@ -227,7 +238,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  const status=document.createElement('div');status.className='studio-status';top.after(status);
  const view=document.createElement('main');view.className='studio-content';layout.before(view);
  let page=2,source='DEMO · JSON mẫu',draft='',events=[],masterFiles={},sceneFiles={},library={};
- let report=null,reportDraft=null;let liveMasters=Object.create(null);
+ let report=null,reportDraft=null;let liveMasters=Object.create(null),liveMasterJobs=Object.create(null),livePool={state:"UNAVAILABLE",accounts:[]};
  const assetKey=a=>a.assetId||a.name;
  const note=m=>{events.unshift({time:new Date().toLocaleTimeString('vi-VN'),message:m});events=events.slice(0,500)};
  const storageKey='HUNGPV_MUSE_STUDIO_JSON_V1';
@@ -235,7 +246,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  function saveLibrary(){try{localStorage.setItem(storageKey,JSON.stringify(library));return true}catch(_){return false}}
  function saveProject(){const id=project.seriesId||project.title;library[id]={project:structuredClone(project),aspect};const ok=saveLibrary();note('Lưu JSON '+(ok?'vào bộ nhớ trình duyệt':'trong phiên hiện tại')+': '+project.title);toast(ok?'Đã lưu JSON. Media chưa lưu theo dự án.':'Không lưu được lâu dài; hãy xuất JSON.');render();}
  function release(map){Object.values(map).forEach(v=>URL.revokeObjectURL(v.url))}
- function apply(d,origin){const r=validateIntake(d,'16:9');release(loaded);release(masterFiles);release(sceneFiles);masterFiles={};sceneFiles={};liveMasters=Object.create(null);loaded={};approved={};project=r.project;aspect=r.aspect;ep=sh=0;source=origin;note('Nạp JSON: '+project.title+' · '+r.shots.length+' shot');refresh();go(3);toast('Đã nhập JSON hợp lệ. Chưa gửi Muse.')}
+ function apply(d,origin){const r=validateIntake(d,'16:9');release(loaded);release(masterFiles);release(sceneFiles);masterFiles={};sceneFiles={};liveMasters=Object.create(null);liveMasterJobs=Object.create(null);loaded={};approved={};project=r.project;aspect=r.aspect;ep=sh=0;source=origin;note('Nạp JSON: '+project.title+' · '+r.shots.length+' shot');refresh();go(3);toast('Đã nhập JSON hợp lệ. Chưa gửi Muse.')}
  const stats=()=>({master:(project.masterAssets||[]).length,episodes:project.episodes.length,shots:all().length,images:Object.keys(sceneFiles).length,videos:Object.keys(loaded).length,qc:Object.values(approved).filter(Boolean).length});
  const heading=(title,desc,extra='')=>'<section class="studio-panel"><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p>'+extra+'</section>';
  const buttons=items=>'<div class="studio-tools">'+items.map(([a,b])=>'<button data-action="'+a+'">'+esc(b)+'</button>').join('')+'</div>';
@@ -262,7 +273,25 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
 
   if(page===1){view.innerHTML=heading('SERIES MANAGEMENT PRO','Quản lý JSON của từng bộ phim. Media và approval chưa lưu bền vững.',buttons([['import','Tạo / nhập bộ phim'],['save','Lưu bộ phim hiện tại'],['export','Xuất JSON']]))+'<div class="studio-grid">'+Object.entries(library).map(([id,x],i)=>'<section class="studio-panel"><h2>'+esc(x.project.title)+'</h2><p>'+esc(x.project.logline||'')+'</p><span class="tag">'+x.project.episodes.length+' tập</span><div class="studio-tools"><button data-series="'+i+'">Mở bộ phim</button></div></section>').join('')+'</div>'}
   if(page===2){view.innerHTML=heading('SCRIPT IMPORT PRO','Nhập JSON V3.1 hoặc bundle Flow. Giữ nguyên prompt và thoại.',buttons([['file','Chọn file JSON'],['series','Thư viện bộ phim'],['export','Xuất JSON hiện tại']]))+'<section class="studio-panel"><label class="label">Dán trực tiếp nội dung JSON</label><textarea id="studioDraft" class="import-text" placeholder="Dán JSON kịch bản tại đây"></textarea><div class="studio-tools"><button class="primary" data-action="validate">Kiểm tra kịch bản</button><button id="applyScript" data-action="apply" disabled>Xác nhận & nạp vào nhà máy</button></div></section><div id="studioValidation" aria-live="polite"></div>';$('studioDraft').value=draft;$('studioDraft').oninput=e=>{draft=e.target.value;report=null;reportDraft=null;paintReport()};paintReport()}
-  if(page===3){const assets=project.masterAssets||[],locked=assets.filter(a=>liveMasters[a.name]?.approved).length;view.innerHTML=heading('MASTER ASSET LIBRARY PRO',t.master+' tài nguyên · '+locked+' Master đã duyệt & khóa · Muse2API trực tiếp.',buttons([['masterrefresh','Đồng bộ Master đã tạo']]))+'<div class="studio-grid">'+assets.map((a,i)=>{const live=liveMasters[a.name],visual=!['voice','audio'].includes(a.category);return '<section class="studio-panel"><div class="headrow"><span class="tag">'+esc(a.category)+'</span><span class="tag">'+(live?.approved?'ĐÃ KHÓA':live?'CHỜ DUYỆT':'CHƯA TẠO')+'</span></div>'+preview(live?.preview?{url:live.preview}:masterFiles[assetKey(a)],'image')+'<h3>'+esc(a.name)+'</h3><p>'+esc(a.description||'')+'</p><div class="studio-code">'+esc(a.prompt)+'</div><div class="studio-tools">'+(visual?'<button class="primary" data-master-live="'+i+'">'+(live?.approved?'Xem Master':live?'Duyệt Master':'Tạo ảnh Muse')+'</button><button data-master="'+i+'">Nạp ảnh local</button>':'<span class="muted small">Tài nguyên âm thanh / giọng nói — không tạo ảnh.</span>')+'</div></section>'}).join('')+'</div>'}
+
+  if(page===3){
+   const assets=project.masterAssets||[],locked=assets.filter(a=>liveMasters[a.name]?.approved).length;
+   const code=(a)=>a.assetId||'—';
+   const stateName={PROCESSING:'ĐANG TẠO',SUBMIT_ATTEMPTED:'ĐANG GỬI',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',DOWNLOADING:'ĐANG TẢI VỀ',RECOVERY_REQUIRED:'ĐANG KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ TRẠNG THÁI',FAILED:'LỖI TẠO ẢNH',MEDIA_VERIFIED:'CHỜ DUYỆT'};
+   view.innerHTML=heading('02 · TẠO MASTER',locked+'/'+assets.filter(a=>!['voice','audio'].includes(a.category)).length+' ảnh đã khóa · Tự theo dõi và nhận ảnh')+
+   '<div id="masterGrid" class="master-card-grid">'+assets.map((a,i)=>{
+     const live=liveMasters[a.name],job=liveMasterJobs[a.name],visual=!['voice','audio'].includes(a.category);
+     const active=job&&!['MEDIA_VERIFIED','FAILED'].includes(job.state),latest=live&&(!job||live.task===job.task);
+     const label=active?(stateName[job.state]||'CHƯA RÕ'):job?.state==='FAILED'?'LỖI TẠO ẢNH':latest&&live.approved?'ĐÃ KHÓA':latest?'CHỜ DUYỆT':visual?'CHƯA TẠO':'ÂM THANH';
+     const tone=active?'running':label==='ĐÃ KHÓA'?'approved':job?.state==='FAILED'?'failed':'';
+     const pic=live?.preview?{url:live.preview}:null;
+     const title=esc(code(a))+': '+esc(a.name);
+     const assignment=job?.account_id?'Muse · '+esc(job.account_id):job?.job?'Muse · chưa xác nhận tài khoản':'';
+     const action=(key,label,style='',disabled=false)=>'<button '+(style?'class="'+style+'" ':'')+'data-master-action="'+i+':'+key+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
+     let actions=visual?(active?'<button disabled>Đang xử lý…</button>':latest&&live.approved?'<span class="tag">MASTER LOCKED</span>':job||live?action('master_approve','Duyệt','primary',!latest||!live?.preview||job?.state==='FAILED')+action('master_regenerate','Tạo lại','',!job||!['FAILED','MEDIA_VERIFIED'].includes(job.state)):action('master_submit','Tạo ảnh','primary')):'';
+     return '<section class="studio-panel master-card"><div class="headrow"><span class="tag">'+esc(a.category)+'</span><span class="master-state '+tone+'">'+label+'</span></div>'+preview(pic,'image')+'<h3 title="'+title+'">'+title+'</h3><div class="master-meta"><span>V'+(job?.version||live?.version||1)+'</span><span>'+assignment+'</span></div>'+(active&&live?'<small class="muted">Ảnh phiên bản trước · đang chờ bản mới</small>':'')+'<div class="studio-tools">'+actions+'</div></section>'
+   }).join('')+'</div>';
+  }
   if(page===7){const e=project.episodes[ep],groups=planMuseSequences(project,durationMode,customVideoSeconds).episodes.find(v=>v.episodeNumber===e.episodeNumber);
    view.innerHTML=heading('03 · LÀM PHIM','Muse2API trực tiếp · 720p · shot / sequence. Một nơi chọn tập, scene và gửi tác vụ.','<label class="label">Tập phim</label><select id="studioEpisode">'+project.episodes.map((v,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+v.episodeNumber+' · '+esc(v.title)+'</option>').join('')+'</select>'+buttons([['duration','Thời lượng & nhóm video']]))+
    '<section class="studio-panel"><h3>Kế hoạch tập phim</h3><p>'+groups.plannedSeconds+'s · '+groups.groups.length+' nhóm dự kiến. Native 30/60s chưa nghiệm thu.</p><div class="studio-tools">'+groups.groups.map(g=>'<span class="tag">'+esc(g.id)+' · '+g.durationSeconds+'s</span>').join('')+'</div></section><div class="post-workspace"><section><h3>STORYBOARD</h3>'+e.scenes.map((v,i)=>'<div class="post-clip-row"><b>S'+v.sceneNumber+' · '+esc(v.title)+'</b><p>'+dur(v)+'s · '+esc((v.assetNames||[]).join(', '))+'</p><button data-production-shot="'+i+'">'+(sh===i?'Cảnh đang chọn':'Chọn cảnh')+'</button></div>').join('')+'</section><section id="productionDetail"><p>Chọn cảnh để sản xuất.</p></section></div>';
@@ -293,17 +322,38 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  view.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.productionShot!==undefined){sh=Number(b.dataset.productionShot);render();return}if(b.dataset.action){actions[b.dataset.action]?.();return}
  if(b.dataset.shotOpen){const [i,j,p]=b.dataset.shotOpen.split(':');selectShot(Number(i),Number(j),p);return}
  if(b.dataset.series!==undefined){const x=Object.values(library)[Number(b.dataset.series)];if(x)apply({...x.project,museProfile:{aspectRatio:x.aspect}},'JSON đã lưu');return}
+ if(b.dataset.masterAction!==undefined){const [i,action]=b.dataset.masterAction.split(':');const a=project.masterAssets[Number(i)];if(a&&window.museMasterAction){b.disabled=true;window.museMasterAction(a,action).finally(()=>{if(b.isConnected)b.disabled=false})}return}
  if(b.dataset.masterLive!==undefined){const a=project.masterAssets[Number(b.dataset.masterLive)];if(window.museMasterLive)window.museMasterLive(a);else toast('Mở tool qua launcher Python để kết nối Muse.');return}
  if(b.dataset.master!==undefined){const a=project.masterAssets[Number(b.dataset.master)],old=project,k=assetKey(a);pickImage(f=>{if(old!==project){URL.revokeObjectURL(f.url);return}if(masterFiles[k])URL.revokeObjectURL(masterFiles[k].url);masterFiles[k]=f;note('Nạp ảnh Master local: '+a.name);render()});return}
  if(b.dataset.imageOpen){const k=b.dataset.imageOpen,old=project;pickImage(f=>{if(old!==project){URL.revokeObjectURL(f.url);return}if(sceneFiles[k])URL.revokeObjectURL(sceneFiles[k].url);sceneFiles[k]=f;note('Nạp ảnh scene local: '+k);render()})}};
- window.addEventListener('muse-master-updated',e=>{if(e.detail.project===project){liveMasters[e.detail.asset]=e.detail.row;if(page===3)render()}});
- window.addEventListener('muse-master-registry',e=>{if(e.detail.project===project){liveMasters=Object.assign(Object.create(null),e.detail.rows);if(page===3)render()}});
+
+ const pool=document.createElement('div');pool.id='musePoolStrip';pool.className='muse-pool-strip';status.after(pool);
+ function drawPool(){
+  const accounts=livePool.accounts||[],busy=accounts.filter(a=>a.busy===true).length;
+  const unavailable=livePool.state!=='OBSERVED';
+  const tasks=Object.values(liveMasterJobs).filter(j=>!['MEDIA_VERIFIED','FAILED'].includes(j.state));
+  pool.innerHTML='<div class="pool-title"><b>MUSE2API · LIVE</b><span>'+ (unavailable?'Chưa đọc được trạng thái':accounts.length+' tài khoản · '+busy+' đang bận')+'</span></div><div class="pool-cards">'+accounts.map(a=>{
+   const j=tasks.find(t=>a.job_id&&t.job===a.job_id);
+   const known=typeof a.busy==='boolean';const state=!known?'CHƯA RÕ':a.busy?'ĐANG BẬN':a.state;
+   const assignment=j?((project.masterAssets||[]).find(v=>v.name===j.name)?.assetId||'Master')+': '+j.name:a.job_id?'Job '+a.job_id:'Chưa có thông tin nhiệm vụ';
+   return '<div class="pool-card '+(a.busy===true?'working':'')+'"><b>'+esc(a.account_id)+'</b><span>'+esc(state)+'</span><small>'+esc(a.busy===true?assignment:state)+'</small></div>'
+  }).join('')+'</div>';
+ }
+ window.addEventListener('muse-pool-update',e=>{livePool=e.detail;drawPool()});
+ window.addEventListener('muse-master-action',e=>{if(e.detail.project===project){if(e.detail.row)liveMasters[e.detail.asset]=e.detail.row;if(e.detail.job)liveMasterJobs[e.detail.asset]=e.detail.job;if(page===3)render();drawPool()}});
+ window.addEventListener('muse-master-registry',e=>{if(e.detail.project===project){
+   const prev=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?undefined:v);
+   liveMasters=Object.assign(Object.create(null),e.detail.rows);liveMasterJobs=Object.assign(Object.create(null),e.detail.jobs||{});
+   const next=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?undefined:v);
+   if(page===3&&(prev!==next||!$('masterGrid')))render();drawPool()
+ }});
+ drawPool();
  $('importBtn').onclick=()=>go(2);
  $('jsonInput').onchange=async e=>{try{if(!e.target.files[0])return;draft=await e.target.files[0].text();report=null;reportDraft=null;go(2);runValidation()}catch(err){toast(err.message)}finally{e.target.value=''}};
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.1 · CINEMA';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.2 · MASTER LIVE';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
