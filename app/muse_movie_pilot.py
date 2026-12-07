@@ -94,7 +94,7 @@ def run_action(data, base):
         return preflight()
     if action in ("connection_set","connection_clear"):
         from app import muse_direct_connection as direct
-        if action=="connection_set":return direct.configure(data.get("base"),data.get("token"))
+        if action=="connection_set":return direct.configure(data.get("base"),data.get("token"),remember=data.get("remember") is True)
         return direct.disconnect()
     p,aspect=data["project"],data["aspect"]
     if not isinstance(p,dict) or aspect not in ASPECTS:
@@ -188,7 +188,16 @@ def run_action(data, base):
     # Do not relay raw SDK receipts, tokens, or provider response bodies to browser.
     return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
 
-def serve(base):
+def serve(base,desktop=False):
+    from app import muse_desktop_window as dw
+    workspace=digest(str(base))
+    if desktop and dw.existing(workspace):
+        dw.open_window("http://127.0.0.1:"+str(dw.PORT)+"/",base.parent)
+        return
+    if desktop:
+        from app import muse_direct_connection as direct
+        direct.init_store(base.parent/"CONFIG")
+    closing=threading.Event()
     session=secrets.token_urlsafe(32)
     tickets={}
     page=HTML.read_text(encoding="utf-8")
@@ -293,19 +302,27 @@ window.museMasterRegistry=async()=>{
 };
 
 window.museConnectionSettings=()=>{
- modal('MUSE2API CONNECTION · DIRECT','<p>Muse2API chạy trên HUNGPV-MUSE2API-LINUX (cổng 19610). Tool Windows kết nối qua SSH tunnel local; 19610 là cổng tunnel riêng cần mở và xác minh trên Windows. Không sử dụng cổng Flow2API 18620. Không cần token Center, GPT, Gemini hoặc Flow.</p><label class="label">Base URL (đầu Windows của SSH tunnel, không phải IP VM)</label><input class="field" id="directBase" value="http://127.0.0.1:19610" autocomplete="off"><label class="label">Muse2API Client API key</label><input class="field" id="directToken" type="password" autocomplete="off" placeholder="Nhập token Muse2API"><p>Token chỉ giữ trong RAM của tiến trình Python; đóng tool sẽ cần nhập lại. Không lưu GitHub, JSON, localStorage hay log. REACHABLE chỉ xác nhận endpoint models, chưa chứng minh tạo media LIVE.</p><div class="studio-tools"><button class="primary" id="directSave">Kiểm tra & kết nối</button><button id="directClear">Ngắt kết nối</button></div><pre id="directResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+ modal('MUSE2API · VM LAN DIRECT','<p>Windows → HUNGPV-MUSE2API-LINUX qua mạng quản trị riêng. Không dùng Center, Flow2API hoặc SSH tunnel cho kết nối mới.</p><label class="label">Base URL</label><input class="field" id="directBase" value="http://192.168.231.2:19610" autocomplete="off"><label class="label">Muse2API Client API key</label><input class="field" id="directToken" type="password" autocomplete="off" placeholder="Nhập token lần đầu"><label><input type="checkbox" id="directRemember" checked> Ghi nhớ token bằng Windows DPAPI (Desktop)</label><p>Token mã hóa theo tài khoản Windows, không ghi vào GitHub, JSON dự án hay log. REACHABLE chưa chứng minh tạo media LIVE.</p><div class="studio-tools"><button class="primary" id="directSave">Kiểm tra & kết nối</button><button id="directClear">Ngắt & quên token</button></div><pre id="directResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
  const result=$('directResult');
  async function call(action,extra={}){
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,...extra})});
+  let res;
+  try{res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,...extra})})}
+  catch(e){throw Error('Backend Studio đã mất kết nối. Mở lại bằng biểu tượng Desktop.')}
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  }
  let busy=false;
- $('directSave').onclick=async()=>{if(busy)return;busy=true;const key=$('directToken').value,base=$('directBase').value.trim();$('directToken').value='';result.textContent='Đang kiểm tra...';try{const r=await call('connection_set',{base,token:key});result.textContent=JSON.stringify(r,null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
+ $('directSave').onclick=async()=>{if(busy)return;busy=true;const key=$('directToken').value,base=$('directBase').value.trim();$('directToken').value='';result.textContent='Đang xác minh Muse VM...';try{const r=await call('connection_set',{base,token:key,remember:$('directRemember').checked});result.textContent=JSON.stringify(r,null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
  $('directClear').onclick=async()=>{if(busy)return;busy=true;try{result.textContent=JSON.stringify(await call('connection_clear'),null,2)}catch(e){result.textContent=e.message}finally{busy=false;checkConnection()}};
+ call('preflight').then(r=>{if($('directResult')!==result)return;const m=r.muse||{};if(m.base)$('directBase').value=m.base;result.textContent=JSON.stringify(m,null,2)}).catch(e=>{result.textContent=e.message});
 };
 const directSettingsBtn=document.createElement('button');directSettingsBtn.textContent='Token Muse2API';directSettingsBtn.onclick=window.museConnectionSettings;document.querySelector('.top').insertBefore(directSettingsBtn,$('saveBtn'));
+if(DESKTOP_FLAG){
+ const exitBtn=document.createElement('button');exitBtn.textContent='Thoát Studio';exitBtn.title='Dừng backend local, không dừng Muse VM';document.querySelector('.top').append(exitBtn);
+ exitBtn.onclick=async()=>{if(!confirm('Thoát Studio? Các tác vụ Muse đã gửi vẫn chạy trên VM. Lưu bản nháp trước khi thoát.'))return;
+ try{const r=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'desktop_exit'})});const x=await r.json();if(!r.ok)throw Error(x.error);document.body.textContent='Studio đã đóng. Mở lại bằng biểu tượng Desktop.';window.close()}catch(e){toast(e.message)}};
+}
 </script>"""
-    page=page.replace("</body>",panel.replace("SESSION",json.dumps(session))+"</body>")
+    page=page.replace("</body>",panel.replace("SESSION",json.dumps(session)).replace("DESKTOP_FLAG","true" if desktop else "false")+"</body>")
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def reply(self,status,data,kind="application/json; charset=utf-8"):
@@ -348,6 +365,7 @@ const directSettingsBtn=document.createElement('button');directSettingsBtn.textC
         def do_GET(self):
             if not self.valid_host():return self.reply(403,{"error":"Local host required"})
             if self.path=="/":return self.reply(200,page,"text/html; charset=utf-8")
+            if desktop and self.path=="/desktop-info":return self.reply(200,{"product":dw.PRODUCT,"workspace":workspace})
             if re.fullmatch(r"/media/[A-Za-z0-9_-]{43}",self.path):
                 return self.media_get(self.path.split("/")[-1])
             self.reply(404,{"error":"Not found"})
@@ -382,8 +400,15 @@ const directSettingsBtn=document.createElement('button');directSettingsBtn.textC
                 n=int(self.headers.get("Content-Length","0"))
                 if not 0<n<=8*1024*1024:raise ValueError("Request size")
                 d=json.loads(self.rfile.read(n))
+                if closing.is_set():return self.reply(503,{"error":"Studio closing"})
                 if not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy"})
                 try:
+                    if closing.is_set():return self.reply(503,{"error":"Studio closing"})
+                    if desktop and d.get("action")=="desktop_exit":
+                        closing.set()
+                        self.reply(200,{"state":"CLOSED"})
+                        threading.Thread(target=self.server.shutdown,daemon=True).start()
+                        return
                     r=run_action(d,base)
                     if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED"):self.attach_previews(d,r)
                 finally:lock.release()
@@ -391,16 +416,24 @@ const directSettingsBtn=document.createElement('button');directSettingsBtn.textC
             except (ValueError,FileNotFoundError,FileExistsError) as e:
                 self.reply(400,{"error":str(e)[:300]})
             except Exception:
-                self.reply(500,{"error":"Center or local media verification blocked. Check same task status; no direct resend."})
-    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
-    url=f"http://127.0.0.1:{server.server_port}/"
-    print(url,flush=True);webbrowser.open(url);server.serve_forever()
+                self.reply(500,{"error":"Muse2API or local media verification blocked. Check same task status; no direct resend."})
+    with ThreadingHTTPServer(("127.0.0.1",dw.PORT if desktop else 0),Handler) as server:
+        url=f"http://127.0.0.1:{server.server_port}/"
+        print(url,flush=True)
+        if desktop:dw.open_window(url,base.parent)
+        else:webbrowser.open(url)
+        server.serve_forever()
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument("--root",required=True,type=Path);ap.add_argument("--preflight",action="store_true");args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("--root",required=True,type=Path);ap.add_argument("--preflight",action="store_true");ap.add_argument("--desktop",action="store_true");args=ap.parse_args()
     root=args.root.resolve();root.mkdir(parents=True,exist_ok=True)
     if args.preflight:
         print(json.dumps(preflight(),ensure_ascii=True));return
-    serve(root)
+    if args.desktop:
+        from app import muse_desktop_window as dw
+        try:serve(root,desktop=True)
+        except Exception as exc:
+            dw.show_error("Studio startup failed ("+type(exc).__name__+"). Check port 19731 and Chrome/Edge. No task was submitted.")
+    else:serve(root)
 if __name__=="__main__":
     main()
