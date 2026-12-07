@@ -32,6 +32,8 @@ try {
         'tests/test_muse_master_live.py',
         'app/muse_studio_post.py',
         'app/muse_shot_cards.py',
+        'app/muse_auto_production.py',
+        'tests/test_muse_auto_production.py',
         'tests/test_muse_shot_cards.py',
         'app/media.py',
         'app/postproduction.py',
@@ -54,6 +56,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'DESKTOP UPGRADE TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_quiet_media.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'QUIET MEDIA TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_auto_production.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'AUTO PRODUCTION TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_shot_cards.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'SCENE CARD TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_master_automatic.py' -v
@@ -178,7 +182,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.4') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar')) {
+        if ($Page.Content.Contains('DESKTOP V2.5') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll')) {
             $Live = $true
             break
         }
@@ -186,5 +190,5 @@ for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 800
 }
 if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
-Write-Host 'DESKTOP V2.4 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host 'DESKTOP V2.5 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
 Write-Host "ACTIVE RELEASE: $Release"
