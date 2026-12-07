@@ -366,10 +366,12 @@ def serve(base,desktop=False):
                             metrics=auto.dispatch_capacity(pool,active)
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
                             master_capacity=metrics["capacity"] if pool.get("state")=="OBSERVED" and type(metrics["free"]) is int and metrics["free"]>0 else 0
+                            if pool.get("state")!="OBSERVED" or type(metrics["free"]) is not int:
+                                scheduler_status[root.name].update(capacity=0,reason="WAITING_VERIFIED_POOL")
                             # Alternate preference across passes; refresh capacity on next pass, never double dispatch.
                             if turn%2==1 and mq.dispatch(root,sys.modules[__name__],master_capacity):continue
                             if (root/auto.QUEUE).is_file() and any(q.get("running") and any(i["state"]=="QUEUED" for i in q["items"].values()) for q in auto.read(root)["episodes"].values()):
-                                auto.dispatch(root,base,sys.modules[__name__],metrics["capacity"])
+                                auto.dispatch(root,base,sys.modules[__name__],master_capacity)
                             else:mq.dispatch(root,sys.modules[__name__],master_capacity)
                     except Exception as exc:
                         scheduler_status[root.name]={"reason":"WORKER_ERROR","error_type":type(exc).__name__}
@@ -447,7 +449,7 @@ window.museShotCards=(host,review=false)=>{
   const sent=rows.filter(r=>['PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
-   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool'};
+   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chờ xác minh tài khoản rảnh'};
    const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
    q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
   }
