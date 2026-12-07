@@ -1,0 +1,115 @@
+"""Local postproduction binding for Muse Studio. Uses existing Movie Factory engines."""
+import json, math, os, re, subprocess, uuid
+from pathlib import Path
+from . import media
+ASPECTS={"16:9":(1280,720),"9:16":(720,1280)}
+RES={"720p":720,"1080p":1080,"2K":1440,"4K":2160}
+
+def inside(root, rel, extensions):
+    if not isinstance(rel,str) or not rel or Path(rel).is_absolute():
+        raise ValueError("Use a path relative to the project directory")
+    p=root/rel
+    if not p.resolve(strict=True).is_relative_to(root):
+        raise ValueError("Path outside project")
+    for x in (p,*p.parents):
+        if x==root: break
+        if x.is_symlink() or (x.exists() and getattr(x.lstat(),"st_file_attributes",0)&1024):
+            raise ValueError("Unsafe project path")
+    if not p.is_file() or p.suffix.lower() not in extensions:
+        raise ValueError("Unsupported file")
+    return p
+
+def state(root):
+    p=root/"POST_REGISTRY.json"
+    if p.exists():
+        inside(root,p.name,{".json"})
+        return json.loads(p.read_text(encoding="utf-8"))
+    return {"sources":{},"exports":[]}
+
+def save(root,d):
+    p=root/"POST_REGISTRY.json"
+    if p.exists():inside(root,p.name,{".json"})
+    tmp=root/("post-"+uuid.uuid4().hex+".tmp")
+    try:
+        with tmp.open("x",encoding="utf-8") as f:
+            json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,p)
+    finally:tmp.unlink(missing_ok=True)
+
+def verify(root,rel,aspect,sha=None,decode=False):
+    p=inside(root,rel,{".mp4",".mov",".mkv"})
+    h=media.file_sha256(p)
+    if sha is not None and h!=sha:raise ValueError("Source changed; QC approval invalid")
+    info=media.probe_media(p)
+    if (info["width"],info["height"])!=ASPECTS[aspect] or not math.isfinite(info["duration_seconds"]) or info["duration_seconds"]<=0:
+        raise ValueError("Expected native 720p at project aspect")
+    if decode:
+        subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=360)
+    if media.file_sha256(p)!=h:raise ValueError("Source changed during verification")
+    return p,h,info
+
+def register(root,rel,aspect,origin="LOCAL_IMPORT",expected_hash=None,task=None):
+    p,h,info=verify(root,rel,aspect,expected_hash,decode=True)
+    d=state(root)
+    old=d["sources"].get(h)
+    if old and old["path"]!=p.relative_to(root).as_posix():
+        raise ValueError("Identical bytes already registered")
+    row={"id":h,"path":p.relative_to(root).as_posix(),"duration":info["duration_seconds"],"audio":info["has_audio"],"origin":origin,"task":task,"approved":bool(old and old["approved"])}
+    d["sources"][h]=row;save(root,d)
+    return {"state":"TECHNICAL_PASS_REVIEW_REQUIRED" if not row["approved"] else "LOCAL_APPROVED","source":row}
+
+def process(root,aspect,data):
+    action=data["action"]
+    if aspect not in ASPECTS:raise ValueError("Unsupported aspect")
+    if action=="post_list":return {"state":"POST_REGISTRY","root":str(root),**state(root)}
+    if action=="post_import":return register(root,data["path"],aspect)
+    d=state(root)
+    if action in ("post_approve","post_reject"):
+        row=d["sources"][data["id"]]
+        verify(root,row["path"],aspect,row["id"],decode=action=="post_approve")
+        if action=="post_approve" and data.get("review") is not True:
+            raise ValueError("Explicit content review required")
+        row["approved"]=action=="post_approve";save(root,d)
+        return {"state":"LOCAL_APPROVED" if row["approved"] else "REVIEW_REQUIRED","source":row}
+    if action!="post_render":raise ValueError("Unknown post action")
+    from . import postproduction as pp
+    clips=[];hashes={};ids=set()
+    for item in data["clips"]:
+        row=d["sources"][item["id"]]
+        if not row["approved"] or row["id"] in ids:raise ValueError("Every source must be approved and unique")
+        ids.add(row["id"])
+        p,h,info=verify(root,row["path"],aspect,row["id"])
+        a,b=float(item["in"]),float(item["out"])
+        if not math.isfinite(a+b) or not 0<=a<b<=info["duration_seconds"]+.001:raise ValueError("Invalid trim interval")
+        hashes[p]=h;clips.append({"path":str(p),"in":a,"out":b})
+    if not clips:raise ValueError("No approved sources")
+    tracks=[]
+    for t in data.get("tracks",[]):
+        p=inside(root,t["path"],{".wav",".mp3",".m4a",".aac",".flac"})
+        hashes[p]=media.file_sha256(p)
+        tracks.append({"path":str(p),"offset":float(t["offset"]),"volume":float(t["volume"])})
+    srt=data.get("subtitle","")
+    subpath=inside(root,srt,{".srt"}) if srt else None
+    if subpath:hashes[subpath]=media.file_sha256(subpath)
+    target=data.get("resolution","720p")
+    if target not in RES:raise ValueError("Unsupported output resolution")
+    outdir=root/("EXPORT_"+uuid.uuid4().hex);outdir.mkdir()
+    draft=outdir/"picture_720p.mp4"
+    pp.render_edit(clips,tracks,draft,aspect)
+    path=draft
+    if subpath:path=media.burn_subtitles(path,subpath,data.get("subtitleLanguage","en"))
+    if target!="720p":
+        h=RES[target];w=int(h*16/9)
+        if aspect=="9:16":w,h=h,w
+        dest=outdir/("picture_"+target+".mp4")
+        pp.run([media._tool("ffmpeg"),"-nostdin","-v","error","-i",str(path),"-vf",f"scale={w}:{h}:flags=lanczos,setsar=1","-map","0:v:0","-map","0:a?","-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",str(dest)])
+        path=dest
+    if any(media.file_sha256(p)!=h for p,h in hashes.items()):raise ValueError("Input changed during render; draft not registered")
+    info=media.probe_media(path)
+    h=RES[target];w=int(h*16/9)
+    if aspect=="9:16":w,h=h,w
+    if (info["width"],info["height"])!=(w,h):raise ValueError("Output resolution mismatch")
+    subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(path),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
+    receipt={"path":path.relative_to(root).as_posix(),"sha256":media.file_sha256(path),"resolution":target,"duration":info["duration_seconds"],"sources":list(ids),"upscale":"LANCZOS_NOT_AI" if target!="720p" else "NONE","status":"DRAFT_FINAL_REVIEW_REQUIRED"}
+    d["exports"].append(receipt);save(root,d)
+    return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
