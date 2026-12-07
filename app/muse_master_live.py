@@ -100,6 +100,9 @@ def observe(root,index,name,pilot,diagnose=False):
             j["job"]=status.get("job") or rec["job"]
             j["account_id"]=status.get("account_id") or j.get("account_id")
             if status.get("state")=="failed":j["diagnostic_code"]=status.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN"
+            else:
+                # Contrary newer evidence invalidates permission to regenerate.
+                j["state"]="RECOVERY_REQUIRED";j["diagnostic_code"]="STATUS_UNAVAILABLE";j.pop("finished_at",None)
             j.pop("check_error",None)
         except Exception as exc:j["check_error"]=direct.diagnostic_code(exc,"STATUS_UNAVAILABLE")
         save_jobs(root,index);return
