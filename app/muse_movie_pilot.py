@@ -26,6 +26,8 @@ def prepare_spec(data):
     if aspect not in ASPECTS or not isinstance(p, dict):
         raise ValueError("Invalid project or aspect")
     ep, sc = data["episode"], data["scene"]
+    if type(ep) is not int or type(sc) is not int or ep<1 or sc<1:
+        raise ValueError("Invalid episode or shot number")
     matches = [s for e in p["episodes"] if e["episodeNumber"] == ep for s in e["scenes"] if s["sceneNumber"] == sc]
     if len(matches) != 1:
         raise ValueError("Ambiguous shot")
@@ -91,7 +93,7 @@ def preflight():
     Center, _, _ = load_sdk()
     d = Center.from_saved(TOOL).discover()
     muse = d["providers"]["muse"]
-    return {"state":"CENTER_OBSERVED", "muse":{k:muse.get(k) for k in ("granted","state","production","available","busy","configured_concurrency")}}
+    return {"state":"CENTER_OBSERVED", "muse":{k:muse.get(k) for k in ("granted","state","production","account_count","available","busy","configured_concurrency","video_options")}}
 
 def run_action(data, base):
     action = data["action"]
@@ -126,7 +128,7 @@ def run_action(data, base):
     manifest = make_manifest(TOOL, project, root, task, "video", provider_prompt(s,names), [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
     binding={"task":task,"references":bindings}
     if binding_path.exists():
-        if binding_path.is_symlink() or json.loads(binding_path.read_text(encoding="utf-8"))!=binding:
+        if binding_path.is_symlink() or getattr(binding_path.lstat(),"st_file_attributes",0)&1024 or json.loads(binding_path.read_text(encoding="utf-8"))!=binding:
             raise ValueError("Shot binding already locked; inspect original task and references")
     elif action in ("prepare","submit"):
         save_new(binding_path,binding)
@@ -139,8 +141,11 @@ def run_action(data, base):
     if action=="submit" and (cap.get("production") is not True or cap.get("state")!="OBSERVED"):
         raise RuntimeError("Muse production not observed by Center")
     if action == "submit":
-        if data.get("approve") is not True or cap.get("available",0)<1:
+        if data.get("approve") is not True or not isinstance(cap.get("available"),int) or cap["available"]<1:
             raise ValueError("Explicit approval and available slot required")
+        opts=cap.get("video_options",{})
+        if s.get("durationSeconds",10) not in opts.get("duration",[]) or aspect not in opts.get("size",[]):
+            raise ValueError("Requested duration/aspect not in live Center capabilities")
         # Marker is created BEFORE attempting any submission; ambiguous attempts require status.
         marker = root / (task+".submit.json")
         save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
@@ -218,8 +223,12 @@ postButton.onclick=async()=>{
  async function draw(){
   const r=await call('post_list'),rows=Object.values(r.sources);
   modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section">'+(v.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'')+'<b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>'+(x.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(x.preview)+'"></video>':'')).join(''));
+  const container=$('dialogContent'),sources=$('postSources'),timelineNode=$('postTimeline');
+  const wrap=document.createElement('div');wrap.className='post-workspace';const left=document.createElement('section'),right=document.createElement('section');
+  left.innerHTML='<h3>01 · MEDIA POOL / QC</h3>';right.innerHTML='<h3>02 · TIMELINE / EXPORT</h3>';wrap.append(left,right);container.insertBefore(wrap,sources);left.append(sources);
+  let start=timelineNode.previousElementSibling;while(start){const next=start.nextElementSibling;right.append(start);start=next}
   function timeline(){
-   $('postTimeline').innerHTML=clips.map((v,i)=>'<div class="section"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-up="'+i+'">↑</button><button data-down="'+i+'">↓</button><button data-remove="'+i+'">Xóa</button></div><label>In (s)</label><input class="field" type="number" min="0" step=".01" data-in="'+i+'" value="'+v.in+'"><label>Out (s)</label><input class="field" type="number" min="0" step=".01" data-out="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn clip.</p>';
+   $('postTimeline').innerHTML=clips.map((v,i)=>'<div class="post-clip-row"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-up="'+i+'">↑</button><button data-down="'+i+'">↓</button><button data-remove="'+i+'">Xóa</button></div><label>In (s)</label><input class="field" type="number" min="0" step=".01" data-in="'+i+'" value="'+v.in+'"><label>Out (s)</label><input class="field" type="number" min="0" step=".01" data-out="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn clip.</p>';
   }
   timeline();
   $('postTimeline').onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const type of ['up','down','remove'])if(b.dataset[type]!==undefined){const i=Number(b.dataset[type]);if(type==='remove')clips.splice(i,1);else{const j=i+(type==='up'?-1:1);if(j>=0&&j<clips.length)[clips[i],clips[j]]=[clips[j],clips[i]]}timeline()}};
@@ -227,7 +236,7 @@ postButton.onclick=async()=>{
   async function act(fn){const result=$('postResult');const btns=[...document.querySelectorAll('#dialogContent button')];btns.forEach(b=>b.disabled=true);result.textContent='Đang xử lý...';try{await fn()}catch(e){result.textContent=e.message}finally{btns.forEach(b=>b.disabled=false)}}
   $('postImport').onclick=()=>act(async()=>{await call('post_import',{path:$('postPath').value.trim()});await draw()});
   $('postSources').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.postApprove!==undefined){const v=rows[Number(b.dataset.postApprove)];if(!v.approved&&!confirm('Đã xem video và xác nhận nhân vật, chuyển động, lời thoại, âm thanh, continuity đạt?'))return;act(async()=>{await call(v.approved?'post_reject':'post_approve',{id:v.id,review:true});if(v.approved)clips=clips.filter(c=>c.id!==v.id);await draw()})}if(b.dataset.postAdd!==undefined){const v=rows[Number(b.dataset.postAdd)];if(v.approved&&!clips.some(c=>c.id===v.id)){clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}}};
-  $('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse($('postTracks').value),subtitle:$('postSrt').value.trim(),subtitleLanguage:$('postLang').value,resolution:$('postResolution').value});$('postResult').textContent=JSON.stringify(x,null,2)});
+  $('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse($('postTracks').value),subtitle:$('postSrt').value.trim(),subtitleLanguage:$('postLang').value,resolution:$('postResolution').value});$('postResult').textContent=JSON.stringify(x,null,2);if(x.export?.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=x.export.preview;$('postResult').after(v)}});
  }
  try{await draw()}catch(e){toast(e.message)}
 };
