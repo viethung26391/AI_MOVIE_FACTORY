@@ -1,11 +1,11 @@
 """Local, non-generative media tools. Outputs are new drafts, never overwrite masters."""
 from pathlib import Path
 import json, math, subprocess, tempfile, os, uuid
-from .media import _tool,probe_media,file_sha256,render_clips,export_subtitles,MediaError
+from .media import _tool,probe_media,file_sha256,render_clips,export_subtitles,MediaError,quiet_run
 from . import dialogue_r7
 
 def run(args):
-    p=subprocess.run([str(x) for x in args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=3600)
+    p=quiet_run([str(x) for x in args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=3600)
     if p.returncode:raise MediaError(p.stderr.decode('utf-8','replace')[-1000:])
 
 def frames(video,folder):
