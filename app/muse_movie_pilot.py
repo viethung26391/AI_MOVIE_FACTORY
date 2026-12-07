@@ -1,4 +1,4 @@
-"""Local Muse test workstation. Uses the installed Center SDK, never direct provider APIs."""
+"""Local Muse-only workstation; direct local gateway, no other AI API."""
 import argparse, hashlib, json, os, re, secrets, sys, threading, webbrowser, mimetypes
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -112,7 +112,19 @@ def run_action(data, base):
         from app.muse_studio_post import process
         return process(root,aspect,data)
     p,s,aspect,names = prepare_spec(data)
-    binding_path=root/("ep-"+str(data["episode"])+"-sc-"+str(data["scene"])+".binding.json")
+    version=data.get("version",1)
+    if type(version) is not int or not 1<=version<=99:raise ValueError("Invalid shot version")
+    stem="ep-"+str(data["episode"])+"-sc-"+str(data["scene"])
+    def binding_for(v):
+        return root/(stem+("" if v==1 else "-v"+str(v))+".binding.json")
+    binding_path=binding_for(version)
+    if version>1 and not binding_path.exists():
+        from app.muse_studio_post import state,inside
+        prev= binding_for(version-1)
+        if not prev.exists():raise ValueError("Previous version does not exist")
+        previous=json.loads(inside(root,prev.name,{".json"}).read_text(encoding="utf-8"))
+        if not any(r.get("task")==previous["task"] and r.get("rejected") is True for r in state(root)["sources"].values()):
+            raise ValueError("Reject the verified previous video in QC before making a new version")
     if action == "project":
         prior=json.loads(binding_path.read_text(encoding="utf-8")) if binding_path.is_file() and not binding_path.is_symlink() else {}
         from app.muse_master_live import approved_refs
@@ -125,6 +137,7 @@ def run_action(data, base):
     paths = [safe_project_path(root,bindings[n]) for n in names]
     from app.media import file_sha256
     task = "shot-" + digest({"project":project,"ep":data["episode"],"scene":data["scene"],"refs":[file_sha256(x) for x in paths]})[:40]
+    if version>1:task="shot-"+digest({"base_task":task,"version":version})[:40]
     Center, make_manifest, execute = load_sdk()
     manifest = make_manifest(TOOL, project, root, task, "video", provider_prompt(s,names), [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
     binding={"task":task,"references":bindings}
@@ -180,22 +193,22 @@ def serve(base):
     tickets={}
     page=HTML.read_text(encoding="utf-8")
     panel=r"""<script>
-let pilotRefs={};
+let pilotRefs={},pilotVersion=1;
 const pilot=async(action,approve=false)=>{
-  const shot=current(),e=project.episodes[ep],data={action,project,aspect,episode:e.episodeNumber,scene:shot.sceneNumber,references:pilotRefs,approve,referenceTrial:approve&&Object.keys(pilotRefs).length>0};
+  const shot=current(),e=project.episodes[ep],data={action,project,aspect,episode:e.episodeNumber,scene:shot.sceneNumber,version:pilotVersion,references:pilotRefs,approve,referenceTrial:approve&&Object.keys(pilotRefs).length>0};
   const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
   const x=await response.json();if(!response.ok)throw Error(x.error);return x;
 };
 const b=document.createElement('button');b.textContent='Muse LIVE · 1 shot';b.className='primary';document.querySelector('.top').insertBefore(b,$('saveBtn'));
 b.onclick=async()=>{try{
-  pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png" value="'+esc(x.references?.[n]||'')+'">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Center</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+  pilotVersion=Number(prompt('Phiên bản cảnh: 1 = bản đầu, 2 trở lên = làm lại sau khi từ chối bản trước','1')||1);pilotRefs={}; const x=await pilot('project');modal('Muse LIVE · kiểm thử 1 shot','<p>Chép ảnh Master đã duyệt vào thư mục dự án:<br><code>'+esc(x.root)+'</code></p>'+x.masters.map((n,i)=>'<label class="label">'+esc(n)+'</label><input class="field pilot-ref" data-i="'+i+'" placeholder="MASTER/filename.png" value="'+esc(x.references?.[n]||'')+'">').join('')+'<p class="muted">Chỉ hỗ trợ shot độc lập. Prompt gốc giữ nguyên; tool nối thêm bản đồ ảnh và nguyên văn thoại nếu cần. Không tự sinh Master.</p><button id="pilotHealth">Kiểm tra Muse2API</button> <button id="pilotPrepare">Prepare</button> <button id="pilotSubmit" class="primary">Submit 1 shot</button> <button id="pilotStatus">Status</button> <button id="pilotCollect">Collect 720p</button><pre id="pilotResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
   const boundProject=project,boundEp=ep,boundSh=sh,boundAspect=aspect;
   for(const [id,action] of [['pilotHealth','preflight'],['pilotPrepare','prepare'],['pilotSubmit','submit'],['pilotStatus','status'],['pilotCollect','collect']]){
     $(id).onclick=async()=>{if(project!==boundProject||ep!==boundEp||sh!==boundSh||aspect!==boundAspect){toast('Shot đã thay đổi, mở lại LIVE.');return}
     if(action==='submit'&&!confirm('Gửi đúng một shot qua Muse2API? Nếu có ảnh reference, đây là thử nghiệm khả năng video reference của gateway. Có thể phát sinh lượt Muse.'))return;
     pilotRefs=Object.fromEntries([...document.querySelectorAll('.pilot-ref')].map(el=>[x.masters[Number(el.dataset.i)],el.value.trim()]));
     for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=true;
-    $('pilotResult').textContent='Đang gọi SDK...';
+    $('pilotResult').textContent='Đang gọi Muse2API...';
     try{const result=await pilot(action,action==='submit');$('pilotResult').textContent=JSON.stringify(result,null,2);if(result.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=result.preview;$('pilotResult').after(v)}}
     catch(e){$('pilotResult').textContent=e.message+' — Không tự gửi lại.'}
     finally{for(const el of document.querySelectorAll('#dialogContent button'))el.disabled=false}
@@ -219,16 +232,16 @@ healthBtn.onclick=checkConnection;checkConnection();
 
 const postButton=document.createElement('button');postButton.textContent='Hậu kỳ LIVE';postButton.className='primary';document.querySelector('.top').insertBefore(postButton,$('saveBtn'));
 postButton.onclick=async()=>{
- const boundProject=project,boundAspect=aspect;
+ const boundProject=project,boundAspect=aspect,boundEpisode=ep;
  const call=async(action,extra={})=>{
-  if(project!==boundProject||aspect!==boundAspect)throw Error('Dự án đã đổi');
+  if(project!==boundProject||aspect!==boundAspect||ep!==boundEpisode)throw Error('Dự án hoặc tập đã đổi');
   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,...extra})});
   const d=await res.json();if(!res.ok)throw Error(d.error);return d;
  };
  let clips=[];
  async function draw(){
   const r=await call('post_list'),rows=Object.values(r.sources);
-  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section">'+(v.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'')+'<b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>'+(x.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(x.preview)+'"></video>':'')).join(''));
+  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section">'+(v.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'')+'<b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-reject="'+i+'">Từ chối / làm lại</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><h3>GEMINI SMART CUT · JSON</h3><p>Chọn các clip đã duyệt theo thứ tự tập, nhập mục tiêu và xuất yêu cầu phân tích. Đưa video thật cùng yêu cầu sang Gemini; không gọi API Gemini.</p><label>Thời lượng mục tiêu (giây)</label><input id="gemTarget" type="number" min="0.2" step="0.1" class="field"><label><input type="checkbox" id="gemAudio"> Tôi sẽ kiểm tra thủ công mọi mốc cắt thoại/âm thanh (bỏ chọn để giữ nguyên clip có audio).</label><div class="studio-tools"><button id="gemRequest">Xuất yêu cầu Gemini JSON</button></div><textarea id="gemPlan" placeholder="Dán JSON edit plan Gemini trả về" rows="6"></textarea><button id="gemApply">Kiểm tra & áp dụng điểm cắt</button><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>'+(x.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(x.preview)+'"></video>':'')).join(''));
   const container=$('dialogContent'),sources=$('postSources'),timelineNode=$('postTimeline');
   const wrap=document.createElement('div');wrap.className='post-workspace';const left=document.createElement('section'),right=document.createElement('section');
   left.innerHTML='<h3>01 · MEDIA POOL / QC</h3>';right.innerHTML='<h3>02 · TIMELINE / EXPORT</h3>';wrap.append(left,right);container.insertBefore(wrap,sources);left.append(sources);
@@ -241,7 +254,10 @@ postButton.onclick=async()=>{
   $('postTimeline').oninput=e=>{for(const k of ['in','out'])if(e.target.dataset[k]!==undefined)clips[Number(e.target.dataset[k])][k]=Number(e.target.value)};
   async function act(fn){const result=$('postResult');const btns=[...document.querySelectorAll('#dialogContent button')];btns.forEach(b=>b.disabled=true);result.textContent='Đang xử lý...';try{await fn()}catch(e){result.textContent=e.message}finally{btns.forEach(b=>b.disabled=false)}}
   $('postImport').onclick=()=>act(async()=>{await call('post_import',{path:$('postPath').value.trim()});await draw()});
-  $('postSources').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.postApprove!==undefined){const v=rows[Number(b.dataset.postApprove)];if(!v.approved&&!confirm('Đã xem video và xác nhận nhân vật, chuyển động, lời thoại, âm thanh, continuity đạt?'))return;act(async()=>{await call(v.approved?'post_reject':'post_approve',{id:v.id,review:true});if(v.approved)clips=clips.filter(c=>c.id!==v.id);await draw()})}if(b.dataset.postAdd!==undefined){const v=rows[Number(b.dataset.postAdd)];if(v.approved&&!clips.some(c=>c.id===v.id)){clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}}};
+  $('postSources').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.postReject!==undefined){const v=rows[Number(b.dataset.postReject)];if(confirm('Từ chối cảnh này? Bản nguồn vẫn giữ nguyên. Chọn phiên bản kế tiếp khi làm lại.'))act(async()=>{await call('post_reject',{id:v.id});clips=clips.filter(c=>c.id!==v.id);await draw()});return}if(b.dataset.postApprove!==undefined){const v=rows[Number(b.dataset.postApprove)];if(!v.approved&&!confirm('Đã xem video và xác nhận nhân vật, chuyển động, lời thoại, âm thanh, continuity đạt?'))return;act(async()=>{await call(v.approved?'post_reject':'post_approve',{id:v.id,review:true});if(v.approved)clips=clips.filter(c=>c.id!==v.id);await draw()})}if(b.dataset.postAdd!==undefined){const v=rows[Number(b.dataset.postAdd)];if(v.approved&&!clips.some(c=>c.id===v.id)){clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}}};
+  const gemArgs=()=>({ids:clips.map(v=>v.id),target_ms:Math.round(Number($('gemTarget').value)*1000),episode:boundProject.episodes[boundEpisode].episodeNumber,reviewed_audio:$('gemAudio').checked});
+  $('gemRequest').onclick=()=>act(async()=>{const r=await call('post_gemini_request',gemArgs());saveProductionJson(r.request,'GEMINI_EDIT_REQUEST.json');$('postResult').textContent='Gửi JSON và các video sau tới Gemini:\n'+r.sources.map(s=>s.path+' · '+s.sha256).join('\n')});
+  $('gemApply').onclick=()=>act(async()=>{if(!confirm('Đã xem video và kiểm tra các điểm cắt, không mất thoại hoặc hành động quan trọng?'))return;const r=await call('post_gemini_validate',{...gemArgs(),plan:JSON.parse($('gemPlan').value),review:true});clips=r.clips.map(v=>({...v,path:rows.find(x=>x.id===v.id).path}));timeline();$('postResult').textContent='JSON hợp lệ · '+r.duration_ms/1000+'s. Kiểm tra timeline rồi render.'});
   $('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse($('postTracks').value),subtitle:$('postSrt').value.trim(),subtitleLanguage:$('postLang').value,resolution:$('postResolution').value});$('postResult').textContent=JSON.stringify(x,null,2);if(x.export?.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=x.export.preview;$('postResult').after(v)}});
  }
  try{await draw()}catch(e){toast(e.message)}
