@@ -114,6 +114,12 @@ def run_action(data, base):
                         links[jid]={"label":f"EP {epn} · S{scn}: "+str(titles.get((epn,scn),""))[:160],"version":int(m[3] or 1)}
                     except (OSError,ValueError,KeyError,TypeError):continue
         snapshot["shot_jobs"]=links
+        from app import muse_auto_production as auto, muse_master_live as masters, muse_shot_cards as shots
+        active=0
+        for other in base.glob("muse-direct-*"):
+            if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
+            active+=len(shots.pending(other))+sum(j.get("state") not in masters.TERMINAL for j in masters.jobs(other).values())
+        snapshot["capacity"]=auto.dispatch_capacity(snapshot,active)
         return snapshot
     if action in ("connection_set","connection_clear"):
         from app import muse_direct_connection as direct
@@ -159,6 +165,8 @@ def run_action(data, base):
         result=muse_master_live.process(data,root,project,sys.modules[__name__])
         if action=="master_list":
             result["jobs"]=mq.overlay(root,result["jobs"]);result["queue"]=mq.view(root)
+        elif action in ("master_status","master_collect") and result.get("job"):
+            result["job"]=mq.overlay(root,{data.get("asset"):result["job"]})[data.get("asset")]
         return result
     if action.startswith("post_"):
         from app.muse_studio_post import process
@@ -357,7 +365,7 @@ def serve(base,desktop=False):
                             from datetime import datetime, timezone
                             metrics=auto.dispatch_capacity(pool,active)
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
-                            master_capacity=metrics["capacity"] if pool.get("state")=="OBSERVED" else 0
+                            master_capacity=metrics["capacity"] if pool.get("state")=="OBSERVED" and type(metrics["free"]) is int and metrics["free"]>0 else 0
                             # Alternate preference across passes; refresh capacity on next pass, never double dispatch.
                             if turn%2==1 and mq.dispatch(root,sys.modules[__name__],master_capacity):continue
                             if (root/auto.QUEUE).is_file() and any(q.get("running") and any(i["state"]=="QUEUED" for i in q["items"].values()) for q in auto.read(root)["episodes"].values()):
@@ -867,8 +875,8 @@ window.museMasterBatch=async(items,action)=>{
      break;
     }
     if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:item.name,row:x.master,job:x.job}}));
-    if(x.state==='SUBMISSION_UNVERIFIED')throw Error('Chưa xác minh gửi. Không gửi lại.');
-    if(x.state==='FAILED')throw Error('Muse xác nhận thất bại. Mở chi tiết thẻ để xem nguyên nhân.');
+    if(action!=='master_status'&&x.state==='SUBMISSION_UNVERIFIED')throw Error('Chưa xác minh gửi. Không gửi lại.');
+    if(action!=='master_status'&&x.state==='FAILED')throw Error('Muse xác nhận thất bại. Mở chi tiết thẻ để xem nguyên nhân.');
     report.ok++;
    }catch(e){report.failed++;report.errors.push(item.name+': '+e.message)}
    report.done++;publish();
