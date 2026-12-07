@@ -183,7 +183,7 @@ def run_action(data, base):
         if (info["width"],info["height"])!=ASPECTS[aspect]:
             raise RuntimeError("Muse output not native 720p")
         from app.muse_studio_post import register
-        registered=register(root,path.relative_to(root).as_posix(),aspect,("DIRECT_MUSE_VERIFIED" if direct else "CENTER_MUSE_VERIFIED"),result["sha256"],task)
+        registered=register(root,path.relative_to(root).as_posix(),aspect,("DIRECT_MUSE_VERIFIED" if direct else "CENTER_MUSE_VERIFIED"),result["sha256"],task,shot={"episode":data["episode"],"scene":data["scene"],"version":version})
         return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"],"post_source":registered["source"]}
     # Do not relay raw SDK receipts, tokens, or provider response bodies to browser.
     return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
@@ -239,39 +239,72 @@ async function checkConnection(){
 }
 healthBtn.onclick=checkConnection;checkConnection();
 
-const postButton=document.createElement('button');postButton.textContent='Hậu kỳ LIVE';postButton.className='primary';document.querySelector('.top').insertBefore(postButton,$('saveBtn'));
-postButton.onclick=async()=>{
- const boundProject=project,boundAspect=aspect,boundEpisode=ep;
- const call=async(action,extra={})=>{
-  if(project!==boundProject||aspect!==boundAspect||ep!==boundEpisode)throw Error('Dự án hoặc tập đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,...extra})});
-  const d=await res.json();if(!res.ok)throw Error(d.error);return d;
- };
- let clips=[];
- async function draw(){
-  const r=await call('post_list'),rows=Object.values(r.sources);
-  modal('POSTPRODUCTION LIVE · FFmpeg','<p>Thư mục dự án: <code>'+esc(r.root)+'</code></p><p>Video Muse Collect sẽ vào registry tự động. Có thể chép video 720p (kể cả 30s/60s) vào thư mục rồi nhập đường dẫn tương đối.</p><input class="field" id="postPath" placeholder="MEDIA/clip.mp4"><button id="postImport">Kiểm tra & nhập video</button><hr><div id="postSources">'+rows.map((v,i)=>'<div class="section">'+(v.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'')+'<b>'+esc(v.path)+'</b> · '+v.duration.toFixed(2)+'s · '+esc(v.origin)+'<br><span class="tag">'+(v.approved?'LOCAL APPROVED':'REVIEW REQUIRED')+'</span><div class="studio-tools"><button data-post-approve="'+i+'">'+(v.approved?'Bỏ duyệt':'Duyệt nội dung')+'</button><button data-post-reject="'+i+'">Từ chối / làm lại</button><button data-post-add="'+i+'" '+(v.approved?'':'disabled')+'>Thêm timeline</button></div></div>').join('')+'</div><h3>Timeline · thứ tự xuất phim</h3><div id="postTimeline"></div><h3>GEMINI SMART CUT · JSON</h3><p>Chọn các clip đã duyệt theo thứ tự tập, nhập mục tiêu và xuất yêu cầu phân tích. Đưa video thật cùng yêu cầu sang Gemini; không gọi API Gemini.</p><label>Thời lượng mục tiêu (giây)</label><input id="gemTarget" type="number" min="0.2" step="0.1" class="field"><label><input type="checkbox" id="gemAudio"> Tôi sẽ kiểm tra thủ công mọi mốc cắt thoại/âm thanh (bỏ chọn để giữ nguyên clip có audio).</label><div class="studio-tools"><button id="gemRequest">Xuất yêu cầu Gemini JSON</button></div><textarea id="gemPlan" placeholder="Dán JSON edit plan Gemini trả về" rows="6"></textarea><button id="gemApply">Kiểm tra & áp dụng điểm cắt</button><label class="label">Audio / SFX tracks (JSON: path, offset giây, volume 0–2)</label><textarea id="postTracks" rows="3">[]</textarea><label class="label">Phụ đề SRT đã căn thời gian với bản dựng (tùy chọn)</label><input id="postSrt" class="field" placeholder="AUDIO/final.srt"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select><label class="label">Xuất phim</label><select id="postResolution"><option>720p</option><option>1080p</option><option>2K</option><option>4K</option></select><p>Upscale hiện dùng Lanczos FFmpeg, không phải AI super-resolution. Video đầu ra vẫn là bản nháp cần duyệt cuối.</p><button class="primary full" id="postRender">Render bản dựng</button><pre id="postResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><h3>Bản dựng đã xuất</h3>'+r.exports.map(x=>'<p>'+esc(x.path)+' · '+esc(x.resolution)+' · '+esc(x.status)+'</p>'+(x.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(x.preview)+'"></video>':'')).join(''));
-  const container=$('dialogContent'),sources=$('postSources'),timelineNode=$('postTimeline');
-  const wrap=document.createElement('div');wrap.className='post-workspace';const left=document.createElement('section'),right=document.createElement('section');
-  left.innerHTML='<h3>01 · MEDIA POOL / QC</h3>';right.innerHTML='<h3>02 · TIMELINE / EXPORT</h3>';wrap.append(left,right);container.insertBefore(wrap,sources);left.append(sources);
-  let start=timelineNode.previousElementSibling;while(start){const next=start.nextElementSibling;right.append(start);start=next}
-  function timeline(){
-   $('postTimeline').innerHTML=clips.map((v,i)=>'<div class="post-clip-row"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-up="'+i+'">↑</button><button data-down="'+i+'">↓</button><button data-remove="'+i+'">Xóa</button></div><label>In (s)</label><input class="field" type="number" min="0" step=".01" data-in="'+i+'" value="'+v.in+'"><label>Out (s)</label><input class="field" type="number" min="0" step=".01" data-out="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn clip.</p>';
-  }
-  timeline();
-  $('postTimeline').onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const type of ['up','down','remove'])if(b.dataset[type]!==undefined){const i=Number(b.dataset[type]);if(type==='remove')clips.splice(i,1);else{const j=i+(type==='up'?-1:1);if(j>=0&&j<clips.length)[clips[i],clips[j]]=[clips[j],clips[i]]}timeline()}};
-  $('postTimeline').oninput=e=>{for(const k of ['in','out'])if(e.target.dataset[k]!==undefined)clips[Number(e.target.dataset[k])][k]=Number(e.target.value)};
-  async function act(fn){const result=$('postResult');const btns=[...document.querySelectorAll('#dialogContent button')];btns.forEach(b=>b.disabled=true);result.textContent='Đang xử lý...';try{await fn()}catch(e){result.textContent=e.message}finally{btns.forEach(b=>b.disabled=false)}}
-  $('postImport').onclick=()=>act(async()=>{await call('post_import',{path:$('postPath').value.trim()});await draw()});
-  $('postSources').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.postReject!==undefined){const v=rows[Number(b.dataset.postReject)];if(confirm('Từ chối cảnh này? Bản nguồn vẫn giữ nguyên. Chọn phiên bản kế tiếp khi làm lại.'))act(async()=>{await call('post_reject',{id:v.id});clips=clips.filter(c=>c.id!==v.id);await draw()});return}if(b.dataset.postApprove!==undefined){const v=rows[Number(b.dataset.postApprove)];if(!v.approved&&!confirm('Đã xem video và xác nhận nhân vật, chuyển động, lời thoại, âm thanh, continuity đạt?'))return;act(async()=>{await call(v.approved?'post_reject':'post_approve',{id:v.id,review:true});if(v.approved)clips=clips.filter(c=>c.id!==v.id);await draw()})}if(b.dataset.postAdd!==undefined){const v=rows[Number(b.dataset.postAdd)];if(v.approved&&!clips.some(c=>c.id===v.id)){clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}}};
-  const gemArgs=()=>({ids:clips.map(v=>v.id),target_ms:Math.round(Number($('gemTarget').value)*1000),episode:boundProject.episodes[boundEpisode].episodeNumber,reviewed_audio:$('gemAudio').checked});
-  $('gemRequest').onclick=()=>act(async()=>{const r=await call('post_gemini_request',gemArgs());saveProductionJson(r.request,'GEMINI_EDIT_REQUEST.json');$('postResult').textContent='Gửi JSON và các video sau tới Gemini:\n'+r.sources.map(s=>s.path+' · '+s.sha256).join('\n')});
-  $('gemApply').onclick=()=>act(async()=>{if(!confirm('Đã xem video và kiểm tra các điểm cắt, không mất thoại hoặc hành động quan trọng?'))return;const r=await call('post_gemini_validate',{...gemArgs(),plan:JSON.parse($('gemPlan').value),review:true});clips=r.clips.map(v=>({...v,path:rows.find(x=>x.id===v.id).path}));timeline();$('postResult').textContent='JSON hợp lệ · '+r.duration_ms/1000+'s. Kiểm tra timeline rồi render.'});
-  $('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse($('postTracks').value),subtitle:$('postSrt').value.trim(),subtitleLanguage:$('postLang').value,resolution:$('postResolution').value});$('postResult').textContent=JSON.stringify(x,null,2);if(x.export?.preview){const v=document.createElement('video');v.className='post-media-preview';v.controls=true;v.preload='metadata';v.src=x.export.preview;$('postResult').after(v)}});
- }
- try{await draw()}catch(e){toast(e.message)}
-};
 
+// One authoritative post workspace, mounted inside steps 4–7. No modal.
+const postDrafts=new WeakMap();
+window.musePostWorkspace=async(host,step)=>{
+ const boundProject=project,boundAspect=aspect,boundEpisode=ep,episode=project.episodes[ep].episodeNumber;
+ let map=postDrafts.get(project);if(!map){map=new Map();postDrafts.set(project,map)}
+ const key=aspect+':'+episode;
+ if(!map.has(key))map.set(key,{clips:[],tracks:'[]',srt:'',lang:'en',target:'',audio:false,plan:'',draft:'',final:'',resolution:'2K'});
+ const d=map.get(key);
+ const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode;
+ async function call(action,extra={}){
+  if(!alive())throw Error('Dự án hoặc tập đã đổi');
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,...extra})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+ }
+ const q=id=>host.querySelector('#'+id);
+ const btn=(id,label,extra='')=>'<button id="'+id+'" '+extra+'>'+label+'</button>';
+ const video=v=>v?.preview?'<video class="post-media-preview" controls preload="metadata" src="'+esc(v.preview)+'"></video>':'<p class="muted">Không có preview đã xác minh.</p>';
+ const label=v=>v.shot?'EP '+v.shot.episode+' / S'+v.shot.scene+' / V'+v.shot.version:'Chưa gán cảnh · chọn thủ công';
+ const sourceCard=(v,i,review)=>'<section class="studio-panel">'+video(v)+'<h3>'+esc(label(v))+'</h3><p>'+esc(v.path)+' · '+v.duration.toFixed(2)+'s</p><span class="tag">'+(v.approved?'ĐÃ DUYỆT':v.rejected?'TỪ CHỐI':'CHỜ DUYỆT')+'</span><div class="studio-tools">'+(review?'<button data-qc="'+i+'" data-review="approve" '+(v.approved||!v.preview?'disabled':'')+'>Duyệt</button><button data-qc="'+i+'" data-review="reject" '+(v.rejected?'disabled':'')+'>Từ chối / làm lại</button>':'<button data-add="'+i+'">Thêm timeline</button>')+'</div></section>';
+ const exportLabel=v=>v.resolution+' · '+Number(v.duration).toFixed(2)+'s · '+(v.episode==null?'chưa gán tập':'EP '+v.episode)+' · '+v.path;
+ const result='<pre id="postResult" class="studio-code" style="max-height:220px;white-space:pre-wrap"></pre>';
+ let busy=false;
+ async function draw(message=''){
+  const r=await call('post_list');if(!alive())return;
+  const rows=Object.values(r.sources).filter(v=>v.shot?.episode==null||v.shot.episode===episode);
+  const exports=r.exports.filter(v=>v.episode==null||v.episode===episode);
+  const drafts=exports.filter(v=>v.resolution==='720p');
+  const options=(list,selected)=>'<option value="">Chọn bản phim…</option>'+list.map((v,i)=>'<option value="'+i+'" '+(v.path===selected?'selected':'')+'>'+esc(exportLabel(v))+'</option>').join('');
+  if(step===8){
+   host.innerHTML='<section class="studio-panel"><h3>Video 720p · EP '+episode+'</h3><p>Video Collect vào đây tự động. Nạp local chỉ khi cần; không upscale tại bước duyệt.</p><input id="postPath" class="field" placeholder="MEDIA/clip.mp4 (đường dẫn trong dự án)">'+btn('postImport','Nhập video 720p')+'<p class="muted">'+esc(r.root)+'</p></section><div class="studio-grid">'+rows.map((v,i)=>sourceCard(v,i,true)).join('')+'</div>'+(!rows.length?'<p>Chưa có video đã xác minh.</p>':'')+result;
+   q('postImport').onclick=()=>act(async()=>{await call('post_import',{path:q('postPath').value.trim()});await draw('Đã kiểm tra và nhập video.')});
+   host.querySelectorAll('[data-qc]').forEach(b=>b.onclick=()=>act(async()=>{const v=rows[Number(b.dataset.qc)],ok=b.dataset.review==='approve';if(!confirm(ok?'Xác nhận đã xem và duyệt nội dung video?':'Từ chối video, giữ nguyên file nguồn để làm lại cảnh?'))return;await call(ok?'post_approve':'post_reject',{id:v.id,review:ok});if(!ok)d.clips=d.clips.filter(c=>c.id!==v.id);await draw(ok?'Đã duyệt.':'Đã từ chối. Sang Làm phim và chọn phiên bản kế tiếp.')}));
+  }else if(step===9){
+   const approvedRows=rows.filter(v=>v.approved);
+   host.innerHTML='<div class="post-workspace"><section><h3>MEDIA POOL · ĐÃ DUYỆT</h3><p>EP '+episode+' · '+approvedRows.length+' video</p>'+approvedRows.map((v,i)=>sourceCard(v,i,false)).join('')+'</section><section><h3>TIMELINE · CẮT / GHÉP</h3><div id="postTimeline"></div><details open><summary>Gemini Smart Cut · JSON</summary><p>Gửi video và yêu cầu JSON sang Gemini, dán JSON kết quả về. Không cần API Gemini.</p><label>Thời lượng mục tiêu (giây)</label><input id="gemTarget" class="field" type="number" min=".2" step=".1"><label class="check"><input id="gemAudio" type="checkbox"> Tôi kiểm tra thủ công mọi mốc cắt âm thanh / thoại.</label>'+btn('gemRequest','Xuất yêu cầu Gemini')+'<textarea id="gemPlan" rows="5" placeholder="Dán JSON phân tích"></textarea>'+btn('gemApply','Kiểm tra & áp dụng')+'</details><details><summary>Âm thanh / phụ đề</summary><label>Audio / SFX tracks (JSON)</label><textarea id="postTracks" rows="3"></textarea><label>Phụ đề SRT (đường dẫn trong dự án)</label><input id="postSrt" class="field"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select></details><div class="studio-tools">'+btn('postRender','Dựng phim 720p','class="primary"')+'</div>'+result+'<div id="postPreview"></div></section></div>';
+   const field=(id,k,check=false)=>{const el=q(id);if(check)el.checked=d[k];else el.value=d[k];el.oninput=()=>{d[k]=check?el.checked:el.value}};
+   field('gemTarget','target');field('gemAudio','audio',true);field('gemPlan','plan');field('postTracks','tracks');field('postSrt','srt');field('postLang','lang');
+   function timeline(){q('postTimeline').innerHTML=d.clips.map((v,i)=>'<div class="post-clip-row"><b>'+esc(v.path)+'</b><div class="studio-tools"><button data-move="up" data-index="'+i+'">↑</button><button data-move="down" data-index="'+i+'">↓</button><button data-move="remove" data-index="'+i+'">Xóa</button></div><label>IN (s)</label><input class="field" type="number" min="0" step=".01" data-time="in" data-index="'+i+'" value="'+v.in+'"><label>OUT (s)</label><input class="field" type="number" min="0" step=".01" data-time="out" data-index="'+i+'" value="'+v.out+'"></div>').join('')||'<p>Chưa chọn video.</p>'}
+   timeline();
+   q('postTimeline').onclick=e=>{const b=e.target.closest('[data-move]');if(!b||busy)return;const i=Number(b.dataset.index),m=b.dataset.move;if(m==='remove')d.clips.splice(i,1);else{const j=i+(m==='up'?-1:1);if(j>=0&&j<d.clips.length)[d.clips[i],d.clips[j]]=[d.clips[j],d.clips[i]]}timeline()};
+   q('postTimeline').oninput=e=>{const el=e.target;if(el.dataset.time)d.clips[Number(el.dataset.index)][el.dataset.time]=Number(el.value)};
+   host.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{if(busy)return;const v=approvedRows[Number(b.dataset.add)];if(!d.clips.some(c=>c.id===v.id)){d.clips.push({id:v.id,path:v.path,in:0,out:v.duration});timeline()}});
+   const gemArgs=()=>({ids:d.clips.map(v=>v.id),target_ms:Math.round(Number(d.target)*1000),reviewed_audio:d.audio});
+   q('gemRequest').onclick=()=>act(async()=>{const x=await call('post_gemini_request',gemArgs());saveProductionJson(x.request,'GEMINI_EDIT_REQUEST.json');q('postResult').textContent='Gửi video thật cùng JSON:\n'+x.sources.map(v=>v.path).join('\n')});
+   q('gemApply').onclick=()=>act(async()=>{if(!confirm('Đã xem video và kiểm tra các mốc cắt?'))return;const x=await call('post_gemini_validate',{...gemArgs(),plan:JSON.parse(d.plan),review:true});d.clips=x.clips.map(v=>({...v,path:rows.find(a=>a.id===v.id).path}));timeline();q('postResult').textContent='Điểm cắt hợp lệ · '+x.duration_ms/1000+'s'});
+   q('postRender').onclick=()=>act(async()=>{const x=await call('post_render',{clips:d.clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),tracks:JSON.parse(d.tracks),subtitle:d.srt.trim(),subtitleLanguage:d.lang,resolution:'720p'});d.draft=x.export.path;d.final=x.export.path;if(alive()){q('postResult').textContent='Bản dựng 720p đã xác minh. Sang bước 06 để upscale hoặc 07 để xuất.';q('postPreview').innerHTML=video(x.export)}});
+  }else if(step===14){
+   host.innerHTML='<section class="studio-panel"><h3>Upscale bản dựng 720p</h3><p>Không dựng lại timeline, không gọi Muse. FFmpeg Lanczos, không phải AI Super Resolution.</p><label class="label">Bản dựng</label><select id="draftSelect">'+options(drafts,d.draft)+'</select><label class="label">Độ phân giải</label><select id="upRes"><option>1080p</option><option>2K</option><option>4K</option></select><div class="studio-tools">'+btn('upRun','Upscale','class="primary"')+'</div><div id="postPreview"></div>'+result+'</section>';
+   q('upRes').value=d.resolution;q('upRes').onchange=()=>d.resolution=q('upRes').value;
+   const selected=()=>q('draftSelect').value===''?null:drafts[Number(q('draftSelect').value)];
+   q('draftSelect').onchange=()=>{const v=selected();d.draft=v?.path||'';q('postPreview').innerHTML=video(v)};
+   if(drafts.length===1&&!d.draft){q('draftSelect').value='0';d.draft=drafts[0].path}q('postPreview').innerHTML=video(selected());
+   q('upRun').onclick=()=>act(async()=>{const v=selected();if(!v)throw Error('Chọn bản dựng 720p từ bước 05.');const x=await call('post_upscale',{path:v.path,sha256:v.sha256,resolution:d.resolution});d.final=x.export.path;if(alive()){q('postPreview').innerHTML=video(x.export);q('postResult').textContent=x.state+' · '+x.export.resolution+' · '+x.export.path}});
+  }else{
+   host.innerHTML='<section class="studio-panel"><h3>Duyệt cuối & xuất MP4</h3><label class="label">Bản phim</label><select id="finalSelect">'+options(exports,d.final)+'</select><div id="postPreview"></div><div id="finalActions"></div>'+result+'</section>';
+   const selected=()=>q('finalSelect').value===''?null:exports[Number(q('finalSelect').value)];
+   function show(){const v=selected();d.final=v?.path||'';q('postPreview').innerHTML=video(v);q('finalActions').innerHTML=v?'<p class="studio-code">'+esc(v.path)+' · SHA-256 '+esc(v.sha256)+'</p>'+btn('finalApprove','Duyệt phim & xác minh xuất','class="primary" '+(!v.preview?'disabled':'')):'<p>Chọn phim đã dựng.</p>';if(v){q('finalApprove').onclick=()=>act(async()=>{if(!confirm('Đã xem toàn bộ phim và duyệt bản này để xuất?'))return;const x=await call('post_finalize',{path:v.path,sha256:v.sha256,review:true});if(!alive())return;q('postResult').textContent='FINAL_APPROVED · '+x.export.sha256+'\nFile: '+r.root+'\\'+x.export.path;if(x.export.preview){const a=document.createElement('a');a.href=x.export.preview;a.download='EP_'+episode+'_'+x.export.resolution+'.mp4';a.textContent='Tải MP4 đã duyệt';q('finalActions').append(a)}})}}
+   q('finalSelect').onchange=show;if(exports.length===1&&!d.final)q('finalSelect').value='0';show();
+  }
+  if(message&&q('postResult'))q('postResult').textContent=message;
+ }
+ async function act(fn){if(busy)return;busy=true;const output=q('postResult');const btns=[...host.querySelectorAll('button')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);if(output)output.textContent='Đang xử lý…';try{await fn()}catch(e){if(alive()&&q('postResult'))q('postResult').textContent=e.message}finally{busy=false;btns.forEach(b=>b.disabled=false)}}
+ host.innerHTML='<p>Đang đọc thư viện video đã xác minh…</p>';
+ try{await draw()}catch(e){if(alive())host.textContent=e.message}
+};
 window.museMasterLive=async(asset)=>{
  const boundProject=project,boundAspect=aspect;
  const call=async(action,extra={})=>{
@@ -391,7 +424,7 @@ if(DESKTOP_FLAG){
             elif r.get("state")=="POST_REGISTRY":
                 for row in list(r["sources"].values())+r["exports"]:row["preview"]=ticket(row)
             elif r.get("state")=="MEDIA_VERIFIED":r["preview"]=ticket(r["post_source"])
-            elif r.get("state")=="DRAFT_RENDERED":r["export"]["preview"]=ticket(r["export"])
+            elif r.get("state") in ("DRAFT_RENDERED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):r["export"]["preview"]=ticket(r["export"])
 
         def do_POST(self):
             if not self.valid_host() or self.path!="/pilot" or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):
@@ -410,7 +443,7 @@ if(DESKTOP_FLAG){
                         threading.Thread(target=self.server.shutdown,daemon=True).start()
                         return
                     r=run_action(d,base)
-                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED"):self.attach_previews(d,r)
+                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
