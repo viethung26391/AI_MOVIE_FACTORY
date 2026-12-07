@@ -32,7 +32,9 @@ def bindings(root):
         except (ValueError,KeyError,OSError,TypeError):continue
 
 def snapshot(root,project,aspect,pilot):
+    from . import muse_auto_production as auto
     progress=read(root)
+    graph=auto.graph(project);latest_sources=auto.latest_sources(root)
     by_scene={}
     for b in bindings(root):
         key=(b["episode"],b["scene"])
@@ -50,6 +52,9 @@ def snapshot(root,project,aspect,pilot):
                 missing=[n for n in required if n not in approved]
             except (ValueError,KeyError,OSError) as exc:
                 blocked=str(exc)[:180]
+            readiness=auto.readiness(root,project,ep,sc,g=graph,sources=latest_sources)
+            blocked=blocked or readiness["error"]
+            if len(required)+len(readiness["frames"])>10:blocked="More than 10 image references"
             versions=[]
             for b in entries:
                 task=b["task"]
@@ -58,10 +63,11 @@ def snapshot(root,project,aspect,pilot):
                 receipt=(root/(task+".direct.receipt.json")).exists()
                 attempted=(root/(task+".submit.json")).exists()
                 phase=("APPROVED" if source.get("approved") else "REJECTED" if source.get("rejected") else "REVIEW_REQUIRED") if source else rec.get("state") or ("PROCESSING" if receipt else "SUBMISSION_UNVERIFIED" if attempted else "PREPARED")
+                if source and not source.get("rejected") and not auto.current(root,source,latest_sources):phase="STALE"
                 versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"source":source})
             latest=versions[-1] if versions else None
-            can_create=not blocked and not missing and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
-            result.append({"episode":ep,"scene":sc,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
+            can_create=not blocked and not missing and not readiness["wait"] and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
+            result.append({"episode":ep,"scene":sc,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"waiting":readiness["wait"],"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
     return {"state":"SHOT_REGISTRY","scenes":result}
 
 def pending(root):
