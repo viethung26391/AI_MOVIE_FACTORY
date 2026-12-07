@@ -22,7 +22,7 @@ def resolve(p,ep,ref):
     found=[]
     for (e,n),s in m.items():
         ids={str(s.get("sceneId","")).upper(),f"EP{e:04d}_SC{n:03d}",f"EP{e}_S{n}",f"EP{e:02d}_SC{n:02d}",f"EP{e:03d}_SC{n:03d}"}
-        if e==ep:ids.update({f"S{n:02d}",f"SC{n:03d}",f"SC{n:02d}",f"S{n}",f"SCENE_{n:03d}"})
+        if e==ep:ids.update({f"S{n:02d}",f"S{n:03d}",f"SC{n:03d}",f"SC{n:02d}",f"S{n}",f"SCENE_{n:03d}",f"SCENE_{n:02d}",f"SHOT_{n:03d}",f"SHOT_{n:02d}"})
         if ref and ref in ids:found.append((e,n))
     if len(found)!=1:raise ValueError("Unresolved scene reference: "+ref[:100])
     return found[0]
@@ -132,6 +132,9 @@ def references(root,p,aspect,ep,sc,strict=False):
     sources=latest_sources(root)
     r=readiness(root,p,ep,sc,strict,sources=sources)
     if r["error"] or r["wait"]:raise ValueError(r["error"] or "Waiting for "+", ".join(r["wait"]))
+    for proof in r["lineage"]:
+        src=sources[(proof["episode"],proof["scene"])]
+        post.verify(root,src["path"],aspect,proof["id"])
     refs={}
     for dep,which in r["frames"]:
         refs[f"CONTINUITY_EP{dep[0]}_S{dep[1]}_{which.upper()}_FRAME"]=frame(root,aspect,sources[dep],which)
@@ -145,7 +148,7 @@ def queue_action(root,p,aspect,data,pilot,rows):
     q=episodes.setdefault(str(ep),{"running":False,"strict":False,"items":{}})
     if action=="queue_pause":q["running"]=False
     elif action=="queue_resume":
-        if not q["items"]:raise ValueError("No queue")
+        if not any(x["state"]=="QUEUED" for x in q["items"].values()):raise ValueError("No queued scene")
         q["running"]=True
     elif action=="queue_add":
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
@@ -197,3 +200,5 @@ def dispatch(root,base,pilot,capacity):
             except Exception:
                 item["state"]="UNVERIFIED"
             write(root,d);return
+        if not any(x["state"] in ("QUEUED","DISPATCHING") for x in q["items"].values()):
+            q["running"]=False;write(root,d)
