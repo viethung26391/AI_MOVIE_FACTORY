@@ -172,10 +172,13 @@ def run_action(data, base):
             expected=[r["versions"][-1]["source"]["id"] for r in ep_rows if r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
             if not ep_rows or len(expected)!=len(ep_rows) or data.get("ids")!=expected:
                 raise ValueError("Smart Cut requires all current approved scenes in script order")
-            if action=="post_smart_proxy":return smart.export(root,aspect,data)
+            if action=="post_smart_proxy":
+                from app import muse_global_editor as glob
+                return glob.export(root,aspect,data) if data.get("global_v3") is True else smart.export(root,aspect,data)
             if action.startswith("post_frame_"):
                 from app import muse_frame_editor as frame
-                validated=frame.validate(root,aspect,data)
+                from app import muse_global_editor as glob
+                validated=glob.validate(root,aspect,data) if data.get("global_v3") is True else frame.validate(root,aspect,data)
                 if action=="post_frame_validate":
                     validated["waveform"]=frame.timeline_waveform(root,aspect,validated["inventory"])
                     frame.save_qa(root,data["episode"],validated)
@@ -550,12 +553,12 @@ window.musePostWorkspace=async(host,step)=>{
    try{const stored=JSON.parse(localStorage.getItem(storage)||'null');if(stored&&typeof stored==='object'){for(const k of ['clips','tracks','srt','lang','target','audio','plan','draft','final','resolution','smartCuts','smartPlan','smartTarget','smartIds','frameDraft','frameUndo','frameRedo','frameZoom','frameQaAck'])if(stored[k]!==undefined)d[k]=stored[k]}}catch(_){}
    function persist(){try{localStorage.setItem(storage,JSON.stringify(d))}catch(_){}}
    let sceneRows=[],approvedRows=[],sourceMap=new Map(),lastSignature='';
-   host.innerHTML='<div class="cinema-editor"><section class="cinema-library"><div class="cinema-panelbar"><b>DANH SÁCH CẢNH</b><span id="editCount" class="tag"></span></div><div id="editList"></div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>PROGRAM MONITOR</b><span class="tag">720p</span></div><div id="postPreview">'+video(null)+'</div><div id="monitorInfo" class="muted small">Chọn cảnh trên timeline để xem.</div><div class="studio-tools">'+btn('playTimeline','Xem liên tục')+btn('resetTimeline','Khôi phục điểm cắt')+'</div></section><section class="cinema-inspector"><div class="cinema-panelbar"><b>EDIT INSPECTOR</b></div><details open><summary>Gemini Smart Cut PRO</summary><p>1. Xuất video 360p có Global/Local Frame lớn, waveform thật và thumbnail nhúng mỗi 15 frame.</p><label>Thời lượng mục tiêu (giây, có thể bỏ trống)</label><input id="gemTarget" class="field" type="number" min=".5" step=".5">'+btn('gemRequest','Tạo video phân tích + thumbnail','class="primary"')+'<div id="gemFiles"></div><p>2. Gửi video, SCENE_MAP.json, SMART_CUT_SCHEMA.json và prompt cho Gemini.</p><label>Nhập JSON kết quả</label><input id="gemImport" type="file" accept=".json,application/json"><textarea id="gemPlan" rows="5" placeholder="Hoặc dán JSON kết quả"></textarea>'+btn('gemValidate','Kiểm tra & xem đề xuất')+'<div id="gemCutsReview"></div><label><input id="gemAudio" type="checkbox"> Tôi đã xem các điểm cắt và kiểm tra thoại / âm thanh.</label>'+btn('gemApply','Duyệt & ghép 720p','class="primary"')+'<p class="muted">Không gửi API Gemini, không dùng video 360p làm nguồn dựng.</p></details><details><summary>Âm thanh / phụ đề</summary><label>Audio / SFX tracks (JSON)</label><textarea id="postTracks" rows="3"></textarea><label>Phụ đề SRT (đường dẫn trong dự án)</label><input id="postSrt" class="field"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select></details><div class="studio-tools">'+btn('postRender','Dựng phim 720p','class="primary"')+'</div>'+result+'</section></div><section class="cinema-timeline"><div class="cinema-panelbar"><b>TIMELINE · TỰ XẾP THEO KỊCH BẢN</b><span id="timelineStats" class="tag"></span></div><div id="timelineRuler" class="cinema-ruler"></div><div class="cinema-track"><span class="track-label">V1</span><div id="timelineBlocks" class="cinema-blocks"></div></div><div class="cinema-track secondary"><span class="track-label">A1</span><span>Âm thanh gốc của cảnh · SFX trong inspector</span></div><div class="cinema-track secondary"><span class="track-label">CC</span><span>Phụ đề SRT tùy chọn</span></div><div class="cinema-panelbar"><b>ĐIỂM CẮT IN / OUT</b></div><div id="postTimeline"></div><section id="frameWorkspace" class="frame-workspace" hidden></section></section>';
+   host.innerHTML='<div class="cinema-editor"><section class="cinema-library"><div class="cinema-panelbar"><b>DANH SÁCH CẢNH</b><span id="editCount" class="tag"></span></div><div id="editList"></div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>MÀN HÌNH XEM PHIM</b><span class="tag">720p</span></div><div id="postPreview">'+video(null)+'</div><div id="monitorInfo" class="muted small">Chọn cảnh trên timeline để xem.</div><div class="studio-tools">'+btn('playTimeline','Xem liên tục')+btn('resetTimeline','Khôi phục điểm cắt')+'</div></section><section class="cinema-inspector"><div class="cinema-panelbar"><b>HẬU KỲ PHIM TỔNG</b></div><details open><summary>Gemini · Cắt phim điện ảnh</summary><p>1. Ghép toàn bộ cảnh đã duyệt thành phim gốc 720p. Xuất bản phân tích có số frame lớn trên từng khung hình và sóng âm thật.</p><input id="gemTarget" type="hidden" value="">'+btn('gemRequest','Ghép phim gốc & tạo gói Gemini','class="primary"')+'<div id="gemFiles"></div><p>2. Tải 1 video + 2 JSON bên trên, gửi cùng prompt. Chỉ nhập file kết quả Gemini của đúng gói.</p><label>Nhập JSON kết quả</label><input id="gemImport" type="file" accept=".json,application/json"><textarea id="gemPlan" rows="5" placeholder="Hoặc dán JSON kết quả"></textarea>'+btn('gemValidate','Kiểm tra & xem đề xuất')+'<div id="gemCutsReview"></div><label><input id="gemAudio" type="checkbox"> Tôi đã xem các điểm cắt và kiểm tra thoại / âm thanh.</label>'+btn('gemApply','Duyệt & cắt phim 720p','class="primary"')+'<p class="muted">Không gửi API Gemini, không dùng video 360p làm nguồn dựng.</p></details><details><summary>Âm thanh / phụ đề</summary><label>Audio / SFX tracks (JSON)</label><textarea id="postTracks" rows="3"></textarea><label>Phụ đề SRT (đường dẫn trong dự án)</label><input id="postSrt" class="field"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select></details><div class="studio-tools">'+btn('postRender','Duyệt & xuất bản 720p','class="primary"')+'</div>'+result+'</section></div><section class="cinema-timeline"><div hidden><div class="cinema-panelbar"><b>TIMELINE · TỰ XẾP THEO KỊCH BẢN</b><span id="timelineStats" class="tag"></span></div><div id="timelineRuler" class="cinema-ruler"></div><div class="cinema-track"><span class="track-label">V1</span><div id="timelineBlocks" class="cinema-blocks"></div></div><div class="cinema-track secondary"><span class="track-label">A1</span><span>Âm thanh gốc của cảnh · SFX trong inspector</span></div><div class="cinema-track secondary"><span class="track-label">CC</span><span>Phụ đề SRT tùy chọn</span></div><div class="cinema-panelbar"><b>ĐIỂM CẮT IN / OUT</b></div><div id="postTimeline"></div></div><section id="frameWorkspace" class="frame-workspace"></section></section>';
    const field=(id,k,check=false)=>{const el=q(id);if(check)el.checked=!!d[k];else el.value=d[k]??'';el.oninput=()=>{d[k]=check?el.checked:el.value;persist()}};
    field('gemTarget','target');field('gemAudio','audio',true);field('gemPlan','plan');field('postTracks','tracks');field('postSrt','srt');field('postLang','lang');
    const complete=()=>d.clips.length>0&&d.clips.every(v=>v.id&&Number.isFinite(v.in)&&Number.isFinite(v.out)&&v.in>=0&&v.out>v.in&&v.out<=v.duration+.001);
    const smartValid=()=>Array.isArray(d.smartCuts)&&Array.isArray(d.smartIds)&&JSON.stringify(d.smartIds)===JSON.stringify(d.clips.map(v=>v.id));
-   const displayClips=()=>frameValid()?frameDisplay():smartValid()?d.smartCuts:d.clips;
+   const displayClips=()=>d.clips;
    function controls(){const ok=complete()&&!busy;for(const id of ['postRender','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;q('playTimeline').disabled=!displayClips().some(v=>v.id)}
    function clearSmart(){d.smartCuts=null;d.smartPlan=null;d.smartIds=null;d.smartTarget=null;d.frameDraft=null;d.frameUndo=[];d.frameRedo=[];d.frameQaAck=false;d.audio=false;q('gemAudio').checked=false;q('gemCutsReview').textContent='';}
    function drawTrack(){
@@ -603,7 +606,7 @@ window.musePostWorkspace=async(host,step)=>{
    for(const id of ['timelineBlocks','editList'])q(id).onclick=e=>{const b=e.target.closest('[data-monitor]');if(!b)return;playing=false;monitorAt(Number(b.dataset.monitor))};
    q('playTimeline').onclick=()=>{playing=true;monitorAt(0,true)};
    q('resetTimeline').onclick=()=>{clearSmart();for(const v of d.clips){v.in=0;v.out=v.duration}timeline();drawFrameWorkspace();persist()};
-   const gemArgs=()=>({ids:d.clips.map(v=>v.id),target_ms:Math.round(Number(d.target||0)*1000)});
+   const gemArgs=()=>({ids:d.clips.map(v=>v.id),target_ms:0,global_v3:true});
    const getPlan=()=>JSON.parse(d.plan);
    const saveText=(name,value,type='text/plain')=>{const url=URL.createObjectURL(new Blob([value],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),15000)};
    function appendDownload(container,label,row){
@@ -612,22 +615,25 @@ window.musePostWorkspace=async(host,step)=>{
    }
    q('gemRequest').onclick=()=>act(async()=>{
     if(!complete())throw Error('Duyệt đủ cảnh trước.');
-    const x=await call('post_smart_proxy',{...gemArgs(),frame_v2:true});if(!alive())return;
+    const x=await call('post_smart_proxy',gemArgs());if(!alive())return;
     const f=q('gemFiles');f.replaceChildren();
-    const label=document.createElement('p');label.textContent='Gói phân tích · '+(x.analysis.total_ms/1000).toFixed(2)+'s · '+x.analysis.thumbnails.length+' bảng ảnh';f.append(label);
-    const aid=document.createElement('small');aid.textContent='Analysis ID: '+x.analysis.analysis_id;aid.style.overflowWrap='anywhere';f.append(aid);
-    appendDownload(f,'Tải video 360p + thumbnail nhúng',x.analysis.proxy);
-    x.analysis.thumbnails.forEach((row,i)=>appendDownload(f,'Thumbnail '+(i+1),row));
-    for(const [title,fn] of [['Tải SCENE_MAP.json',()=>saveText('SCENE_MAP.json',JSON.stringify(x.analysis,(k,v)=>k==='preview'?undefined:v,2),'application/json')],['Tải SMART_CUT_SCHEMA.json',()=>saveText('SMART_CUT_SCHEMA.json',JSON.stringify(x.schema_document,null,2),'application/json')],['Tải prompt',()=>saveText('GEMINI_PROMPT.txt',x.prompt_text)],['Copy prompt',async()=>{try{await navigator.clipboard.writeText(x.prompt_text);q('postResult').textContent='Đã copy prompt.'}catch(e){saveText('GEMINI_PROMPT.txt',x.prompt_text)}}]]){
+    const label=document.createElement('p');label.textContent='Gói phim tổng · '+x.analysis.total_frames+' frame · '+(x.analysis.total_ms/1000).toFixed(2)+'s';f.append(label);
+    const aid=document.createElement('small');aid.textContent='Mã phân tích: '+x.analysis.analysis_id;aid.style.overflowWrap='anywhere';f.append(aid);
+    appendDownload(f,'Tải video phân tích · '+x.analysis.filenames.video,x.analysis.proxy);
+    for(const [title,fn] of [['Tải bản đồ phim JSON',()=>saveText(x.analysis.filenames.map,JSON.stringify(x.analysis,(k,v)=>k==='preview'?undefined:v,2),'application/json')],['Tải quy chuẩn JSON',()=>saveText(x.analysis.filenames.schema,JSON.stringify(x.schema_document,null,2),'application/json')],['Tải prompt',()=>saveText(x.analysis.filenames.prompt,x.prompt_text)],['Sao chép prompt',async()=>{try{await navigator.clipboard.writeText(x.prompt_text);q('postResult').textContent='Đã sao chép prompt.'}catch(e){saveText(x.analysis.filenames.prompt,x.prompt_text)}}]]){
      const b=document.createElement('button');b.textContent=title;b.onclick=fn;f.append(b)
     }
     const t=document.createElement('textarea');t.readOnly=true;t.rows=4;t.value=x.prompt_text;f.append(t);
-    q('postPreview').innerHTML=video(x.analysis.proxy);q('monitorInfo').textContent='ANALYSIS ONLY · 360p + FRAME HUD + WAVEFORM + embedded 0.5s thumbnails';
+    q('postPreview').innerHTML=video(x.analysis.proxy);q('monitorInfo').textContent='BẢN PHÂN TÍCH · 360p · GLOBAL FRAME · SÓNG ÂM';
+    const empty={schema:'HUNGPV_SMART_CUT_V3',analysis_id:x.analysis.analysis_id,master_sha256:x.analysis.master.sha256,fps:30,total_frames:x.analysis.total_frames,discard_segments:[],protected_dialogue:[],qa_alerts:[]};
+    const v=await call('post_frame_validate',{...gemArgs(),plan:empty});if(!alive())return;
+    d.plan='';q('gemPlan').value='';q('gemImport').value='';d.frameDraft={inventory:v.inventory,plan:v.plan,wire_plan:v.wire_plan,edits:v.edits,waveform:v.waveform,baseline:true};d.frameUndo=[];d.frameRedo=[];invalidateReview();timeline();drawFrameWorkspace();persist();
     q('postResult').textContent='Gói đã lưu: '+x.root+'\\'+x.analysis.proxy.path.split('/')[0]+'\\';
    });
-   function frameValid(){return !!(d.frameDraft&&Array.isArray(d.frameDraft.inventory?.scenes)&&JSON.stringify(d.frameDraft.inventory.scenes.map(r=>r.source_id))===JSON.stringify(d.clips.map(v=>v.id)))}
+   function frameValid(){return !!(d.frameDraft&&d.frameDraft.wire_plan?.schema==='HUNGPV_SMART_CUT_V3'&&Array.isArray(d.frameDraft.inventory?.source_scenes)&&JSON.stringify(d.frameDraft.inventory.source_scenes.map(r=>r.source_id))===JSON.stringify(d.clips.map(v=>v.id)))}
    const frameSeconds=n=>(n/30).toFixed(3)+'s';
-   const sceneLabel=n=>'S'+String(n).padStart(3,'0');
+   const sceneLabel=n=>n===0?'TOÀN PHIM':'Cảnh '+String(n).padStart(3,'0');
+   const vi=v=>({HIGH:'Cao',MEDIUM:'Trung bình',LOW:'Thấp',CRITICAL:'Nghiêm trọng',PROMPT_TEXT_LEAK:'Lộ chữ kỹ thuật',STYLE_DRIFT:'Lệch phong cách',CHARACTER_DRIFT:'Lệch nhân vật',PROP_DRIFT:'Lệch đạo cụ',ENVIRONMENT_DRIFT:'Lệch bối cảnh',VISUAL_ARTIFACT:'Lỗi hình ảnh',ANATOMY_ERROR:'Lỗi giải phẫu',MOTION_ERROR:'Lỗi chuyển động',CONTINUITY_ERROR:'Lỗi liên tục',AUDIO_ISSUE:'Lỗi âm thanh',LIP_SYNC_ERROR:'Lỗi khớp khẩu hình',KEEP_AS_IS:'Giữ nguyên',TRIMMED_OUT:'Cắt bỏ',MANUAL_REVIEW:'Kiểm tra thủ công',RERENDER_SCENE:'Tạo lại cảnh',LAST_KEEP_BEFORE:'Frame giữ cuối trước cắt',FIRST_DISCARD:'Frame bỏ đầu',LAST_DISCARD:'Frame bỏ cuối',FIRST_KEEP_AFTER:'Frame giữ đầu sau cắt'}[v]||v);
    const clone=v=>JSON.parse(JSON.stringify(v));
    const draft=()=>d.frameDraft;
    function model(){
@@ -639,27 +645,27 @@ window.musePostWorkspace=async(host,step)=>{
      let pos=0;
      for(const e of cuts){
       const a=e.start_frame,b=e.end_frame_exclusive;
-      if(!Number.isInteger(a)||!Number.isInteger(b)||a<pos||a>=b||b>r.frames){blocked.push('Invalid/overlapping cut '+sceneLabel(r.scene));continue}
-      if(marks.some(p=>p.scene===r.scene&&a<Math.min(r.frames,p.end_frame_exclusive+5)&&b>Math.max(0,p.start_frame-5)))blocked.push(sceneLabel(r.scene)+' · cut '+(e.index+1)+' overlaps protected dialogue + 5F');
+      if(!Number.isInteger(a)||!Number.isInteger(b)||a<pos||a>=b||b>r.frames){blocked.push('Điểm cắt sai hoặc chồng lấn '+sceneLabel(r.scene));continue}
+      if(marks.some(p=>p.scene===r.scene&&a<Math.min(r.frames,p.end_frame_exclusive+5)&&b>Math.max(0,p.start_frame-5)))blocked.push(sceneLabel(r.scene)+' · cut '+(e.index+1)+' chồng lấn thoại/SFX + 5F');
       if(a>pos)keep.push({scene:r.scene,id:r.source_id,a:pos,b:a});
       discard.push({scene:r.scene,id:r.source_id,a,b,index:e.index});
       pos=b;
      }
      if(pos<r.frames)keep.push({scene:r.scene,id:r.source_id,a:pos,b:r.frames});
-     if(!keep.some(k=>k.scene===r.scene))blocked.push(sceneLabel(r.scene)+' cannot remove entire scene');
+     if(!keep.some(k=>k.scene===r.scene))blocked.push(sceneLabel(r.scene)+' không được bỏ toàn bộ phim');
     }
     total=keep.reduce((n,s)=>n+s.b-s.a,0);
     return {keep,discard,blocked,total,removed:x.inventory.total_frames-total};
    }
    function frameDisplay(){return (model()?.keep||[]).map(k=>({...d.clips.find(v=>v.id===k.id),in:k.a/30,out:k.b/30}))}
-   const frameArgs=()=>({...gemArgs(),plan:draft().plan,edits:draft().edits});
+   const frameArgs=()=>({...gemArgs(),plan:draft().wire_plan,edits:draft().edits});
    function invalidateReview(){d.audio=false;q('gemAudio').checked=false;d.frameQaAck=false;}
    function changedPlan(){clearSmart();invalidateReview();drawFrameWorkspace();timeline();persist()}
    q('gemImport').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){q('postResult').textContent='JSON quá lớn.';return}d.plan=await file.text();q('gemPlan').value=d.plan;changedPlan()};
    q('gemPlan').oninput=()=>{d.plan=q('gemPlan').value;changedPlan()};
    function drawFrameWorkspace(){
     const host2=q('frameWorkspace');if(!host2)return;
-    if(!frameValid()){host2.hidden=true;host2.replaceChildren();return}
+    if(!frameValid()){host2.hidden=false;host2.innerHTML='<div class="frame-header"><b>GLOBAL FRAME EDITOR · 30 FPS</b></div><div class="frame-monitors"><div><b>TRƯỚC CẮT</b>'+video(null)+'</div><div><b>SAU CẮT</b>'+video(null)+'</div></div><p class="muted">Ghép phim gốc & tạo gói Gemini để hiện timeline toàn phim. Không còn cắt theo giây.</p>';return}
     host2.hidden=false;
     const x=draft(),m=model(),inv=x.inventory,qa=x.plan.qa_alerts,zoom=Number(d.frameZoom||1);
     const severe=qa.some(a=>['HIGH','CRITICAL'].includes(a.severity)&&a.recommended_action==='RERENDER_SCENE');
@@ -670,13 +676,13 @@ window.musePostWorkspace=async(host,step)=>{
       for(const r of inv.scenes){
        const xs=m.discard.filter(k=>k.scene===r.scene);let pos=0;
        let chunks='';
-       const part=(a,b,cls,idx)=>b>a?'<button class="frame-range '+cls+'" style="flex:'+(b-a)+'" title="'+sceneLabel(r.scene)+' · local F'+a+'–'+b+' · '+(b-a)+'F" '+(idx!=null?'data-cut-focus="'+idx+'"':'')+'>'+((b-a)>=30?b-a+'F':'')+'</button>':'';
+       const part=(a,b,cls,idx)=>b>a?'<button class="frame-range '+cls+'" style="flex:'+(b-a)+'" title="'+sceneLabel(r.scene)+' · Global F'+a+'–'+b+' · '+(b-a)+'F" '+(idx!=null?'data-cut-focus="'+idx+'"':'')+'>'+((b-a)>=30?b-a+'F':'')+'</button>':'';
        for(const k of xs){chunks+=part(pos,k.a,'frame-keep');chunks+=part(k.a,k.b,'frame-discard',k.index);pos=k.b}chunks+=part(pos,r.frames,'frame-keep');
        html+='<div class="frame-scene" style="flex:'+r.frames+'"><div class="frame-scene-name">'+sceneLabel(r.scene)+' · F'+r.global_start_frame+'–'+(r.global_start_frame+r.frames)+'</div><div class="frame-parts">'+chunks+'</div></div>';
       }
      }else{
       let pos=0;
-      for(const s of m.keep){const count=s.b-s.a;html+='<div class="frame-scene frame-after" style="flex:'+count+'" title="'+sceneLabel(s.scene)+' · source F'+s.a+'–'+s.b+'"><div class="frame-scene-name">'+sceneLabel(s.scene)+' · F'+pos+'–'+(pos+count)+'</div><div class="frame-parts"><div class="frame-range frame-keep" style="flex:1">'+count+'F</div></div></div>';pos+=count}
+      for(const s of m.keep){const count=s.b-s.a;html+='<div class="frame-scene frame-after" style="flex:'+count+'" title="'+sceneLabel(s.scene)+' · frame gốc F'+s.a+'–'+s.b+'"><div class="frame-scene-name">'+sceneLabel(s.scene)+' · F'+pos+'–'+(pos+count)+'</div><div class="frame-parts"><div class="frame-range frame-keep" style="flex:1">'+count+'F</div></div></div>';pos+=count}
      }
      return '<div class="frame-scroll"><div class="frame-bar" style="width:'+(zoom*100)+'%;min-width:'+(Math.max(500,zoom*total/2))+'px">'+html+'</div></div>';
     };
@@ -694,14 +700,14 @@ window.musePostWorkspace=async(host,step)=>{
      }).join('');
      return '<div class="frame-scroll"><div style="width:'+(zoom*100)+'%;min-width:'+width+'px"><svg class="frame-waveform" viewBox="0 0 '+bins+' 40" preserveAspectRatio="none"><path d="'+bars+'" fill="none" stroke="#73d8b4" stroke-width="0.8"/></svg></div></div><small class="muted">A1 · Biên độ âm thanh thật, đồng bộ frame</small>';
     };
-    const qaHtml=qa.length?qa.map(a=>'<div class="frame-qa-alert"><b>'+sceneLabel(a.scene)+' · '+esc(a.severity)+' · '+esc(a.issue_type)+'</b><small>F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' · '+esc(a.recommended_action)+'</small><p>'+esc(a.detail)+'</p></div>').join(''):'<p class="muted">Không có cảnh báo QA trong JSON.</p>';
+    const qaHtml=qa.length?qa.map(a=>'<div class="frame-qa-alert"><b>'+sceneLabel(a.scene)+' · '+esc(vi(a.severity))+' · '+esc(vi(a.issue_type))+'</b><small>F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' · '+esc(vi(a.recommended_action))+'</small><p>'+esc(a.detail)+'</p></div>').join(''):'<p class="muted">Không có cảnh báo QA trong JSON.</p>';
     const cards=x.plan.discard_segments.map((cut,i)=>{
      const e=x.edits[i],r=inv.scenes.find(r=>r.scene===cut.scene),a=e.start_frame,b=e.end_frame_exclusive;
      const number=(side,val,min,max)=>'<div class="frame-adjust"><button data-frame-nudge="'+i+':'+side+':-1">−1F</button><input type="number" step="1" min="'+min+'" max="'+max+'" value="'+val+'" data-frame-field="'+i+':'+side+'"><button data-frame-nudge="'+i+':'+side+':1">+1F</button></div>';
-     return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(cut.confidence)+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (exclusive)</small><div class="frame-fields"><div><label>LOCAL IN (frame)</label>'+number('start_frame',a,0,b-1)+'</div><div><label>LOCAL OUT (exclusive)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
+     return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(vi(cut.confidence))+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (exclusive)</small><div class="frame-fields"><div><label>FRAME BẮT ĐẦU BỎ</label>'+number('start_frame',a,0,b-1)+'</div><div><label>FRAME GIỮ TIẾP (không tính vào đoạn bỏ)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
     }).join('');
-    const protectedHtml=(x.plan.protected_dialogue||[]).map(a=>'<p>'+sceneLabel(a.scene)+' · F'+a.start_frame+'–'+a.end_frame_exclusive+' + 5F · '+esc(a.dialogue)+'</p>').join('')||'<p class="muted">Không có đoạn thoại được định vị trong JSON; vẫn phải nghe và duyệt thủ công.</p>';
-    host2.innerHTML='<div class="frame-header"><b>FRAME ACCURATE EDITOR · 30 FPS</b><span class="tag">BEFORE / AFTER</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử 360p đã cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>DIALOGUE LOCK · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CONTINUITY QA · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Preview là file 360p riêng, không xuất thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
+    const protectedHtml=(x.plan.protected_dialogue||[]).map(a=>'<p>'+sceneLabel(a.scene)+' · F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' + 5F · '+esc(a.dialogue)+'</p>').join('')||'<p class="muted">Không có đoạn thoại được định vị trong JSON; vẫn phải nghe và duyệt thủ công.</p>';
+    host2.innerHTML='<div class="frame-header"><b>GLOBAL FRAME EDITOR · 30 FPS</b><span class="tag">BEFORE / AFTER</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử 360p đã cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.concat(m.keep.filter(s=>s.b-s.a<9).map(s=>'Đoạn giữ F'+s.a+'–'+s.b+' ngắn dưới 9F; kiểm tra chớp hình.')).map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>BẢO VỆ THOẠI / ÂM THANH · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CẢNH BÁO CHẤT LƯỢNG · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Bản xem thử là video 360p riêng, không phải thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
     if(q('frameQaAck'))q('frameQaAck').onchange=e=>{d.frameQaAck=e.target.checked;persist()};
     q('frameZoom').onchange=e=>{d.frameZoom=Number(e.target.value);persist();drawFrameWorkspace()};
     q('frameUndo').onclick=()=>history(-1);q('frameRedo').onclick=()=>history(1);
@@ -749,7 +755,7 @@ window.musePostWorkspace=async(host,step)=>{
    }
    async function inspect(index){
     await act(async()=>{const x=await call('post_frame_stills',{...frameArgs(),index});if(!alive())return;
-     q('frameInspect').innerHTML='<div class="frame-stills">'+x.stills.map(s=>'<figure><img src="'+esc(s.preview||'')+'"><figcaption>'+esc(s.label)+' · LOCAL F'+s.frame+' · GLOBAL F'+s.global_frame+'</figcaption></figure>').join('')+'</div>';
+     q('frameInspect').innerHTML='<div class="frame-stills">'+x.stills.map(s=>'<figure><img src="'+esc(s.preview||'')+'"><figcaption>'+esc(vi(s.label))+' · GLOBAL F'+s.global_frame+'</figcaption></figure>').join('')+'</div>';
     });
    }
    q('gemValidate').onclick=()=>act(async()=>{
@@ -758,7 +764,7 @@ window.musePostWorkspace=async(host,step)=>{
      const x=await call('post_frame_validate',{...gemArgs(),plan:getPlan()});
      if(!alive())return;
      d.smartCuts=null;d.smartPlan=null;d.smartIds=null;d.smartTarget=null;
-     d.frameDraft={inventory:x.inventory,plan:x.plan,edits:x.edits,waveform:x.waveform};d.frameUndo=[];d.frameRedo=[];invalidateReview();
+     d.frameDraft={inventory:x.inventory,plan:x.plan,wire_plan:x.wire_plan,edits:x.edits,waveform:x.waveform};d.frameUndo=[];d.frameRedo=[];invalidateReview();
      q('gemCutsReview').textContent='JSON hợp lệ · '+x.plan.discard_segments.length+' đề xuất · xem timeline BEFORE / AFTER phía dưới.';
      timeline();drawFrameWorkspace();persist();q('postResult').textContent='Chưa cắt ghép. Kiểm tra đề xuất, xem thử và duyệt.';
      q('frameWorkspace').scrollIntoView({block:'nearest'});
@@ -779,16 +785,8 @@ window.musePostWorkspace=async(host,step)=>{
    q('gemApply').onclick=()=>act(renderFrame);
    q('postRender').onclick=()=>act(async()=>{
     if(frameValid()){await renderFrame();return}
-    if(!complete())throw Error('Duyệt đủ cảnh và kiểm tra điểm cắt.');
-    if(d.plan&&!smartValid())throw Error('Có JSON chưa được kiểm tra; bấm Kiểm tra & xem đề xuất hoặc xóa JSON.');
-    playing=false;
-    let x;
-    if(smartValid()){
-     if(!d.audio)throw Error('Xác nhận đã kiểm tra âm thanh.');
-     x=await call('post_smart_render',{ids:d.smartIds,target_ms:d.smartTarget,plan:d.smartPlan,...mixArgs(),review:true})
-    }else x=await call('post_render',{clips:d.clips.map(({id,in:a,out:b})=>({id,in:a,out:b})),...mixArgs(),resolution:'720p'});
-    d.draft=x.export.path;d.final=x.export.path;persist();
-    if(alive()){q('postResult').textContent='Bản dựng 720p đã xác minh. Sang bước 06 hoặc 07.';q('postPreview').innerHTML=video(x.export);q('monitorInfo').textContent='PROGRAM · bản dựng 720p đã xác minh'}
+    throw Error('Tạo gói phim tổng và kiểm tra đề xuất trước khi xuất phim.');
+
    });
    await sync();drawFrameWorkspace();
    async function tick(){if(!alive())return;if(!busy&&!host.contains(document.activeElement)){try{await sync()}catch(e){if(alive())q('postResult').textContent=e.message}}if(alive())setTimeout(tick,6000)}
