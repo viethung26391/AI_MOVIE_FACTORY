@@ -93,9 +93,13 @@ def select_export(d,data):
     return row
 
 def verify_sources(root,aspect,d,row):
+    from . import muse_auto_production as auto
+    current_sources=auto.latest_sources(root)
     for h in row["sources"]:
         src=d["sources"].get(h)
         if not src or not src.get("approved"):raise ValueError("Source approval changed; render must be reviewed again")
+        if src.get("shot") and not auto.current(root,src,current_sources):
+            raise ValueError("Continuity changed; render must be reviewed again")
         verify(root,src["path"],aspect,h)
 
 def episode_value(data):
