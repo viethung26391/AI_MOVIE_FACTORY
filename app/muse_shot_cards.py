@@ -1,0 +1,97 @@
+"""Shared scene-card view and read-only recovery of direct Muse video receipts."""
+import json, re, os, uuid
+from . import muse_studio_post as post, muse_master_live as master, muse_direct_connection as direct
+
+INDEX="SHOT_PROGRESS.json"
+BINDING=re.compile(r"ep-(\d+)-sc-(\d+)(?:-v(\d+))?\.binding\.json")
+TASK=re.compile(r"shot-[0-9a-f]{40}")
+TERMINAL={"FAILED","MEDIA_VERIFIED"}
+
+def read(root):
+    if not (root/INDEX).exists():return {}
+    return json.loads(post.inside(root,INDEX,{".json"}).read_text(encoding="utf-8"))
+
+def save(root,index):
+    read(root)
+    tmp=root/("shot-progress-"+uuid.uuid4().hex+".tmp")
+    try:
+        with tmp.open("x",encoding="utf-8") as f:
+            json.dump(index,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,root/INDEX)
+    finally:tmp.unlink(missing_ok=True)
+
+def bindings(root):
+    for p in root.glob("ep-*-sc-*.binding.json"):
+        m=BINDING.fullmatch(p.name)
+        if not m:continue
+        try:
+            row=json.loads(post.inside(root,p.name,{".json"}).read_text(encoding="utf-8"))
+            task=row.get("task")
+            if not isinstance(task,str) or not TASK.fullmatch(task):continue
+            yield {"episode":int(m[1]),"scene":int(m[2]),"version":int(m[3] or 1),"task":task,"references":row["references"]}
+        except (ValueError,KeyError,OSError,TypeError):continue
+
+def snapshot(root,project,aspect,pilot):
+    progress=read(root)
+    by_scene={}
+    for b in bindings(root):
+        key=(b["episode"],b["scene"])
+        by_scene.setdefault(key,[]).append(b)
+    sources=post.state(root)["sources"]
+    result=[]
+    for e in project["episodes"]:
+        for s in e["scenes"]:
+            ep,sc=e["episodeNumber"],s["sceneNumber"]
+            entries=sorted(by_scene.get((ep,sc),[]),key=lambda b:b["version"])
+            required=[];missing=[];blocked=None
+            try:
+                _,_,_,required=pilot.prepare_spec({"project":project,"aspect":aspect,"episode":ep,"scene":sc})
+                approved=master.approved_refs(root,required)
+                missing=[n for n in required if n not in approved]
+            except (ValueError,KeyError,OSError) as exc:
+                blocked=str(exc)[:180]
+            versions=[]
+            for b in entries:
+                task=b["task"]
+                rec=progress.get(task,{})
+                source=next((v for v in sources.values() if v.get("task")==task),None)
+                receipt=(root/(task+".direct.receipt.json")).exists()
+                attempted=(root/(task+".submit.json")).exists()
+                phase=("APPROVED" if source.get("approved") else "REJECTED" if source.get("rejected") else "REVIEW_REQUIRED") if source else rec.get("state") or ("PROCESSING" if receipt else "SUBMISSION_UNVERIFIED" if attempted else "PREPARED")
+                versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"source":source})
+            latest=versions[-1] if versions else None
+            can_create=not blocked and not missing and (not latest or latest["state"] in ("PREPARED","REJECTED"))
+            result.append({"episode":ep,"scene":sc,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"]=="REJECTED" else latest["version"] if latest else 1)})
+    return {"state":"SHOT_REGISTRY","scenes":result}
+
+def pending(root):
+    progress=read(root)
+    sources={v.get("task") for v in post.state(root)["sources"].values()}
+    return [b for b in bindings(root) if b["task"] not in sources and progress.get(b["task"],{}).get("state") not in TERMINAL and (root/(b["task"]+".direct.receipt.json")).is_file()]
+
+def observe(root,b):
+    task=b["task"];index=read(root);row=index.setdefault(task,{})
+    try:
+        rec=json.loads(post.inside(root,task+".direct.receipt.json",{".json"}).read_text(encoding="utf-8"))
+        if rec.get("task")!=task or rec.get("kind")!="video":raise ValueError("Receipt mismatch")
+        manifest=rec["manifest"]
+        if manifest.get("task")!=task or manifest.get("operation")!="video" or manifest.get("size") not in post.ASPECTS:raise ValueError("Manifest mismatch")
+        center=direct.Direct.from_saved("movie")
+        status=direct.execute(center,root,manifest,task,"status")
+        row["job"]=status.get("job") or rec["job"]
+        row["account_id"]=status.get("account_id") or row.get("account_id")
+        phase=status["state"]
+        if phase=="failed":row["state"]="FAILED"
+        elif phase=="completed":
+            row["state"]="DOWNLOADING";save(root,index)
+            result=direct.execute(center,root,manifest,task,"collect")
+            if result.get("kind")!="video" or not result.get("decoded"):raise ValueError("Verified video required")
+            post.register(root,result["relative_path"],manifest["size"],"DIRECT_MUSE_VERIFIED",result["sha256"],task,shot={k:b[k] for k in ("episode","scene","version")})
+            row["state"]="MEDIA_VERIFIED"
+        elif phase=="started":row["state"]="PROCESSING"
+        else:row["state"]="STATUS_UNKNOWN"
+        row.pop("error",None)
+    except Exception:
+        row["error"]="STATUS_OR_MEDIA_UNVERIFIED"
+        if row.get("state")!="DOWNLOADING":row["state"]="RECOVERY_REQUIRED"
+    save(root,index)
