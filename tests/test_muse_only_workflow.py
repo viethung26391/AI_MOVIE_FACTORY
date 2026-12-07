@@ -7,7 +7,8 @@ from app import muse_direct_connection as direct, muse_gemini_edit as gem
 
 class MuseOnlyTests(unittest.TestCase):
     def test_token_ram_and_probe(self):
-        c=Mock();c.base="http://127.0.0.1:18610"
+        c=Mock();c.base=direct.VM_BASE
+        c.health.return_value={"gateway_models":{"data":[{"id":"muse-image"}]}}
         try:
             with patch("app.providers.MuseClient",return_value=c):
                 r=direct.configure(c.base,"test-key")
