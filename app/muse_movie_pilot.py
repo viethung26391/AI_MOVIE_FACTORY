@@ -463,20 +463,44 @@ window.museMasterRegistry=async()=>{
   if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters,jobs:x.jobs||{}}}));
  }finally{masterPollBusy=false}
 };
-window.museMasterAction=async(asset,action)=>{
- if(masterBusy)return;
+window.museMasterBatch=async(items,action)=>{
+ if(masterBusy||!Array.isArray(items)||!items.length)return;
  const boundProject=project,boundAspect=aspect;
  if(!['master_submit','master_regenerate','master_approve'].includes(action))return;
+ const title={master_submit:'Tạo ảnh',master_regenerate:'Tạo lại',master_approve:'Duyệt'}[action];
+ if((items.length>1||action==='master_regenerate')&&!confirm(title+' '+items.length+' Master? '+(action==='master_approve'?'Xác nhận đã xem các ảnh được chọn.':'Có thể phát sinh lượt Muse; giữ nguyên ảnh và checkpoint cũ.')))return;
  masterBusy=true;
+ const report={total:items.length,done:0,ok:0,failed:0,errors:[],busy:true};
+ const publish=()=>window.dispatchEvent(new CustomEvent('muse-master-batch',{detail:{project:boundProject,...report,errors:[...report.errors]}}));
+ publish();
  try{
-  // Tạo lại is an explicit generation request; the backend preserves prior files and enforces terminal state.
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,approve:action!=='master_approve',review:action==='master_approve'})});
-  const x=await res.json();if(!res.ok)throw Error(x.error);
-  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:asset.name,row:x.master,job:x.job}}));
-  if(x.state==='SUBMISSION_UNVERIFIED')toast('Chưa xác minh gửi ảnh. Không gửi lại.');
- }catch(e){toast(e.message)}finally{masterBusy=false}
- if(project===boundProject&&aspect===boundAspect)window.museMasterRegistry().catch(()=>{});
+  for(const item of items){
+   if(project!==boundProject||aspect!==boundAspect)break;
+   try{
+    const data={action,project:boundProject,aspect:boundAspect,asset:item.name,approve:action!=='master_approve',review:action==='master_approve'};
+    if(action!=='master_submit')data.expected_task=item.task;
+    if(action==='master_approve')data.expected_sha256=item.sha256;
+    let x;
+    for(let attempt=0;attempt<10;attempt++){
+     const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
+     x=await res.json();
+     // Only a confirmed pre-dispatch lock rejection is safe to retry.
+     if(res.status===409&&x.error==='Pilot busy'&&attempt<9){await new Promise(r=>setTimeout(r,600+attempt*300));continue}
+     if(!res.ok)throw Error(x.error||'Request failed');
+     break;
+    }
+    if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:item.name,row:x.master,job:x.job}}));
+    if(x.state==='SUBMISSION_UNVERIFIED'||x.state==='FAILED')throw Error('Chưa xác minh hoặc Muse báo lỗi; không gửi lại.');
+    report.ok++;
+   }catch(e){report.failed++;report.errors.push(item.name+': '+e.message)}
+   report.done++;publish();
+  }
+ }finally{
+  masterBusy=false;report.busy=false;publish();
+  if(project===boundProject&&aspect===boundAspect)window.museMasterRegistry().catch(()=>{});
+ }
 };
+window.museMasterAction=(asset,action,expected={})=>window.museMasterBatch([{name:asset.name,...expected}],action);
 window.museMasterLive=asset=>window.museMasterAction(asset,'master_submit');
 let monitorBusy=false;
 async function monitor(){
