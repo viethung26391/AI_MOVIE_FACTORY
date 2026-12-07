@@ -158,8 +158,9 @@ def process(root,aspect,data):
     for item in data["clips"]:
         row=d["sources"][item["id"]]
         if episode is not None and row.get("shot",{}).get("episode") not in (None,episode):raise ValueError("Source belongs to another episode")
-        if not row["approved"] or row["id"] in ids:raise ValueError("Every source must be approved and unique")
-        ids.add(row["id"]);ordered_ids.append(row["id"])
+        if not row["approved"] or (row["id"] in ids and data.get("_smart_validated") is not True):raise ValueError("Every source must be approved and unique")
+        if row["id"] not in ids:ordered_ids.append(row["id"])
+        ids.add(row["id"])
         p,h,info=verify(root,row["path"],aspect,row["id"])
         a,b=float(item["in"]),float(item["out"])
         if not math.isfinite(a+b) or not 0<=a<b<=info["duration_seconds"]+.001:raise ValueError("Invalid trim interval")
