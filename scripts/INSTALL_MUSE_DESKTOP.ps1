@@ -22,9 +22,17 @@ if ($Listener) {
         $OldExe = Join-Path $InstallRoot 'HUNGPV_MUSE_MOVIE_FACTORY_PRO.exe'
         if (Test-Path -LiteralPath $OldExe) { Start-Process -FilePath $OldExe }
         else { Start-Process 'http://127.0.0.1:19731/' }
-        throw 'EXISTING STUDIO ACTIVE - EXIT STUDIO THEN RERUN UPDATE'
+        [void](Read-Host 'Save work, click Thoat Studio in the old window, then press Enter here')
+        for ($i = 0; $i -lt 20; $i++) {
+            if (!(Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue) {
+            throw 'EXISTING STUDIO STILL ACTIVE OR BUSY - NO PROCESS STOPPED'
+        }
+        Write-Host 'OLD STUDIO CLOSED - UPDATE CONTINUES' -ForegroundColor Green
     }
-    throw 'PORT 19731 OCCUPIED BY UNKNOWN SERVICE - NO PROCESS STOPPED'
+    else { throw 'PORT 19731 OCCUPIED BY UNKNOWN SERVICE - NO PROCESS STOPPED' }
 }
 New-Item -ItemType Directory -Path $InstallRoot,$Data -Force | Out-Null
 
