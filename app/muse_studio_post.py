@@ -44,7 +44,7 @@ def verify(root,rel,aspect,sha=None,decode=False):
     if (info["width"],info["height"])!=ASPECTS[aspect] or not math.isfinite(info["duration_seconds"]) or info["duration_seconds"]<=0:
         raise ValueError("Expected native 720p at project aspect")
     if decode:
-        subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=360)
+        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=360)
     if media.file_sha256(p)!=h:raise ValueError("Source changed during verification")
     return p,h,info
 
@@ -75,7 +75,7 @@ def checked_export(root,aspect,row,decode=False):
         raise ValueError("Rendered resolution mismatch")
     if not math.isfinite(info["duration_seconds"]) or info["duration_seconds"]<=0:raise ValueError("Invalid render")
     if decode:
-        subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
+        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
     if media.file_sha256(p)!=row["sha256"]:raise ValueError("Rendered file changed")
     return p,info
 
@@ -185,7 +185,7 @@ def process(root,aspect,data):
     h=RES[target];w=int(h*16/9)
     if aspect=="9:16":w,h=h,w
     if (info["width"],info["height"])!=(w,h):raise ValueError("Output resolution mismatch")
-    subprocess.run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(path),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
+    media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(path),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
     receipt={"path":path.relative_to(root).as_posix(),"sha256":media.file_sha256(path),"resolution":target,"duration":info["duration_seconds"],"sources":ordered_ids,"episode":episode,"upscale":"LANCZOS_NOT_AI" if target!="720p" else "NONE","status":"DRAFT_FINAL_REVIEW_REQUIRED"}
     d["exports"].append(receipt);save(root,d)
     return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
