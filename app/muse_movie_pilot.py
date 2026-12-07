@@ -130,6 +130,18 @@ def run_action(data, base):
     root.mkdir(exist_ok=True)
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
+    if action=="shot_list":
+        from app import muse_shot_cards
+        return muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])
+    if action=="shot_create":
+        from app import muse_shot_cards, muse_master_live
+        if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+        selected=[r for r in rows if r["episode"]==data.get("episode") and r["scene"]==data.get("scene")]
+        if len(selected)!=1 or not selected[0]["can_create"]:raise ValueError("Scene blocked, missing approved Master, or already submitted")
+        row=selected[0]
+        refs=muse_master_live.approved_refs(root,row["required"])
+        return run_action({**data,"action":"submit","version":row["next_version"],"references":refs,"referenceTrial":True},base)
     if action.startswith("master_"):
         from app import muse_master_live
         return muse_master_live.process(data,root,project,sys.modules[__name__])
@@ -224,22 +236,29 @@ def serve(base,desktop=False):
         direct.init_store(base.parent/"CONFIG")
     closing=threading.Event()
     def master_recovery():
-        from app import muse_master_live as masters, muse_direct_connection as direct
+        from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots
+        cursor={}
+        turn=0
         # Poll existing receipts only, one checkpoint at a time; never submit.
         while not closing.wait(5):
             if direct._config is None:continue
+            turn+=1
             try:
                 for root in base.glob("muse-direct-*"):
                     if closing.is_set():return
                     if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
-                    if not (root/masters.JOBS).is_file():continue
+                    if not (root/masters.JOBS).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
                     if not lock.acquire(blocking=False):break
                     try:
                         if closing.is_set():return
                         index=masters.jobs(root)
                         pending=[n for n,j in index.items() if j.get("state") not in masters.TERMINAL and (root/(j["task"]+".direct.receipt.json")).exists()]
                         # Rotate pending tasks to avoid starvation when several are running.
-                        if pending:
+                        video_pending=shots.pending(root)
+                        if video_pending and (not pending or turn%2==0):
+                            pos=cursor.get(root,0)%len(video_pending)
+                            shots.observe(root,video_pending[pos]);cursor[root]=pos+1
+                        elif pending:
                             n=pending[0]
                             masters.observe(root,index,n,sys.modules[__name__])
                             if n in index:
@@ -254,38 +273,75 @@ def serve(base,desktop=False):
     page=HTML.read_text(encoding="utf-8")
     panel=r"""<script>
 
-window.museShotLive=async(host)=>{
+
+window.museShotCards=(host,review=false)=>{
  if(!host)return;
- const boundProject=project,boundAspect=aspect,boundEpisode=ep,boundShot=sh;
- const shot=project.episodes[ep].scenes[sh],episode=project.episodes[ep].episodeNumber;
- const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode&&sh===boundShot;
- const q=id=>host.querySelector('#'+id);
- let version=1,refs={},busy=false;
- host.innerHTML='<h3>EP '+episode+' · S'+shot.sceneNumber+' · '+esc(shot.title)+'</h3><label class="label">Prompt video</label><div class="studio-code">'+esc(shot.videoPrompt)+'</div><label class="label">Lời thoại</label><div class="studio-code">'+esc(shot.dialogue||'—')+'</div><label class="label">Phiên bản cảnh (2+ sau khi từ chối bản trước)</label><input id="shotVersion" class="field" type="number" min="1" max="99" value="1"><div id="shotRefs"></div><div class="studio-tools"><button id="shotPrepare">Chuẩn bị</button><button id="shotSubmit" class="primary">Tạo video</button><button id="shotStatus">Trạng thái</button><button id="shotCollect">Nhận video 720p</button></div><p class="muted">Bấm Tạo video gửi một shot, có thể phát sinh lượt Muse. Video reference chưa LIVE PASS. Không tự gửi lại tác vụ lỗi.</p><pre id="shotResult" class="studio-code"></pre><div id="shotPreview"></div>';
+ const boundProject=project,boundAspect=aspect,boundEpisode=project.episodes[ep].episodeNumber;
+ let busy=false,rows=[],timer=null;
+ const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&project.episodes[ep]?.episodeNumber===boundEpisode;
  async function call(action,extra={}){
-  if(!alive())throw Error('Cảnh đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,scene:shot.sceneNumber,version,references:refs,...extra})});
+  if(!alive())throw Error('Tập phim đã đổi');
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode:boundEpisode,...extra})});
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  }
- async function run(fn){if(busy)return;busy=true;const btns=[...host.querySelectorAll('button,input')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);q('shotResult').textContent='Đang xử lý…';try{await fn()}catch(e){if(alive())q('shotResult').textContent=e.message+' · Không tự gửi lại.'}finally{busy=false;btns.forEach(b=>b.disabled=false)}}
- async function bind(){
-  refs={};q('shotRefs').innerHTML='';q('shotPreview').innerHTML='';
-  version=Number(q('shotVersion').value);
-  const x=await call('project');if(!alive())return;
-  refs=x.references||{};
-  q('shotRefs').innerHTML='<p class="muted">Ảnh Master đã khóa tự điền. Kiểm tra đầy đủ trước khi tạo.</p>'+x.masters.map(n=>'<label class="label">'+esc(n)+'</label><input class="field" data-shot-ref="'+esc(n)+'" value="'+esc(refs[n]||'')+'" placeholder="Đường dẫn ảnh trong dự án">').join('');
-  q('shotResult').textContent=x.task?'Checkpoint: '+x.task:'Chưa gửi cảnh này.';
+ const labels={PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI'};
+ const q=id=>host.querySelector('#'+id);
+ host.innerHTML='<div class="shot-summary" id="shotSummary">Đang đọc cảnh…</div><div class="shot-card-grid" id="shotGrid"></div><div id="shotMessage" class="muted small" role="status"></div>';
+ function draw(){
+  const grid=q('shotGrid'),approved=rows.filter(r=>r.versions.at(-1)?.state==='APPROVED').length;
+  q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt';
+  const keep=new Set();
+  for(const r of rows){
+   const v=r.versions.at(-1),src=v?.source,phase=v?.state||'NEW',key=String(r.scene);
+   keep.add(key);
+   let el=Array.from(grid.children).find(n=>n.dataset.scene===key);
+   if(!el){el=document.createElement('section');el.dataset.scene=key;el.className='studio-panel shot-card';grid.append(el)}
+   // Do not replace a playing video on every polling tick.
+   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.can_create,r.next_version,v?.version,phase,v?.account_id,src?.id,!!src?.preview]);
+   if(el.dataset.signature===signature)continue;
+   el.dataset.signature=signature;
+   const status=labels[phase]||(r.blocked?'CHƯA HỖ TRỢ':r.missing.length?'THIẾU MASTER':'CHƯA TẠO');
+   const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(status)+'</b></div>';
+   const missing=r.missing.length?'<span class="shot-missing">Thiếu '+esc(r.missing.join(', '))+'</span>':'';
+   const button=(act,label,disabled=false,style='')=>'<button data-shot-card="'+act+'" '+(disabled?'disabled ':'')+(style?'class="'+style+'"':'')+'>'+label+'</button>';
+   let buttons='';
+   if(phase==='REVIEW_REQUIRED')buttons=button('approve','Duyệt',!src?.preview,'primary')+button('redo','Tạo lại',!src?.preview);
+   else if(phase==='APPROVED')buttons='<span class="tag">ĐÃ KHÓA</span>';
+   else if(r.can_create&&!review)buttons=button('create',phase==='REJECTED'?'Tạo lại':'Tạo video',false,'primary');
+   else if(r.can_create&&review&&phase==='REJECTED')buttons=button('create','Tạo lại',false,'primary');
+   else if(phase==='FAILED')buttons='<span class="tag">Kiểm tra lỗi · không tự gửi lại</span>';
+   else buttons='<button disabled>'+esc(status)+'</button>';
+   el.innerHTML='<div class="headrow"><span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span><span class="master-state '+(phase==='APPROVED'?'approved':phase==='FAILED'?'failed':'running')+'">'+esc(status)+'</span></div><div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div><h3>'+esc(r.title)+'</h3><div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+missing+(r.blocked?'<small class="muted">'+esc(r.blocked)+'</small>':'')+'<div class="studio-tools">'+buttons+'</div>';
+  }
+  for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
  }
- q('shotVersion').onchange=()=>run(bind);
- for(const [id,action] of [['shotPrepare','prepare'],['shotSubmit','submit'],['shotStatus','status'],['shotCollect','collect']]){
-  q(id).onclick=()=>run(async()=>{if(Number(q('shotVersion').value)!==version)throw Error('Chọn lại phiên bản cảnh');refs=Object.fromEntries([...host.querySelectorAll('[data-shot-ref]')].map(el=>[el.dataset.shotRef,el.value.trim()]));
-   // Explicit Create Video click authorizes one submission; server guards remain mandatory.
-   const x=await call(action,{approve:action==='submit',referenceTrial:action==='submit'&&Object.keys(refs).length>0});if(!alive())return;
-   q('shotResult').textContent=JSON.stringify(x,null,2);if(x.preview)q('shotPreview').innerHTML='<video class="post-media-preview" controls src="'+esc(x.preview)+'"></video><p>Video đã đăng ký vào bước 04 · Duyệt cảnh.</p>';
-  });
+ async function refresh(){
+  if(!alive()||busy)return;
+  busy=true;
+  try{const x=await call('shot_list');if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);draw();q('shotMessage').textContent='Tự cập nhật trạng thái và nhận video khi hoàn thành.'}
+  catch(e){if(alive())q('shotMessage').textContent=e.message}
+  finally{busy=false}
  }
- await run(bind);
+ host.onclick=async e=>{
+  const b=e.target.closest('[data-shot-card]');if(!b||busy||!alive())return;
+  const r=rows.find(v=>v.scene===Number(b.closest('[data-scene]').dataset.scene));if(!r)return;
+  const v=r.versions.at(-1),act=b.dataset.shotCard;
+  if(act==='redo'&&!confirm('Từ chối bản này và tạo video phiên bản mới? Có thể phát sinh lượt Muse.'))return;
+  busy=true;b.disabled=true;
+  try{
+   if(act==='approve')await call('post_approve',{id:v.source.id,review:true});
+   else if(act==='redo'){
+    await call('post_reject',{id:v.source.id});
+    await call('shot_create',{scene:r.scene,approve:true});
+   }else if(act==='create')await call('shot_create',{scene:r.scene,approve:true});
+   if(alive())q('shotMessage').textContent='Đã cập nhật checkpoint.';
+  }catch(err){if(alive())q('shotMessage').textContent=err.message+' · Không tự gửi lại.'}
+  finally{busy=false;if(b.isConnected)b.disabled=false;await refresh()}
+ };
+ async function tick(){if(!alive())return;await refresh();if(alive())timer=setTimeout(tick,6000)}
+ tick();
 };
+window.museShotLive=host=>window.museShotCards(host,false);
 
 const healthBtn=document.createElement('button');healthBtn.className='muse-connection';healthBtn.textContent='MUSE2API · Kiểm tra';healthBtn.title='Kiểm tra Muse2API local, không phát sinh credit';document.querySelector('.top').insertBefore(healthBtn,$('saveBtn'));
 async function checkConnection(){
@@ -515,7 +571,11 @@ if(DESKTOP_FLAG){
                     tickets[t]=(p,root,(st.st_size,st.st_mtime_ns))
                     return "/media/"+t
                 except (ValueError,OSError,KeyError):return None
-            if r.get("state")=="MASTER_REGISTRY":
+            if r.get("state")=="SHOT_REGISTRY":
+                for scene in r["scenes"]:
+                    for v in scene["versions"]:
+                        if v["source"]:v["source"]["preview"]=ticket(v["source"])
+            elif r.get("state")=="MASTER_REGISTRY":
                 for row in r["masters"].values():row["preview"]=ticket(row)
             elif r.get("state") in ("MASTER_APPROVED","MASTER_REVIEW_REQUIRED"):r["master"]["preview"]=ticket(r["master"])
             elif r.get("state")=="POST_REGISTRY":
@@ -540,7 +600,7 @@ if(DESKTOP_FLAG){
                         threading.Thread(target=self.server.shutdown,daemon=True).start()
                         return
                     r=run_action(d,base)
-                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
+                    if r.get("state") in ("SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
