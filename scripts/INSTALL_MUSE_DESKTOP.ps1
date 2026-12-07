@@ -27,6 +27,7 @@ try {
         'app/muse_desktop_credentials.py',
         'web/muse_movie_factory.html',
         'tests/test_muse_desktop.py',
+        'tests/test_muse_desktop_upgrade.py',
         'app/muse_studio_post.py',
         'tests/test_muse_inline_post.py',
         'scripts/INSTALL_MUSE_DESKTOP.ps1'
@@ -40,6 +41,8 @@ try {
     }
     & $Python -B -m unittest discover -s tests -p 'test_muse_desktop.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'DESKTOP TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_desktop_upgrade.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'DESKTOP UPGRADE TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_inline_post.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'INLINE POST TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_only_workflow.py' -v
@@ -153,3 +156,18 @@ Write-Host 'DESKTOP INSTALL COMPLETE - NO GENERATION' -ForegroundColor Green
 Write-Host "EXE: $Exe"
 Write-Host "PROJECTS: $Data"
 Start-Process -FilePath $Exe
+
+$Live = $false
+for ($i = 0; $i -lt 35; $i++) {
+    try {
+        $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
+        if ($Page.Content.Contains('DESKTOP V2.1') -and $Page.Content.Contains('cinema-timeline')) {
+            $Live = $true
+            break
+        }
+    } catch {}
+    Start-Sleep -Milliseconds 800
+}
+if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
+Write-Host 'DESKTOP V2.1 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host "ACTIVE RELEASE: $Release"
