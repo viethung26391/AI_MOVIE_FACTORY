@@ -28,6 +28,8 @@ try {
         'web/muse_movie_factory.html',
         'tests/test_muse_desktop.py',
         'tests/test_muse_desktop_upgrade.py',
+        'app/muse_master_live.py',
+        'tests/test_muse_master_live.py',
         'app/muse_studio_post.py',
         'tests/test_muse_inline_post.py',
         'scripts/INSTALL_MUSE_DESKTOP.ps1'
@@ -45,6 +47,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'DESKTOP UPGRADE TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_inline_post.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'INLINE POST TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_master_live.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'MASTER LIFECYCLE TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_only_workflow.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'MUSE WORKFLOW TEST FAILED' }
 }
