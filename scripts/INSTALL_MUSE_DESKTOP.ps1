@@ -1,0 +1,134 @@
+param(
+    [string]$InstallRoot = 'D:\HUNGPV_MUSE_MOVIE_FACTORY_PRO',
+    [string]$Data = 'D:\HUNGPV_MUSE_MOVIE_FACTORY_PRO_TEST\PROJECTS',
+    [string]$Python = 'D:\10. AI_Film_Studio\01. Muse Video\.venv\Scripts\python.exe'
+)
+$ErrorActionPreference = 'Stop'
+$Release = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$PythonW = Join-Path (Split-Path $Python) 'pythonw.exe'
+if (!(Test-Path -LiteralPath $Python) -or !(Test-Path -LiteralPath $PythonW)) {
+    throw 'EXISTING PYTHON/PYTHONW NOT FOUND'
+}
+if (Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue) {
+    throw 'CLOSE DESKTOP STUDIO USING EXIT STUDIO BEFORE UPDATING (PORT 19731)'
+}
+New-Item -ItemType Directory -Path $InstallRoot,$Data -Force | Out-Null
+
+Write-Host '=== DESKTOP SOURCE + TEST ===' -ForegroundColor Cyan
+Push-Location $Release
+try {
+    $Head = (& git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'GIT HEAD FAILED' }
+    $Status = & git status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $Status) { throw 'RELEASE WORKTREE NOT CLEAN' }
+    $Files = @(
+        'app/providers.py',
+        'app/muse_direct_connection.py',
+        'app/muse_movie_pilot.py',
+        'app/muse_desktop_window.py',
+        'app/muse_desktop_credentials.py',
+        'web/muse_movie_factory.html',
+        'tests/test_muse_desktop.py',
+        'scripts/INSTALL_MUSE_DESKTOP.ps1'
+    )
+    foreach ($File in $Files) {
+        $Expected = (& git rev-parse ("{0}:{1}" -f $Head,$File)).Trim()
+        if ($LASTEXITCODE -ne 0) { throw 'BLOB LOOKUP FAILED' }
+        $Actual = (& git hash-object "--path=$File" -- $File).Trim()
+        if ($LASTEXITCODE -ne 0 -or $Expected -ne $Actual) { throw "SOURCE MISMATCH $File" }
+        Get-FileHash -LiteralPath $File -Algorithm SHA256 | Format-List
+    }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_desktop.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'DESKTOP TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_only_workflow.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'MUSE WORKFLOW TEST FAILED' }
+}
+finally { Pop-Location }
+
+Write-Host '=== VM DIRECT LAN / READ ONLY ===' -ForegroundColor Cyan
+try {
+    Get-VM -Name 'HUNGPV-MUSE2API-LINUX' | Select-Object Name,State | Format-Table
+    $Key = 'D:\HUNGPV_VM\MUSE2API\SSH\muse2api_ed25519'
+    if ((Test-Path -LiteralPath $Key) -and (Get-Command ssh.exe -ErrorAction SilentlyContinue)) {
+        & ssh.exe -i $Key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=172.20.88.5 -o ConnectTimeout=6 hungpv@192.168.231.2 'test "$(hostname)" = hungpv-muse2api || exit 9; echo MUSE_SERVICE_ACTIVE; systemctl --user is-active muse2api-pro.service; echo MUSE_SERVICE_ENABLED; systemctl --user is-enabled muse2api-pro.service; echo LAN_SOCKET; systemctl is-active hungpv-muse-lan.socket'
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'VM SERVICE CHECK INCOMPLETE - NO VM CHANGE' }
+    }
+} catch { Write-Warning 'VM CHECK UNAVAILABLE - NO VM CHANGE' }
+try {
+    $Health = Invoke-WebRequest -UseBasicParsing -Uri 'http://192.168.231.2:19610/healthz' -TimeoutSec 8
+    Write-Host "VM HEALTH HTTP $($Health.StatusCode) - AUTH NOT TESTED"
+} catch {
+    if ($_.Exception.Response) {
+        Write-Host "VM HTTP $([int]$_.Exception.Response.StatusCode) - AUTH NOT TESTED"
+    } else { Write-Warning 'MUSE VM LAN NOT REACHABLE - CHECK SERVICE IN VM' }
+}
+
+Write-Host '=== BUILD WINDOWS LAUNCHER ===' -ForegroundColor Cyan
+$Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $Csc)) {
+    $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+}
+if (!(Test-Path -LiteralPath $Csc)) { throw 'WINDOWS .NET COMPILER NOT FOUND' }
+
+$Exe = Join-Path $InstallRoot 'HUNGPV_MUSE_MOVIE_FACTORY_PRO.exe'
+$Id = [Guid]::NewGuid().ToString('N')
+$Cs = Join-Path $InstallRoot ("launcher-" + $Id + ".cs")
+$Stage = Join-Path $InstallRoot ("launcher-" + $Id + ".exe")
+$Launch = Join-Path $InstallRoot 'launch.txt'
+$LaunchStage = Join-Path $InstallRoot ("launch-" + $Id + ".tmp")
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Source = @'
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Windows.Forms;
+
+internal static class Launch {
+    [STAThread]
+    private static void Main() {
+        try {
+            string home = AppDomain.CurrentDomain.BaseDirectory;
+            string[] v = File.ReadAllLines(Path.Combine(home,"launch.txt"));
+            if(v.Length != 3 || !File.Exists(v[0]) || !Directory.Exists(v[1]) || !Directory.Exists(v[2]))
+                throw new InvalidOperationException("Installation configuration is incomplete.");
+            if(v[2].Contains("\"")) throw new InvalidOperationException("Invalid project path.");
+            var p = new ProcessStartInfo();
+            p.FileName = v[0];
+            p.Arguments = "-B -m app.muse_movie_pilot --desktop --root \"" + v[2] + "\"";
+            p.WorkingDirectory = v[1];
+            p.UseShellExecute = false;
+            p.CreateNoWindow = true;
+            Process.Start(p);
+        } catch(Exception ex) {
+            MessageBox.Show(ex.Message, "HUNGPV MUSE MOVIE FACTORY PRO", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+}
+'@
+try {
+    [IO.File]::WriteAllText($Cs,$Source,$Utf8)
+    & $Csc /nologo /target:winexe /reference:System.Windows.Forms.dll "/out:$Stage" $Cs
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $Stage)) { throw 'LAUNCHER BUILD FAILED' }
+    [IO.File]::WriteAllLines($LaunchStage,[string[]]@($PythonW,$Release,$Data),$Utf8)
+    if (Test-Path -LiteralPath $Exe) {
+        [IO.File]::Replace($Stage,$Exe,(Join-Path $InstallRoot ("launcher-backup-"+$Id+".exe")))
+    } else { [IO.File]::Move($Stage,$Exe) }
+    if (Test-Path -LiteralPath $Launch) {
+        [IO.File]::Replace($LaunchStage,$Launch,(Join-Path $InstallRoot ("launch-backup-"+$Id+".txt")))
+    } else { [IO.File]::Move($LaunchStage,$Launch) }
+} finally {
+    Remove-Item -LiteralPath $Cs,$Stage,$LaunchStage -Force -ErrorAction SilentlyContinue
+}
+$Desktop = [Environment]::GetFolderPath('DesktopDirectory')
+$Shell = New-Object -ComObject WScript.Shell
+$Link = $Shell.CreateShortcut((Join-Path $Desktop 'HUNGPV MUSE MOVIE FACTORY PRO.lnk'))
+$Link.TargetPath = $Exe
+$Link.WorkingDirectory = $InstallRoot
+$Link.IconLocation = "$Exe,0"
+$Link.Description = 'Muse Movie Factory - Desktop Studio'
+$Link.Save()
+Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | Format-List
+Write-Host 'DESKTOP INSTALL COMPLETE - NO GENERATION' -ForegroundColor Green
+Write-Host "EXE: $Exe"
+Write-Host "PROJECTS: $Data"
+Start-Process -FilePath $Exe
