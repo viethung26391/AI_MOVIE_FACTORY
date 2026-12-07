@@ -1,5 +1,8 @@
 """Versioned direct Muse Master lifecycle. Background recovery never submits."""
 import json, os, subprocess, uuid
+from datetime import datetime, timezone
+
+def now():return datetime.now(timezone.utc).isoformat()
 from . import media
 
 IMAGE_CATEGORIES={"character","expression","outfit","location","prop","vehicle","creature","vfx","style"}
@@ -80,11 +83,26 @@ def recover_legacy(root,project,assets,pilot):
     if changed:save_jobs(root,index)
     return index
 
-def observe(root,index,name,pilot):
+def observe(root,index,name,pilot,diagnose=False):
     from . import muse_direct_connection as direct
     from .muse_studio_post import inside
     j=index[name];task=j["task"]
-    if j["state"] in TERMINAL:return
+    if j["state"] in TERMINAL and not (diagnose and j["state"]=="FAILED"):return
+    terminal=j["state"]=="FAILED"
+    j["checked_at"]=now()
+    if terminal:
+        # Historical failure: query only; do not change terminal status or submit.
+        try:
+            rec=json.loads(inside(root,task+".direct.receipt.json",{".json"}).read_text(encoding="utf-8"))
+            if rec.get("task")!=task or rec.get("kind")!="image":raise ValueError("Receipt mismatch")
+            status=direct.execute(direct.Direct.from_saved(pilot.TOOL),root,rec["manifest"],task,"status")
+            j["last_observed_state"]=status.get("state")
+            j["job"]=status.get("job") or rec["job"]
+            j["account_id"]=status.get("account_id") or j.get("account_id")
+            if status.get("state")=="failed":j["diagnostic_code"]=status.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN"
+            j.pop("check_error",None)
+        except Exception as exc:j["check_error"]=direct.diagnostic_code(exc,"STATUS_UNAVAILABLE")
+        save_jobs(root,index);return
     existing=read(root).get(name)
     if existing and existing.get("task")==task:
         try:
@@ -93,7 +111,7 @@ def observe(root,index,name,pilot):
         except (OSError,ValueError):pass
     receipt_path=task+".direct.receipt.json"
     if not (root/receipt_path).exists():
-        j["state"]="SUBMISSION_UNVERIFIED";save_jobs(root,index);return
+        j["state"]="SUBMISSION_UNVERIFIED";j["diagnostic_code"]=j.get("diagnostic_code") or "MISSING_PROVIDER_RECEIPT";save_jobs(root,index);return
     try:
         rec=json.loads(inside(root,receipt_path,{".json"}).read_text(encoding="utf-8"))
         if rec.get("task")!=task or rec.get("kind")!="image":raise ValueError("Receipt mismatch")
@@ -104,7 +122,8 @@ def observe(root,index,name,pilot):
         j["account_id"]=status.get("account_id") or j.get("account_id")
         phase=status["state"]
         j["provider_state"]=phase
-        if phase=="failed":j["state"]="FAILED"
+        if phase=="failed":
+            j["state"]="FAILED";j["diagnostic_code"]=status.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN";j["finished_at"]=now()
         elif phase=="completed":
             j["state"]="DOWNLOADING";save_jobs(root,index)
             result=direct.execute(center,root,manifest,task,"collect")
@@ -121,11 +140,12 @@ def observe(root,index,name,pilot):
                 history=j.setdefault("history",[])
                 if not any(h.get("task")==old["task"] for h in history):history.append(dict(old))
             rows[name]=new;write(root,rows)
-            j["state"]="MEDIA_VERIFIED"
+            j["state"]="MEDIA_VERIFIED";j["finished_at"]=now();j.pop("diagnostic_code",None)
         elif phase=="started":j["state"]="PROCESSING"
         else:j["state"]="STATUS_UNKNOWN"
         j.pop("error",None)
-    except Exception:
+    except Exception as exc:
+        j["diagnostic_code"]=direct.diagnostic_code(exc,"MEDIA_DOWNLOAD_OR_DECODE_UNVERIFIED" if j["state"]=="DOWNLOADING" else "STATUS_UNAVAILABLE")
         # Preserve original attempt. A status/download failure is NOT a failed generation.
         j["error"]="STATUS_OR_MEDIA_UNVERIFIED"
         if j["state"]!="DOWNLOADING":j["state"]="RECOVERY_REQUIRED"
@@ -157,7 +177,7 @@ def process(data,root,project,pilot):
         return {"state":"MASTER_APPROVED","master":row,"job":j}
     if action in ("master_status","master_collect"):
         if not j:raise ValueError("No submitted Master")
-        observe(root,index,name,pilot)
+        observe(root,index,name,pilot,diagnose=True)
         row=read(root).get(name)
         if row and row["task"]==j["task"] and j["state"]=="MEDIA_VERIFIED":
             return {"state":"MASTER_APPROVED" if row["approved"] else "MASTER_REVIEW_REQUIRED","master":row,"job":j}
@@ -185,7 +205,7 @@ def process(data,root,project,pilot):
         raise ValueError("Muse2API not reachable")
     if (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
         raise ValueError("Task already attempted; no duplicate submission")
-    j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history}
+    j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history,"started_at":now()}
     index[name]=j;save_jobs(root,index)
     pilot.save_new(root/(task+".submit.json"),{"task":task,"state":"SUBMIT_ATTEMPTED"})
     try:
@@ -194,7 +214,10 @@ def process(data,root,project,pilot):
         j["provider_state"]=result.get("state")
         # Even a completed response needs the collection checkpoint.
         j["state"]="FAILED" if result.get("state")=="failed" else "PROCESSING"
-    except Exception:
+        if j["state"]=="FAILED":j["diagnostic_code"]=result.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN";j["finished_at"]=now()
+    except Exception as exc:
+        from . import muse_direct_connection as direct
+        j["diagnostic_code"]=direct.diagnostic_code(exc,"SUBMIT_RESPONSE_UNVERIFIED")
         j["state"]="SUBMISSION_UNVERIFIED"
         j["error"]="SUBMISSION_NOT_VERIFIED_NO_RESEND"
         save_jobs(root,index)
