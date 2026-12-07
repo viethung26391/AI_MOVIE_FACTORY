@@ -16,6 +16,22 @@ import time
 
 class MediaError(RuntimeError):pass
 
+def media_process_options(options, platform=None):
+    """Keep FFmpeg/FFprobe console-free in Windows desktop mode."""
+    opts=dict(options)
+    if (os.name if platform is None else platform)=="nt":
+        opts["creationflags"]=opts.get("creationflags",0)|getattr(subprocess,"CREATE_NO_WINDOW",0x08000000)
+    if "input" not in opts:
+        opts.setdefault("stdin",subprocess.DEVNULL)
+    return opts
+
+def quiet_run(args, **kwargs):
+    return subprocess.run(args, **media_process_options(kwargs))
+
+def quiet_popen(args, **kwargs):
+    return subprocess.Popen(args, **media_process_options(kwargs))
+
+
 def _tool(name):
     path=shutil.which(name)
     if not path:raise MediaError(f'Cần cài {name} và thêm vào PATH')
@@ -24,7 +40,7 @@ def _tool(name):
 def probe_media(path):
     file=Path(path)
     if not file.is_file():raise MediaError('File video chưa tồn tại')
-    p=subprocess.run([_tool('ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(file)],
+    p=quiet_run([_tool('ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(file)],
                      stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=50)
     if p.returncode:raise MediaError('ffprobe không đọc được media: '+p.stderr.decode('utf-8','replace')[:400])
     info=json.loads(p.stdout)
@@ -48,7 +64,7 @@ def _run_render(command,duration,callback=None,stall_seconds=180,wall_seconds=36
     Separate stdout reader avoids Windows pipe blocking. No shell invocation.
     """
     with tempfile.TemporaryFile() as stderr:
-        proc=subprocess.Popen([command[0],'-progress','pipe:1','-nostats',*command[1:]],stdout=subprocess.PIPE,stderr=stderr,text=True,encoding='utf-8',errors='replace')
+        proc=quiet_popen([command[0],'-progress','pipe:1','-nostats',*command[1:]],stdout=subprocess.PIPE,stderr=stderr,text=True,encoding='utf-8',errors='replace')
         messages=queue.Queue()
         def read():
             try:
@@ -160,9 +176,9 @@ def export_editing_tracks(source, progress=None):
         args=['-map','0:v:0','-an','-c:v','copy','-movflags','+faststart'] if kind=='video' else ['-map','0:a:0','-vn','-c:a','pcm_s16le']
         if progress:progress('Xuất '+kind,i-1,2,'Tách từ timeline cuối')
         try:
-            proc=subprocess.run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-i',str(source),*args,str(temp)],capture_output=True,timeout=3600)
+            proc=quiet_run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-i',str(source),*args,str(temp)],capture_output=True,timeout=3600)
             if proc.returncode:raise MediaError('Xuất '+kind+' lỗi: '+proc.stderr.decode('utf-8','replace')[-300:])
-            probe=subprocess.run([_tool('ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(temp)],capture_output=True,timeout=50,check=True)
+            probe=quiet_run([_tool('ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(temp)],capture_output=True,timeout=50,check=True)
             info=json.loads(probe.stdout);types={s.get('codec_type') for s in info['streams']}
             duration=float(info['format']['duration'])
             if types!={kind} or abs(duration-meta['duration_seconds'])>.15:raise MediaError('Track '+kind+' lệch timeline hoặc sai stream')
@@ -179,7 +195,7 @@ def export_editing_tracks(source, progress=None):
 
 
 def _stream_signature(path):
-    p=subprocess.run([_tool('ffprobe'),'-v','error','-show_streams','-show_data_hash','sha256','-of','json',str(path)],capture_output=True,timeout=50,check=True)
+    p=quiet_run([_tool('ffprobe'),'-v','error','-show_streams','-show_data_hash','sha256','-of','json',str(path)],capture_output=True,timeout=50,check=True)
     fields=('codec_type','codec_name','profile','level','width','height','pix_fmt','sample_aspect_ratio','r_frame_rate','time_base','sample_rate','channels','channel_layout','extradata_hash','color_space','color_transfer','color_primaries')
     return [tuple(s.get(k) for k in fields) for s in json.loads(p.stdout)['streams']]
 
@@ -200,7 +216,7 @@ def concat_scenes(clips,output,aspect,progress=None,clip_durations=None):
             # ffmpeg concat syntax escaping for arbitrary user paths including apostrophes.
             lst.write_text(''.join("file '"+Path(c).resolve().as_posix().replace("'","'\\''")+"'\n" for c in clips),encoding='utf-8')
             if progress:progress('Ghép cảnh không mã hóa lại',0,len(clips),'Stream copy')
-            p=subprocess.run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-f','concat','-safe','0','-i',str(lst),'-map','0:v:0','-map','0:a:0','-c','copy','-movflags','+faststart',str(dest)],capture_output=True,timeout=3600)
+            p=quiet_run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-f','concat','-safe','0','-i',str(lst),'-map','0:v:0','-map','0:a:0','-c','copy','-movflags','+faststart',str(dest)],capture_output=True,timeout=3600)
             if not p.returncode:
                 m=probe_media(dest);total=sum(x['duration_seconds'] for x in infos)
                 if abs(m['duration_seconds']-total)<=max(.08,len(clips)*.05):
@@ -221,7 +237,7 @@ def burn_subtitles(source,srt,lang):
     with tempfile.TemporaryDirectory(prefix='hungpv_sub_',dir=source.parent) as td:
         td=Path(td);shutil.copyfile(srt,td/'captions.srt');tmp=td/'burn.mp4'
         vf="subtitles=captions.srt:force_style='MarginV=50'" if (meta.get('height') or 0)>(meta.get('width') or 0) else 'subtitles=captions.srt'
-        proc=subprocess.run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-i',str(source),'-vf',vf,'-map','0:v:0','-map','0:a:0?','-c:v','libx264','-crf','18','-preset','veryfast','-threads','2','-c:a','copy','-movflags','+faststart',str(tmp)],cwd=td,capture_output=True,timeout=3600)
+        proc=quiet_run([_tool('ffmpeg'),'-nostdin','-v','error','-y','-i',str(source),'-vf',vf,'-map','0:v:0','-map','0:a:0?','-c:v','libx264','-crf','18','-preset','veryfast','-threads','2','-c:a','copy','-movflags','+faststart',str(tmp)],cwd=td,capture_output=True,timeout=3600)
         if proc.returncode:raise MediaError('Gắn phụ đề: '+proc.stderr.decode('utf-8','replace')[-350:])
         m=probe_media(tmp)
         if abs(m['duration_seconds']-meta['duration_seconds'])>.15 or m['has_audio']!=meta['has_audio'] or file_sha256(source)!=digest:raise MediaError('Bản phụ đề lệch timeline hoặc nguồn thay đổi')
