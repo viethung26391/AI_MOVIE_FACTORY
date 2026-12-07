@@ -276,7 +276,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
 
   if(page===3){
    const assets=project.masterAssets||[],locked=assets.filter(a=>liveMasters[a.name]?.approved).length;
-   const code=(a)=>a.assetId||'—';
+   const code=(a)=>a.assetId||'';
    const stateName={PROCESSING:'ĐANG TẠO',SUBMIT_ATTEMPTED:'ĐANG GỬI',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',DOWNLOADING:'ĐANG TẢI VỀ',RECOVERY_REQUIRED:'ĐANG KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ TRẠNG THÁI',FAILED:'LỖI TẠO ẢNH',MEDIA_VERIFIED:'CHỜ DUYỆT'};
    view.innerHTML=heading('02 · TẠO MASTER',locked+'/'+assets.filter(a=>!['voice','audio'].includes(a.category)).length+' ảnh đã khóa · Tự theo dõi và nhận ảnh')+
    '<div id="masterGrid" class="master-card-grid">'+assets.map((a,i)=>{
@@ -285,7 +285,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
      const label=active?(stateName[job.state]||'CHƯA RÕ'):job?.state==='FAILED'?'LỖI TẠO ẢNH':latest&&live.approved?'ĐÃ KHÓA':latest?'CHỜ DUYỆT':visual?'CHƯA TẠO':'ÂM THANH';
      const tone=active?'running':label==='ĐÃ KHÓA'?'approved':job?.state==='FAILED'?'failed':'';
      const pic=live?.preview?{url:live.preview}:null;
-     const title=esc(code(a))+': '+esc(a.name);
+     const title=(code(a)?esc(code(a))+': ':'')+esc(a.name);
      const assignment=job?.account_id?'Muse · '+esc(job.account_id):job?.job?'Muse · chưa xác nhận tài khoản':'';
      const action=(key,label,style='',disabled=false)=>'<button '+(style?'class="'+style+'" ':'')+'data-master-action="'+i+':'+key+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
      let actions=visual?(active?'<button disabled>Đang xử lý…</button>':latest&&live.approved?'<span class="tag">MASTER LOCKED</span>':job||live?action('master_approve','Duyệt','primary',!latest||!live?.preview||job?.state==='FAILED')+action('master_regenerate','Tạo lại','',!job||!['FAILED','MEDIA_VERIFIED'].includes(job.state)):action('master_submit','Tạo ảnh','primary')):'';
@@ -334,17 +334,18 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
   const tasks=Object.values(liveMasterJobs).filter(j=>!['MEDIA_VERIFIED','FAILED'].includes(j.state));
   pool.innerHTML='<div class="pool-title"><b>MUSE2API · LIVE</b><span>'+ (unavailable?'Chưa đọc được trạng thái':accounts.length+' tài khoản · '+busy+' đang bận')+'</span></div><div class="pool-cards">'+accounts.map(a=>{
    const j=tasks.find(t=>a.job_id&&t.job===a.job_id);
+   const assigned=tasks.filter(t=>t.account_id===a.account_id);
    const known=typeof a.busy==='boolean';const state=!known?'CHƯA RÕ':a.busy?'ĐANG BẬN':a.state;
-   const assignment=j?((project.masterAssets||[]).find(v=>v.name===j.name)?.assetId||'Master')+': '+j.name:a.job_id?'Job '+a.job_id:'Chưa có thông tin nhiệm vụ';
-   return '<div class="pool-card '+(a.busy===true?'working':'')+'"><b>'+esc(a.account_id)+'</b><span>'+esc(state)+'</span><small>'+esc(a.busy===true?assignment:state)+'</small></div>'
+   const assignment=j?((project.masterAssets||[]).find(v=>v.name===j.name)?.assetId||'Master')+': '+j.name:a.job_id?'Job '+a.job_id:assigned.length?'Đã ghi nhận: '+assigned.map(t=>((project.masterAssets||[]).find(v=>v.name===t.name)?.assetId||'Master')+': '+t.name).join(', '):'Chưa có thông tin nhiệm vụ';
+   return '<div class="pool-card '+(a.busy===true?'working':'')+'"><b title="'+esc(a.account_id)+'">'+esc(a.account_id)+'</b><span>'+esc(state)+'</span><small>'+esc(a.busy===true?assignment:state)+'</small></div>'
   }).join('')+'</div>';
  }
  window.addEventListener('muse-pool-update',e=>{livePool=e.detail;drawPool()});
  window.addEventListener('muse-master-action',e=>{if(e.detail.project===project){if(e.detail.row)liveMasters[e.detail.asset]=e.detail.row;if(e.detail.job)liveMasterJobs[e.detail.asset]=e.detail.job;if(page===3)render();drawPool()}});
  window.addEventListener('muse-master-registry',e=>{if(e.detail.project===project){
-   const prev=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?undefined:v);
+   const prev=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?Boolean(v):v);
    liveMasters=Object.assign(Object.create(null),e.detail.rows);liveMasterJobs=Object.assign(Object.create(null),e.detail.jobs||{});
-   const next=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?undefined:v);
+   const next=JSON.stringify([liveMasters,liveMasterJobs],(k,v)=>k==='preview'?Boolean(v):v);
    if(page===3&&(prev!==next||!$('masterGrid')))render();drawPool()
  }});
  drawPool();
