@@ -92,6 +92,9 @@ def run_action(data, base):
     action = data["action"]
     if action == "preflight":
         return preflight()
+    if action == "muse_monitor":
+        from app.muse_direct_connection import pool_snapshot
+        return pool_snapshot()
     if action in ("connection_set","connection_clear"):
         from app import muse_direct_connection as direct
         if action=="connection_set":return direct.configure(data.get("base"),data.get("token"),remember=data.get("remember") is True)
@@ -186,7 +189,7 @@ def run_action(data, base):
         registered=register(root,path.relative_to(root).as_posix(),aspect,("DIRECT_MUSE_VERIFIED" if direct else "CENTER_MUSE_VERIFIED"),result["sha256"],task,shot={"episode":data["episode"],"scene":data["scene"],"version":version})
         return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"],"post_source":registered["source"]}
     # Do not relay raw SDK receipts, tokens, or provider response bodies to browser.
-    return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
+    return {"state":str(result.get("state","SDK_RETURNED")),"task":task,"job":result.get("job"),"account_id":result.get("account_id")}
 
 def serve(base,desktop=False):
     from app import muse_desktop_window as dw
@@ -198,6 +201,32 @@ def serve(base,desktop=False):
         from app import muse_direct_connection as direct
         direct.init_store(base.parent/"CONFIG")
     closing=threading.Event()
+    def master_recovery():
+        from app import muse_master_live as masters, muse_direct_connection as direct
+        # Poll existing receipts only, one checkpoint at a time; never submit.
+        while not closing.wait(5):
+            if direct._config is None:continue
+            try:
+                for root in base.glob("muse-direct-*"):
+                    if closing.is_set():return
+                    if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
+                    if not (root/masters.JOBS).is_file():continue
+                    if not lock.acquire(blocking=False):break
+                    try:
+                        if closing.is_set():return
+                        index=masters.jobs(root)
+                        pending=[n for n,j in index.items() if j.get("state") not in masters.TERMINAL and (root/(j["task"]+".direct.receipt.json")).exists()]
+                        # Rotate pending tasks to avoid starvation when several are running.
+                        if pending:
+                            n=pending[0]
+                            masters.observe(root,index,n,sys.modules[__name__])
+                            if n in index:
+                                index[n]=index.pop(n)
+                                masters.save_jobs(root,index)
+                    except Exception:pass
+                    finally:lock.release()
+            except Exception:pass
+    threading.Thread(target=master_recovery,daemon=True,name="muse-master-recovery").start()
     session=secrets.token_urlsafe(32)
     tickets={}
     page=HTML.read_text(encoding="utf-8")
@@ -340,34 +369,45 @@ window.musePostWorkspace=async(host,step)=>{
  host.innerHTML='<p>Đang đọc thư viện video đã xác minh…</p>';
  try{await draw()}catch(e){if(alive())host.textContent=e.message}
 };
-window.museMasterLive=async(asset)=>{
- const boundProject=project,boundAspect=aspect;
- const call=async(action,extra={})=>{
-  if(project!==boundProject||aspect!==boundAspect)throw Error('Dự án đã thay đổi.');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,...extra})});
-  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
- };
- modal('MASTER LIVE · '+asset.name,'<p>Muse2API trực tiếp · 1 phương án · giữ nguyên prompt. Bấm Tạo ảnh Muse gửi một tác vụ, có thể phát sinh lượt. Chỉ duyệt & khóa sau khi xem ảnh.</p><div class="studio-code">'+esc(asset.prompt)+'</div><div class="studio-tools"><button id="masterPrepare">Prepare</button><button class="primary" id="masterSubmit">Tạo ảnh Muse</button><button id="masterStatus">Trạng thái</button><button id="masterCollect">Nhận ảnh</button><button id="masterApprove" disabled>Duyệt & khóa Master</button></div><div id="masterPreview"></div><pre id="masterResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
- let row=null,busy=false;
- function display(r){row=r||null;const el=$('masterPreview');if(!el)return;el.innerHTML=row&&row.preview?'<img style="max-width:100%;max-height:440px;object-fit:contain;border-radius:10px" src="'+esc(row.preview)+'" alt="Master Muse đã xác minh">':'<p>Chưa có ảnh đã xác minh.</p>';$('masterApprove').disabled=!row||!row.preview||row.approved===true;$('masterSubmit').disabled=!!row}
- async function act(action,extra={}){
-  if(busy)return;busy=true;const result=$('masterResult');result.textContent='Đang gọi Muse2API...';
-  try{const r=await call(action,extra);if($('masterResult')!==result)return;result.textContent=JSON.stringify(r,null,2);if(r.master){display(r.master);window.dispatchEvent(new CustomEvent('muse-master-updated',{detail:{project:boundProject,asset:asset.name,row:r.master}}))}}
-  catch(e){result.textContent=e.message+' · Không tự gửi lại.'}finally{busy=false}
- }
- $('masterPrepare').onclick=()=>act('master_prepare');
- $('masterSubmit').onclick=()=>act('master_submit',{approve:true});
- $('masterStatus').onclick=()=>act('master_status');
- $('masterCollect').onclick=()=>act('master_collect');
- $('masterApprove').onclick=()=>{if(row&&row.preview&&!row.approved)act('master_approve',{review:true})};
- try{const r=await call('master_list');display(r.masters[asset.name]);if(r.masters[asset.name])window.dispatchEvent(new CustomEvent('muse-master-updated',{detail:{project:boundProject,asset:asset.name,row:r.masters[asset.name]}}))}catch(e){$('masterResult').textContent=e.message}
-};
+
+// Direct card actions. Polling is read-only; server recovery performs status/collect.
+let masterBusy=false,masterPollBusy=false;
 window.museMasterRegistry=async()=>{
+ if(masterPollBusy)return;
+ masterPollBusy=true;
  const boundProject=project,boundAspect=aspect;
- const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'master_list',project:boundProject,aspect:boundAspect})});
- const x=await res.json();if(!res.ok)throw Error(x.error);
- if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters}}));
+ try{
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'master_list',project:boundProject,aspect:boundAspect})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);
+  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters,jobs:x.jobs||{}}}));
+ }finally{masterPollBusy=false}
 };
+window.museMasterAction=async(asset,action)=>{
+ if(masterBusy)return;
+ const boundProject=project,boundAspect=aspect;
+ if(!['master_submit','master_regenerate','master_approve'].includes(action))return;
+ masterBusy=true;
+ try{
+  if(action==='master_regenerate'&&!confirm('Tạo ảnh phiên bản mới? Ảnh cũ giữ nguyên; có thể phát sinh lượt Muse.'))return;
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,approve:action!=='master_approve',review:action==='master_approve'})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);
+  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:asset.name,row:x.master,job:x.job}}));
+  if(x.state==='SUBMISSION_UNVERIFIED')toast('Chưa xác minh gửi ảnh. Không gửi lại.');
+ }catch(e){toast(e.message)}finally{masterBusy=false}
+ if(project===boundProject&&aspect===boundAspect)window.museMasterRegistry().catch(()=>{});
+};
+window.museMasterLive=asset=>window.museMasterAction(asset,'master_submit');
+let monitorBusy=false;
+async function monitor(){
+ if(monitorBusy)return;monitorBusy=true;
+ try{
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'muse_monitor'})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);
+  window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:x}));
+ }catch(e){window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:{state:'UNAVAILABLE',accounts:[]}}))}finally{monitorBusy=false}
+}
+setInterval(()=>{if(document.querySelector('#masterGrid'))window.museMasterRegistry().catch(()=>{});monitor()},6000);
+monitor();
 
 window.museConnectionSettings=()=>{
  modal('MUSE2API · VM LAN DIRECT','<p>Windows → HUNGPV-MUSE2API-LINUX qua mạng quản trị riêng. Không dùng Center, Flow2API hoặc SSH tunnel cho kết nối mới.</p><label class="label">Base URL</label><input class="field" id="directBase" value="http://192.168.231.2:19610" autocomplete="off"><label class="label">Muse2API Client API key</label><input class="field" id="directToken" type="password" autocomplete="off" placeholder="Nhập token lần đầu"><label><input type="checkbox" id="directRemember" checked> Ghi nhớ token bằng Windows DPAPI (Desktop)</label><p>Token mã hóa theo tài khoản Windows, không ghi vào GitHub, JSON dự án hay log. REACHABLE chưa chứng minh tạo media LIVE.</p><div class="studio-tools"><button class="primary" id="directSave">Kiểm tra & kết nối</button><button id="directClear">Ngắt & quên token</button></div><pre id="directResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
