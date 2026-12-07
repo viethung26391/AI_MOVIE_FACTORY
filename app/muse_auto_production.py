@@ -146,6 +146,20 @@ def references(root,p,aspect,ep,sc,strict=False):
     for dep,which in r["frames"]:
         refs[f"CONTINUITY_EP{dep[0]}_S{dep[1]}_{which.upper()}_FRAME"]=frame(root,aspect,sources[dep],which)
     return refs,r["lineage"]
+def dispatch_capacity(pool,active):
+    """Count only gateway-observed idle eligible accounts. Recorded session is not a live generation guarantee."""
+    ready={"READY","IDLE","AVAILABLE","ACTIVE","SESSION_OK_RECORDED"}
+    active=max(0,active)
+    accounts=pool.get("accounts") or []
+    if pool.get("state")=="OBSERVED" and accounts:
+        free=sum(a.get("busy") is False and str(a.get("state","")).upper() in ready
+                 and a.get("cooldown_remaining_sec")==0 and not a.get("job_id") for a in accounts)
+        capacity=min(free,max(0,15-active))
+        reason="READY" if capacity else ("NO_ELIGIBLE_IDLE_ACCOUNT" if not free else "LOCAL_CHECKPOINT_LIMIT")
+        return {"pool_state":"OBSERVED","accounts":len(accounts),"free":free,"local_active":active,"capacity":capacity,"reason":reason}
+    capacity=max(0,1-active)
+    return {"pool_state":pool.get("state","UNKNOWN"),"accounts":len(accounts),"free":None,"local_active":active,"capacity":capacity,"reason":"CONSERVATIVE_SINGLE_SLOT" if capacity else "LOCAL_CHECKPOINT_LIMIT"}
+
 def queue_view(root,ep):
     q=read(root)["episodes"].get(str(ep),{})
     return {"running":bool(q.get("running")),"strict":bool(q.get("strict")),"items":q.get("items",{})}
@@ -202,10 +216,12 @@ def dispatch(root,base,pilot,capacity):
             if readiness(root,p,int(ep),int(sc),q.get("strict",False))["wait"]:continue
             item["state"]="DISPATCHING";write(root,d)
             try:
-                pilot.run_action({"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)},base)
+                result=pilot.run_action({"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)},base)
                 item["state"]="SENT"
-            except Exception:
+                if isinstance(result,dict) and isinstance(result.get("job"),str):item["job"]=result["job"]
+            except Exception as exc:
                 item["state"]="UNVERIFIED"
+                item["error_type"]=type(exc).__name__
             write(root,d);return
         if not any(x["state"] in ("QUEUED","DISPATCHING") for x in q["items"].values()):
             q["running"]=False;write(root,d)
