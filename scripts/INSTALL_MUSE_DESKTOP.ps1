@@ -9,31 +9,6 @@ $PythonW = Join-Path (Split-Path $Python) 'pythonw.exe'
 if (!(Test-Path -LiteralPath $Python) -or !(Test-Path -LiteralPath $PythonW)) {
     throw 'EXISTING PYTHON/PYTHONW NOT FOUND'
 }
-$Listener = Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue
-if ($Listener) {
-    # Only identify the old Studio; never kill a process by port.
-    $Listener | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table
-    $Identity = $null
-    try {
-        $Identity = Invoke-RestMethod -Uri 'http://127.0.0.1:19731/desktop-info' -TimeoutSec 3
-    } catch {}
-    if ($Identity.product -eq 'HUNGPV_MUSE_DESKTOP_V1') {
-        Write-Host 'Existing Muse Desktop found. Save work and use Thoat Studio in its window.' -ForegroundColor Yellow
-        $OldExe = Join-Path $InstallRoot 'HUNGPV_MUSE_MOVIE_FACTORY_PRO.exe'
-        if (Test-Path -LiteralPath $OldExe) { Start-Process -FilePath $OldExe }
-        else { Start-Process 'http://127.0.0.1:19731/' }
-        [void](Read-Host 'Save work, click Thoat Studio in the old window, then press Enter here')
-        for ($i = 0; $i -lt 20; $i++) {
-            if (!(Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue)) { break }
-            Start-Sleep -Milliseconds 250
-        }
-        if (Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue) {
-            throw 'EXISTING STUDIO STILL ACTIVE OR BUSY - NO PROCESS STOPPED'
-        }
-        Write-Host 'OLD STUDIO CLOSED - UPDATE CONTINUES' -ForegroundColor Green
-    }
-    else { throw 'PORT 19731 OCCUPIED BY UNKNOWN SERVICE - NO PROCESS STOPPED' }
-}
 New-Item -ItemType Directory -Path $InstallRoot,$Data -Force | Out-Null
 
 Write-Host '=== DESKTOP SOURCE + TEST ===' -ForegroundColor Cyan
@@ -48,6 +23,7 @@ try {
         'app/muse_direct_connection.py',
         'app/muse_movie_pilot.py',
         'app/muse_desktop_window.py',
+        'app/muse_desktop_upgrade.py',
         'app/muse_desktop_credentials.py',
         'web/muse_movie_factory.html',
         'tests/test_muse_desktop.py',
@@ -70,6 +46,25 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MUSE WORKFLOW TEST FAILED' }
 }
 finally { Pop-Location }
+
+Write-Host '=== CLOSE PREVIOUS STUDIO SAFELY ===' -ForegroundColor Cyan
+$Listener = Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue
+if ($Listener) {
+    $Listener | Select-Object LocalAddress,LocalPort,OwningProcess | Format-Table
+    Push-Location $Release
+    try {
+        & $Python -B -m app.muse_desktop_upgrade $Data
+        if ($LASTEXITCODE -ne 0) { throw 'STUDIO BUSY OR WRONG WORKSPACE - NO PROCESS STOPPED' }
+    } finally { Pop-Location }
+    for ($i = 0; $i -lt 40; $i++) {
+        if (!(Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (Get-NetTCPConnection -LocalPort 19731 -State Listen -ErrorAction SilentlyContinue) {
+        throw 'STUDIO PORT STILL IN USE - NO PROCESS KILLED'
+    }
+    Write-Host 'OLD STUDIO CLOSED - UPDATE CONTINUES' -ForegroundColor Green
+}
 
 Write-Host '=== VM DIRECT LAN / READ ONLY ===' -ForegroundColor Cyan
 try {
