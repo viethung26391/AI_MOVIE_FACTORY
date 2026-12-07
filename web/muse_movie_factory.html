@@ -74,6 +74,17 @@ button{border-radius:8px;transition:border-color .15s,background .15s,box-shadow
 .muse-pool-strip{margin:0 14px 9px;padding:9px 12px;border:1px solid #2d4453;border-radius:10px;background:#111d27;display:flex;align-items:center;gap:12px;min-width:0}
 .pool-title{display:flex;flex-direction:column;gap:4px;flex-shrink:0;color:#acd8d6;font-size:11px}.pool-title span{color:#90a6b3}
 .pool-cards{display:flex;gap:8px;overflow-x:auto;flex:1;min-width:0}.pool-card{min-width:132px;max-width:210px;display:flex;flex-direction:column;gap:3px;padding:6px 9px;border:1px solid #344959;border-radius:6px;color:#acc0cc;font-size:10px;overflow-wrap:anywhere}.pool-card.working{border-color:#519b94;background:#173d3a;color:#a8eadc}.pool-card b,.pool-card small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pool-card small{color:#8ea8b8}
+</style><style>
+.shot-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.shot-card{display:flex;flex-direction:column;gap:10px;min-width:0}
+.shot-summary{margin:12px 0;color:#a2d4ce;font-size:13px}
+.shot-preview{aspect-ratio:16/9;background:#09121b;border:1px solid #354958;border-radius:9px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.shot-preview.portrait{aspect-ratio:9/16;max-height:390px}
+.shot-preview video{width:100%;height:100%;object-fit:contain}
+.shot-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#86aab8;text-align:center;font-size:11px;padding:10px}
+.shot-placeholder span{font-size:24px;border:1px solid #3b686a;border-radius:50%;width:56px;height:56px;display:grid;place-items:center;background:#173238;color:#80d9c7}
+.shot-card h3{margin:0;font-size:15px;overflow-wrap:anywhere}
+.shot-card .studio-tools{margin-top:auto}.shot-missing{font-size:11px;color:#f2be83;overflow-wrap:anywhere}
 </style></head><body>
 <header class="top"><div class="brand"><div class="logo">M</div><div><strong>HUNGPV MUSE</strong><small>MOVIE FACTORY PRO</small></div></div><span class="status"><span class="dot"></span>LOCAL UI · CHƯA KẾT NỐI CENTER</span><span class="spacer"></span><span class="tag">MUSE · 720p LOCK</span><button id="importBtn">↥ ADD JSON</button><button id="planBtn">Lập hàng đợi</button><button id="durationBtn">Thời lượng Muse</button><button class="primary" id="saveBtn">Lưu bản nháp</button><input id="jsonInput" type="file" accept=".json,application/json" hidden></header>
 <nav class="workflow" id="workflow"><button data-tab="project">01 &nbsp; Dự án</button><span class="sep">›</span><button data-tab="master">02 &nbsp; Master Assets</button><span class="sep">›</span><button class="active" data-tab="production">03 &nbsp; Sản xuất</button><span class="sep">›</span><button data-tab="qc">04 &nbsp; QC & Duyệt</button><span class="sep">›</span><button data-tab="post">05 &nbsp; Hậu kỳ</button><span class="sep">›</span><button data-tab="export">06 &nbsp; Xuất phim</button></nav>
@@ -266,7 +277,8 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    const labels={8:['04 · DUYỆT CẢNH','Video nguồn Muse 720p. Duyệt hoặc từ chối từng phiên bản.'],9:['05 · GHÉP & CẮT PHIM','Media đã duyệt · timeline · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
    view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>')+'<div id="postMount"></div>';
    $('studioEpisode').onchange=e=>{ep=Number(e.target.value);sh=0;render()};
-   if(window.musePostWorkspace)window.musePostWorkspace($('postMount'),page);
+   if(page===8&&window.museShotCards)window.museShotCards($('postMount'),true);
+   else if(window.musePostWorkspace)window.musePostWorkspace($('postMount'),page);
    else $('postMount').textContent='Mở bằng Desktop Edition để dùng hậu kỳ local.';
    return;
   }
@@ -292,11 +304,10 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
      return '<section class="studio-panel master-card"><div class="headrow"><span class="tag">'+esc(a.category)+'</span><span class="master-state '+tone+'">'+label+'</span></div>'+preview(pic,'image')+'<h3 title="'+title+'">'+title+'</h3><div class="master-meta"><span>V'+(job?.version||live?.version||1)+'</span><span>'+assignment+'</span></div>'+(active&&live?'<small class="muted">Ảnh phiên bản trước · đang chờ bản mới</small>':'')+'<div class="studio-tools">'+actions+'</div></section>'
    }).join('')+'</div>';
   }
-  if(page===7){const e=project.episodes[ep],groups=planMuseSequences(project,durationMode,customVideoSeconds).episodes.find(v=>v.episodeNumber===e.episodeNumber);
-   view.innerHTML=heading('03 · LÀM PHIM','Muse2API trực tiếp · 720p · shot / sequence. Một nơi chọn tập, scene và gửi tác vụ.','<label class="label">Tập phim</label><select id="studioEpisode">'+project.episodes.map((v,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+v.episodeNumber+' · '+esc(v.title)+'</option>').join('')+'</select>'+buttons([['duration','Thời lượng & nhóm video']]))+
-   '<section class="studio-panel"><h3>Kế hoạch tập phim</h3><p>'+groups.plannedSeconds+'s · '+groups.groups.length+' nhóm dự kiến. Native 30/60s chưa nghiệm thu.</p><div class="studio-tools">'+groups.groups.map(g=>'<span class="tag">'+esc(g.id)+' · '+g.durationSeconds+'s</span>').join('')+'</div></section><div class="post-workspace"><section><h3>STORYBOARD</h3>'+e.scenes.map((v,i)=>'<div class="post-clip-row"><b>S'+v.sceneNumber+' · '+esc(v.title)+'</b><p>'+dur(v)+'s · '+esc((v.assetNames||[]).join(', '))+'</p><button data-production-shot="'+i+'">'+(sh===i?'Cảnh đang chọn':'Chọn cảnh')+'</button></div>').join('')+'</section><section id="productionDetail"><p>Chọn cảnh để sản xuất.</p></section></div>';
+  if(page===7){
+   view.innerHTML=heading('03 · LÀM PHIM','Tạo video Muse 720p · tự nhận kết quả · xem và duyệt ngay từng cảnh.','<label class="label">Tập phim</label><select id="studioEpisode">'+project.episodes.map((v,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+v.episodeNumber+' · '+esc(v.title)+'</option>').join('')+'</select>'+buttons([['duration','Thời lượng & nhóm video']]))+'<div id="productionDetail"></div>';
    $('studioEpisode').onchange=ev=>{ep=Number(ev.target.value);sh=0;render()};
-   if(window.museShotLive)window.museShotLive($('productionDetail'));
+   if(window.museShotCards)window.museShotCards($('productionDetail'),false);
    return;
   }
   if(page===11){view.innerHTML=heading('Nhật ký hoạt động',events.length+' thao tác giao diện trong phiên.',buttons([['log','Xuất nhật ký']]))+'<section class="studio-panel">'+(events.length?events.map(x=>'<div class="studio-code">'+esc(x.time)+' · '+esc(x.message)+'</div>').join(''):'Chưa có thao tác.')+'</section>'}
@@ -354,7 +365,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.2.1 · MASTER LIVE';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.3 · SCENE LIVE';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
