@@ -153,8 +153,13 @@ def run_action(data, base):
         refs=muse_master_live.approved_refs(root,row["required"])
         return run_action({**data,"action":"submit","version":row["next_version"],"references":refs,"referenceTrial":True},base)
     if action.startswith("master_"):
-        from app import muse_master_live
-        return muse_master_live.process(data,root,project,sys.modules[__name__])
+        from app import muse_master_live, muse_master_queue as mq
+        if action in ("master_queue_pause","master_queue_resume"):return mq.control(root,action)
+        if action in ("master_submit","master_regenerate"):return mq.enqueue(root,p,aspect,data,sys.modules[__name__])
+        result=muse_master_live.process(data,root,project,sys.modules[__name__])
+        if action=="master_list":
+            result["jobs"]=mq.overlay(root,result["jobs"]);result["queue"]=mq.view(root)
+        return result
     if action.startswith("post_"):
         from app.muse_studio_post import process
         from app import muse_auto_production as auto
@@ -314,7 +319,7 @@ def serve(base,desktop=False):
     closing=threading.Event()
     scheduler_status={}
     def master_recovery():
-        from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto
+        from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto, muse_master_queue as mq
         cursor={}
         turn=0
         # Recover receipts, then dispatch only explicitly authorized persisted queue items.
@@ -325,7 +330,7 @@ def serve(base,desktop=False):
                 for root in base.glob("muse-direct-*"):
                     if closing.is_set():return
                     if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
-                    if not (root/masters.JOBS).is_file() and not (root/auto.QUEUE).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
+                    if not (root/masters.JOBS).is_file() and not (root/auto.QUEUE).is_file() and not (root/mq.QUEUE).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
                     if not lock.acquire(blocking=False):break
                     try:
                         if closing.is_set():return
@@ -342,17 +347,22 @@ def serve(base,desktop=False):
                             if n in index:
                                 index[n]=index.pop(n)
                                 masters.save_jobs(root,index)
-                        if (root/auto.QUEUE).is_file() and not closing.is_set():
+                        if ((root/auto.QUEUE).is_file() or (root/mq.QUEUE).is_file()) and not closing.is_set():
                             pool=direct.pool_snapshot()
                             active=0
                             for other in base.glob("muse-direct-*"):
                                 if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
                                 active+=len(shots.pending(other))
-                                active+=sum(j.get("state") not in masters.TERMINAL and (other/(j["task"]+".direct.receipt.json")).exists() for j in masters.jobs(other).values())
+                                active+=sum(j.get("state") not in masters.TERMINAL for j in masters.jobs(other).values())
                             from datetime import datetime, timezone
                             metrics=auto.dispatch_capacity(pool,active)
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
-                            auto.dispatch(root,base,sys.modules[__name__],metrics["capacity"])
+                            master_capacity=metrics["capacity"] if pool.get("state")=="OBSERVED" else 0
+                            # Alternate preference across passes; refresh capacity on next pass, never double dispatch.
+                            if turn%2==1 and mq.dispatch(root,sys.modules[__name__],master_capacity):continue
+                            if (root/auto.QUEUE).is_file() and any(q.get("running") and any(i["state"]=="QUEUED" for i in q["items"].values()) for q in auto.read(root)["episodes"].values()):
+                                auto.dispatch(root,base,sys.modules[__name__],metrics["capacity"])
+                            else:mq.dispatch(root,sys.modules[__name__],master_capacity)
                     except Exception as exc:
                         scheduler_status[root.name]={"reason":"WORKER_ERROR","error_type":type(exc).__name__}
                     finally:lock.release()
@@ -827,14 +837,14 @@ window.museMasterRegistry=async()=>{
  try{
   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'master_list',project:boundProject,aspect:boundAspect})});
   const x=await res.json();if(!res.ok)throw Error(x.error);
-  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters,jobs:x.jobs||{}}}));
+  if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters,jobs:x.jobs||{},queue:x.queue||{}}}));
  }finally{masterPollBusy=false}
 };
 window.museMasterBatch=async(items,action)=>{
  if(masterBusy||!Array.isArray(items)||!items.length)return;
  const boundProject=project,boundAspect=aspect;
- if(!['master_submit','master_regenerate','master_approve'].includes(action))return;
- const title={master_submit:'Tạo ảnh',master_regenerate:'Tạo lại',master_approve:'Duyệt'}[action];
+ if(!['master_submit','master_regenerate','master_approve','master_status'].includes(action))return;
+ const title={master_submit:'Tạo ảnh',master_regenerate:'Tạo lại',master_approve:'Duyệt',master_status:'Kiểm tra nhiệm vụ'}[action];
  if((items.length>1||action==='master_regenerate')&&!confirm(title+' '+items.length+' Master? '+(action==='master_approve'?'Xác nhận đã xem các ảnh được chọn.':'Có thể phát sinh lượt Muse; giữ nguyên ảnh và checkpoint cũ.')))return;
  masterBusy=true;
  const report={total:items.length,done:0,ok:0,failed:0,errors:[],busy:true};
@@ -857,7 +867,8 @@ window.museMasterBatch=async(items,action)=>{
      break;
     }
     if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-action',{detail:{project:boundProject,asset:item.name,row:x.master,job:x.job}}));
-    if(x.state==='SUBMISSION_UNVERIFIED'||x.state==='FAILED')throw Error('Chưa xác minh hoặc Muse báo lỗi; không gửi lại.');
+    if(x.state==='SUBMISSION_UNVERIFIED')throw Error('Chưa xác minh gửi. Không gửi lại.');
+    if(x.state==='FAILED')throw Error('Muse xác nhận thất bại. Mở chi tiết thẻ để xem nguyên nhân.');
     report.ok++;
    }catch(e){report.failed++;report.errors.push(item.name+': '+e.message)}
    report.done++;publish();
@@ -867,6 +878,7 @@ window.museMasterBatch=async(items,action)=>{
   if(project===boundProject&&aspect===boundAspect)window.museMasterRegistry().catch(()=>{});
  }
 };
+window.museMasterQueueControl=async(action)=>{const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project,aspect})});const x=await res.json();if(!res.ok)throw Error(x.error);await window.museMasterRegistry()};
 window.museMasterAction=(asset,action,expected={})=>window.museMasterBatch([{name:asset.name,...expected}],action);
 window.museMasterLive=asset=>window.museMasterAction(asset,'master_submit');
 let monitorBusy=false;
