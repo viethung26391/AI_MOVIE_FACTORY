@@ -160,8 +160,11 @@ def run_action(data, base):
         prev= binding_for(version-1)
         if not prev.exists():raise ValueError("Previous version does not exist")
         previous=json.loads(inside(root,prev.name,{".json"}).read_text(encoding="utf-8"))
-        if not any(r.get("task")==previous["task"] and r.get("rejected") is True for r in state(root)["sources"].values()):
-            raise ValueError("Reject the verified previous video in QC before making a new version")
+        from app.muse_shot_cards import read as shot_progress
+        rejected=any(r.get("task")==previous["task"] and r.get("rejected") is True for r in state(root)["sources"].values())
+        failed=shot_progress(root).get(previous["task"],{}).get("state")=="FAILED"
+        if not (rejected or failed):
+            raise ValueError("Reject verified previous video or confirm provider failure before making a new version")
     if action == "project":
         prior=json.loads(binding_path.read_text(encoding="utf-8")) if binding_path.is_file() and not binding_path.is_symlink() else {}
         from app.muse_master_live import approved_refs
@@ -307,8 +310,8 @@ window.museShotCards=(host,review=false)=>{
    let buttons='';
    if(phase==='REVIEW_REQUIRED')buttons=button('approve','Duyệt',!src?.preview,'primary')+button('redo','Tạo lại',!src?.preview);
    else if(phase==='APPROVED')buttons='<span class="tag">ĐÃ KHÓA</span>';
-   else if(r.can_create&&!review)buttons=button('create',phase==='REJECTED'?'Tạo lại':'Tạo video',false,'primary');
-   else if(r.can_create&&review&&phase==='REJECTED')buttons=button('create','Tạo lại',false,'primary');
+   else if(r.can_create&&!review)buttons=button('create',['REJECTED','FAILED'].includes(phase)?'Tạo lại':'Tạo video',false,'primary');
+   else if(r.can_create&&review&&['REJECTED','FAILED'].includes(phase))buttons=button('create','Tạo lại',false,'primary');
    else if(phase==='FAILED')buttons='<span class="tag">Kiểm tra lỗi · không tự gửi lại</span>';
    else buttons='<button disabled>'+esc(status)+'</button>';
    el.innerHTML='<div class="headrow"><span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span><span class="master-state '+(phase==='APPROVED'?'approved':phase==='FAILED'?'failed':'running')+'">'+esc(status)+'</span></div><div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div><h3>'+esc(r.title)+'</h3><div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+missing+(r.blocked?'<small class="muted">'+esc(r.blocked)+'</small>':'')+'<div class="studio-tools">'+buttons+'</div>';
@@ -566,9 +569,15 @@ if(DESKTOP_FLAG){
                     if file_sha256(p)!=row.get("sha256",row.get("id")):return None
                     st=p.stat()
                     if (before.st_size,before.st_mtime_ns)!=(st.st_size,st.st_mtime_ns):return None
+                    entry=(p,root,(st.st_size,st.st_mtime_ns))
+                    # Reuse unchanged verified preview ticket across polling; avoid invalidating playback.
+                    for old,record in list(tickets.items()):
+                        if record==entry:
+                            tickets[old]=tickets.pop(old)
+                            return "/media/"+old
                     t=secrets.token_urlsafe(32)
                     if len(tickets)>=1024:tickets.pop(next(iter(tickets)))
-                    tickets[t]=(p,root,(st.st_size,st.st_mtime_ns))
+                    tickets[t]=entry
                     return "/media/"+t
                 except (ValueError,OSError,KeyError):return None
             if r.get("state")=="SHOT_REGISTRY":
