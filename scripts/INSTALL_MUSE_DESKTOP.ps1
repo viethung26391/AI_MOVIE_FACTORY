@@ -178,7 +178,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.3') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid')) {
+        if ($Page.Content.Contains('DESKTOP V2.4') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar')) {
             $Live = $true
             break
         }
@@ -186,5 +186,5 @@ for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 800
 }
 if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
-Write-Host 'DESKTOP V2.3 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host 'DESKTOP V2.4 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
 Write-Host "ACTIVE RELEASE: $Release"
