@@ -66,8 +66,7 @@ def execute(center,root,manifest,task,action,allow_generation=False):
         try:
             if kind=="image":r=client.image(manifest["prompt"],references=refs,idempotency_key=task)
             else:
-                if refs:raise ValueError("Direct video references require a separate verified capability; use image-free shot for this pilot")
-                r=client.video(manifest["prompt"],references=refs,duration=manifest["duration"],size=manifest["size"],idempotency_key=task)
+                r=client.video(manifest["prompt"],references=refs,duration=manifest["duration"],size=manifest["size"],allow_unverified_references=bool(refs),idempotency_key=task)
         except Exception:raise ValueError("Muse2API submission not verified. Do not resend; inspect gateway task history.") from None
         job=r.get("jobid")
         if not isinstance(job,str) or not job or len(job)>200:raise ValueError("Missing provider job ID; do not resend")
