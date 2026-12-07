@@ -600,6 +600,7 @@ window.musePostWorkspace=async(host,step)=>{
     const x=await call('post_smart_proxy',gemArgs());if(!alive())return;
     const f=q('gemFiles');f.replaceChildren();
     const label=document.createElement('p');label.textContent='Gói phân tích · '+(x.analysis.total_ms/1000).toFixed(2)+'s · '+x.analysis.thumbnails.length+' bảng ảnh';f.append(label);
+    const aid=document.createElement('small');aid.textContent='Analysis ID: '+x.analysis.analysis_id;aid.style.overflowWrap='anywhere';f.append(aid);
     appendDownload(f,'Tải video 360p + thumbnail nhúng',x.analysis.proxy);
     x.analysis.thumbnails.forEach((row,i)=>appendDownload(f,'Thumbnail '+(i+1),row));
     for(const [title,fn] of [['Tải JSON yêu cầu',()=>saveText('GEMINI_ANALYSIS_REQUEST.json',JSON.stringify(x.analysis,(k,v)=>k==='preview'?undefined:v,2),'application/json')],['Tải prompt',()=>saveText('GEMINI_PROMPT.txt',x.prompt_text)],['Copy prompt',async()=>{try{await navigator.clipboard.writeText(x.prompt_text);q('postResult').textContent='Đã copy prompt.'}catch(e){saveText('GEMINI_PROMPT.txt',x.prompt_text)}}]]){
@@ -614,7 +615,7 @@ window.musePostWorkspace=async(host,step)=>{
    function showCuts(x){
     const info=q('gemCutsReview');info.innerHTML='<p><b>'+x.clips.length+' đoạn giữ · '+(x.duration_ms/1000).toFixed(2)+'s</b></p>'+x.notes.map(n=>'<p><b>S'+String(n.scene).padStart(2,'0')+'</b> '+esc(n.notes)+'</p>').join('')+x.clips.map(k=>'<small>'+esc(d.clips.find(v=>v.id===k.id)?.title||'')+' · '+k.in.toFixed(3)+' → '+k.out.toFixed(3)+'s</small>').join('<br>');
    }
-   q('gemValidate').onclick=()=>act(async()=>{const x=await call('post_smart_validate',{...gemArgs(),plan:getPlan()});if(alive()){showCuts(x);q('postResult').textContent='JSON hợp lệ. Xem kỹ điểm cắt trước khi áp dụng.'}});
+   q('gemValidate').onclick=()=>act(async()=>{q('gemCutsReview').textContent='Đang kiểm tra JSON…';try{const x=await call('post_smart_validate',{...gemArgs(),plan:getPlan()});if(alive()){showCuts(x);q('postResult').textContent='JSON hợp lệ. Xem kỹ điểm cắt trước khi áp dụng.'}}catch(e){if(alive())q('gemCutsReview').textContent=e.message;throw e}});
    const mixArgs=()=>({tracks:JSON.parse(d.tracks),subtitle:d.srt.trim(),subtitleLanguage:d.lang});
    async function renderSmart(plan,target,ids){
     if(!d.audio)throw Error('Xác nhận đã kiểm tra điểm cắt và thoại.');
