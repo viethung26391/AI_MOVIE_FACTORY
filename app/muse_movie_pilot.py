@@ -108,6 +108,9 @@ def run_action(data, base):
     root.mkdir(exist_ok=True)
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
+    if action.startswith("master_"):
+        from app import muse_master_live
+        return muse_master_live.process(data,root,project,sys.modules[__name__])
     if action.startswith("post_"):
         from app.muse_studio_post import process
         return process(root,aspect,data)
@@ -115,7 +118,8 @@ def run_action(data, base):
     binding_path=root/("ep-"+str(data["episode"])+"-sc-"+str(data["scene"])+".binding.json")
     if action == "project":
         prior=json.loads(binding_path.read_text(encoding="utf-8")) if binding_path.is_file() and not binding_path.is_symlink() else {}
-        return {"state":"PROJECT_READY","root":str(root),"masters":names,"references":prior.get("references",{}),"task":prior.get("task")}
+        from app.muse_master_live import approved_refs
+        return {"state":"PROJECT_READY","root":str(root),"masters":names,"references":prior.get("references",{}) if prior else approved_refs(root,names),"task":prior.get("task")}
     if action not in ("prepare","submit","status","collect"):
         raise ValueError("Unknown action")
     bindings = data.get("references",{})
@@ -240,6 +244,35 @@ postButton.onclick=async()=>{
  }
  try{await draw()}catch(e){toast(e.message)}
 };
+
+window.museMasterLive=async(asset)=>{
+ const boundProject=project,boundAspect=aspect;
+ const call=async(action,extra={})=>{
+  if(project!==boundProject||aspect!==boundAspect)throw Error('Dự án đã thay đổi.');
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,asset:asset.name,...extra})});
+  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+ };
+ modal('MASTER LIVE · '+asset.name,'<p>Muse2API qua Gateway Center · 1 phương án · giữ nguyên prompt.</p><div class="studio-code">'+esc(asset.prompt)+'</div><div class="studio-tools"><button id="masterPrepare">Prepare</button><button class="primary" id="masterSubmit">Tạo ảnh Muse</button><button id="masterStatus">Trạng thái</button><button id="masterCollect">Nhận ảnh</button><button id="masterApprove" disabled>Duyệt & khóa Master</button></div><div id="masterPreview"></div><pre id="masterResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>');
+ let row=null,busy=false;
+ function display(r){row=r||null;const el=$('masterPreview');if(!el)return;el.innerHTML=row&&row.preview?'<img style="max-width:100%;max-height:440px;object-fit:contain;border-radius:10px" src="'+esc(row.preview)+'" alt="Master Muse đã xác minh">':'<p>Chưa có ảnh đã xác minh.</p>';$('masterApprove').disabled=!row||!row.preview||row.approved===true;$('masterSubmit').disabled=!!row}
+ async function act(action,extra={}){
+  if(busy)return;busy=true;const result=$('masterResult');result.textContent='Đang gọi Center...';
+  try{const r=await call(action,extra);if($('masterResult')!==result)return;result.textContent=JSON.stringify(r,null,2);if(r.master){display(r.master);window.dispatchEvent(new CustomEvent('muse-master-updated',{detail:{project:boundProject,asset:asset.name,row:r.master}}))}}
+  catch(e){result.textContent=e.message+' · Không tự gửi lại.'}finally{busy=false}
+ }
+ $('masterPrepare').onclick=()=>act('master_prepare');
+ $('masterSubmit').onclick=()=>{if(confirm('Tạo 1 ảnh Master qua Muse? Có thể phát sinh lượt.'))act('master_submit',{approve:true})};
+ $('masterStatus').onclick=()=>act('master_status');
+ $('masterCollect').onclick=()=>act('master_collect');
+ $('masterApprove').onclick=()=>{if(row&&confirm('Đã kiểm tra ảnh đúng nhân vật/bối cảnh/trang phục? Khóa Master này?'))act('master_approve',{review:true})};
+ try{const r=await call('master_list');display(r.masters[asset.name]);if(r.masters[asset.name])window.dispatchEvent(new CustomEvent('muse-master-updated',{detail:{project:boundProject,asset:asset.name,row:r.masters[asset.name]}}))}catch(e){$('masterResult').textContent=e.message}
+};
+window.museMasterRegistry=async()=>{
+ const boundProject=project,boundAspect=aspect;
+ const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'master_list',project:boundProject,aspect:boundAspect})});
+ const x=await res.json();if(!res.ok)throw Error(x.error);
+ if(project===boundProject&&aspect===boundAspect)window.dispatchEvent(new CustomEvent('muse-master-registry',{detail:{project:boundProject,rows:x.masters}}));
+};
 </script>"""
     page=page.replace("</body>",panel.replace("SESSION",json.dumps(session))+"</body>")
     class Handler(BaseHTTPRequestHandler):
@@ -255,7 +288,7 @@ postButton.onclick=async()=>{
             path,root,stat_key=entry
             from app.muse_studio_post import inside
             try:
-                p=inside(root,path.relative_to(root).as_posix(),{".mp4",".mov",".mkv"})
+                p=inside(root,path.relative_to(root).as_posix(),{".mp4",".mov",".mkv",".png",".jpg",".jpeg",".webp"})
                 st=p.stat()
                 if (st.st_size,st.st_mtime_ns)!=stat_key:raise ValueError("Media changed")
                 size=st.st_size
@@ -293,7 +326,7 @@ postButton.onclick=async()=>{
             root=base/("muse-movie-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24])
             def ticket(row):
                 try:
-                    p=inside(root,row["path"],{".mp4",".mov",".mkv"})
+                    p=inside(root,row["path"],{".mp4",".mov",".mkv",".png",".jpg",".jpeg",".webp"})
                     before=p.stat()
                     if file_sha256(p)!=row.get("sha256",row.get("id")):return None
                     st=p.stat()
@@ -303,7 +336,10 @@ postButton.onclick=async()=>{
                     tickets[t]=(p,root,(st.st_size,st.st_mtime_ns))
                     return "/media/"+t
                 except (ValueError,OSError,KeyError):return None
-            if r.get("state")=="POST_REGISTRY":
+            if r.get("state")=="MASTER_REGISTRY":
+                for row in r["masters"].values():row["preview"]=ticket(row)
+            elif r.get("state") in ("MASTER_APPROVED","MASTER_REVIEW_REQUIRED"):r["master"]["preview"]=ticket(r["master"])
+            elif r.get("state")=="POST_REGISTRY":
                 for row in list(r["sources"].values())+r["exports"]:row["preview"]=ticket(row)
             elif r.get("state")=="MEDIA_VERIFIED":r["preview"]=ticket(r["post_source"])
             elif r.get("state")=="DRAFT_RENDERED":r["export"]["preview"]=ticket(r["export"])
@@ -318,7 +354,7 @@ postButton.onclick=async()=>{
                 if not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy"})
                 try:
                     r=run_action(d,base)
-                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED"):self.attach_previews(d,r)
+                    if r.get("state") in ("POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
             except (ValueError,FileNotFoundError,FileExistsError) as e:
