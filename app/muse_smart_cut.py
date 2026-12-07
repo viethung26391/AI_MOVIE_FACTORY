@@ -22,7 +22,7 @@ The example timings and IDs above are illustrative only. Include every scene exa
 def request_inventory(root,aspect,data):
     from . import muse_auto_production as auto
     ids=data.get("ids");episode=data.get("episode")
-    if type(episode) is not int or episode<1 or not isinstance(ids,list) or not 1<=len(ids)<=200 or len(set(ids))!=len(ids):raise ValueError("Invalid scene inventory")
+    if type(episode) is not int or episode<1 or not isinstance(ids,list) or not 1<=len(ids)<=200 or any(not isinstance(k,str) for k in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid scene inventory")
     registry=post.state(root)["sources"];latest=auto.latest_sources(root);rows=[];offset=0
     for k in ids:
         row=registry.get(k)
@@ -47,6 +47,10 @@ def request_inventory(root,aspect,data):
 def _ff(args):
     p=media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error",*map(str,args)],capture_output=True,timeout=3600)
     if p.returncode:raise ValueError("FFmpeg analysis export failed: "+p.stderr.decode("utf-8","replace")[-500:])
+
+def _count_frames(path):
+    p=media.quiet_run([media._tool("ffprobe"),"-v","error","-select_streams","v:0","-count_frames","-show_entries","stream=nb_read_frames","-of","json",str(path)],capture_output=True,check=True,timeout=3600)
+    return int(json.loads(p.stdout)["streams"][0]["nb_read_frames"])
 
 def _font():
     candidates=[Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"/"arial.ttf",Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
@@ -80,20 +84,23 @@ def export(root,aspect,data):
         args=["-i",src]
         if not r["has_audio"]:args+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
         args+=["-map","0:v:0","-map","0:a:0" if r["has_audio"] else "1:a:0","-vf",_filters(r,w,h,font),"-af","aresample=48000,apad","-t",f"{r['frames']/FPS:.9f}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-c:a","pcm_s16le","-ar","48000","-ac","2",dest]
-        _ff(args);segments.append(dest)
+        _ff(args)
+        if _count_frames(dest)!=r["frames"]:raise ValueError("Scene proxy frame count mismatch")
+        segments.append(dest)
         if media.file_sha256(src)!=r["source_id"]:raise ValueError("Source changed during analysis")
     listing=folder/"concat.txt"
     listing.write_text("".join(f"file '{p.name}'\nduration {r['frames']/FPS:.9f}\n" for p,r in zip(segments,inv["scenes"])),encoding="ascii")
     proxy=folder/"ANALYSIS_360P.mp4"
     _ff(["-f","concat","-safe","1","-i",listing,"-vf",f"fps={FPS}","-c:v","libx264","-threads","2","-preset","veryfast","-crf","24","-c:a","aac","-b:a","96k","-movflags","+faststart",proxy])
     info=media.probe_media(proxy)
-    if (info["width"],info["height"])!=(w,h) or abs(info["duration_seconds"]-inv["total_ms"]/1000)>.12:raise ValueError("Proxy timing or size mismatch")
+    if _count_frames(proxy)!=inv["total_frames"] or (info["width"],info["height"])!=(w,h) or abs(info["duration_seconds"]-inv["total_ms"]/1000)>.12:raise ValueError("Proxy timing or size mismatch")
     # 2 samples/sec for contact sheets; frame counter is already embedded in every thumbnail.
-    tw,th=(180,320) if aspect=="9:16" else (320,180)
-    _ff(["-i",proxy,"-vf",f"select='not(mod(n,15))',scale={tw}:{th},tile=5x4:padding=4:margin=4","-fps_mode","vfr","-q:v","3",folder/"THUMB_%03d.jpg"])
+    tw,th=(270,480) if aspect=="9:16" else (480,270)
+    _ff(["-i",proxy,"-vf",f"select='not(mod(n,15))',scale={tw}:{th},tile=4x3:padding=4:margin=4","-fps_mode","vfr","-q:v","3",folder/"THUMB_%03d.jpg"])
     thumbs=sorted(folder.glob("THUMB_*.jpg"))
-    if not thumbs:raise ValueError("No contact sheets created")
-    inv["proxy"]=artifact(root,proxy);inv["thumbnails"]=[artifact(root,p) for p in thumbs]
+    samples=math.ceil(inv["total_frames"]/15)
+    if len(thumbs)!=math.ceil(samples/12):raise ValueError("Contact sheet coverage mismatch")
+    inv["proxy"]=artifact(root,proxy);inv["thumbnails"]=[{**artifact(root,p),"first_sample_ms":i*6000,"sample_count":min(12,samples-i*12)} for i,p in enumerate(thumbs)]
     request=folder/"GEMINI_ANALYSIS_REQUEST.json";request.write_text(json.dumps(inv,indent=2,ensure_ascii=False),encoding="utf-8")
     prompt=folder/"GEMINI_PROMPT.txt";prompt.write_text(PROMPT,encoding="utf-8")
     for p in segments:p.unlink()
