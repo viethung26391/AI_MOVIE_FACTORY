@@ -278,6 +278,7 @@ def serve(base,desktop=False):
         from app import muse_direct_connection as direct
         direct.init_store(base.parent/"CONFIG")
     closing=threading.Event()
+    scheduler_status={}
     def master_recovery():
         from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto
         cursor={}
@@ -314,15 +315,15 @@ def serve(base,desktop=False):
                                 if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
                                 active+=len(shots.pending(other))
                                 active+=sum(j.get("state") not in masters.TERMINAL and (other/(j["task"]+".direct.receipt.json")).exists() for j in masters.jobs(other).values())
-                            if pool.get("state")=="OBSERVED" and pool.get("accounts"):
-                                free=sum(a.get("busy") is False and str(a.get("state","")).upper() in ("READY","IDLE","AVAILABLE","ACTIVE") and not a.get("cooldown_remaining_sec") for a in pool["accounts"])
-                                capacity=min(free,max(0,15-active))
-                            else:
-                                capacity=max(0,1-active)
-                            auto.dispatch(root,base,sys.modules[__name__],capacity)
-                    except Exception:pass
+                            from datetime import datetime, timezone
+                            metrics=auto.dispatch_capacity(pool,active)
+                            scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
+                            auto.dispatch(root,base,sys.modules[__name__],metrics["capacity"])
+                    except Exception as exc:
+                        scheduler_status[root.name]={"reason":"WORKER_ERROR","error_type":type(exc).__name__}
                     finally:lock.release()
-            except Exception:pass
+            except Exception as exc:
+                scheduler_status["worker"]={"reason":"WORKER_ERROR","error_type":type(exc).__name__}
     threading.Thread(target=master_recovery,daemon=True,name="muse-master-recovery").start()
     session=secrets.token_urlsafe(32)
     tickets={}
@@ -361,7 +362,12 @@ window.museShotCards=(host,review=false)=>{
    if(r.blocked)return 'CẦN XỬ LÝ';
    if(r.missing.length)return 'THIẾU MASTER';
    if(r.waiting?.length)return 'CHỜ CẢNH TRƯỚC';
-   if(job?.state==='QUEUED')return queue.running?'ĐANG XẾP HÀNG':'TẠM DỪNG';
+   if(job?.state==='QUEUED'){
+    if(!queue.running)return 'TẠM DỪNG';
+    if(queue.scheduler?.reason==='WORKER_ERROR')return 'LỖI ĐIỀU PHỐI';
+    if(queue.scheduler?.capacity===0)return 'CHỜ SLOT MUSE';
+    return 'ĐANG XẾP HÀNG';
+   }
   }
   return labels[p]||'SẴN SÀNG';
  };
@@ -388,13 +394,18 @@ window.museShotCards=(host,review=false)=>{
   const grid=q('shotGrid'),approved=rows.filter(r=>phase(r)==='APPROVED').length;
   const sent=rows.filter(r=>['PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
+  if(!review){
+   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool'};
+   const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
+   q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
+  }
   if(!rows.some(r=>r.scene===current))current=(rows.find(approveable)||rows[0])?.scene;
   const keep=new Set();
   for(const r of rows){
    const v=latest(r),src=v?.source,p=phase(r),key=String(r.scene),st=status(r);keep.add(key);
    let el=Array.from(grid.children).find(n=>n.dataset.scene===key);
    if(!el){el=document.createElement('section');el.dataset.scene=key;el.className=review?'studio-panel qc-row':'studio-panel shot-card';grid.append(el)}
-   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,selected.has(r.scene),review&&current===r.scene]);
+   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,queue.items?.[r.scene]?.job,queue.items?.[r.scene]?.error_type,selected.has(r.scene),review&&current===r.scene]);
    if(el.dataset.signature===signature)continue;
    el.dataset.signature=signature;el.classList.toggle('master-selected',selected.has(r.scene)||(review&&current===r.scene));
    const check='<input type="checkbox" data-scene-check="'+key+'" '+(selected.has(r.scene)?'checked':'')+'>';
@@ -402,7 +413,7 @@ window.museShotCards=(host,review=false)=>{
    const name='<h3>'+esc(r.title)+'</h3>';
    if(review){el.innerHTML=head+name+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
    const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
-   const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'');
+   const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'');
    el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
   }
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
@@ -770,6 +781,10 @@ if(DESKTOP_FLAG){
                         threading.Thread(target=self.server.shutdown,daemon=True).start()
                         return
                     r=run_action(d,base)
+                    if r.get("state")=="SHOT_REGISTRY":
+                        from app import muse_direct_connection as direct
+                        key="muse-direct-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24]
+                        r["queue"]["scheduler"]={"reason":"TOKEN_REQUIRED"} if direct._config is None else scheduler_status.get(key,scheduler_status.get("worker",{"reason":"WAITING_WORKER"}))
                     if r.get("state") in ("SHOT_REGISTRY","POST_REGISTRY","MEDIA_VERIFIED","DRAFT_RENDERED","MASTER_REGISTRY","MASTER_APPROVED","MASTER_REVIEW_REQUIRED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):self.attach_previews(d,r)
                 finally:lock.release()
                 self.reply(200,r)
