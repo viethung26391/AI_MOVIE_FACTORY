@@ -1,4 +1,4 @@
-"""Master image lifecycle via the installed Muse Center SDK, no direct API."""
+"""Versioned direct Muse Master lifecycle. Background recovery never submits."""
 import json, os, subprocess, uuid
 from . import media
 
@@ -41,48 +41,151 @@ def approved_refs(root,names):
             out[n]=row["path"]
     return out
 
+JOBS="MASTER_JOBS.json"
+TERMINAL={"MEDIA_VERIFIED","FAILED"}
+
+def jobs(root):
+    p=root/JOBS
+    if not p.exists():return {}
+    from .muse_studio_post import inside
+    return json.loads(inside(root,JOBS,{".json"}).read_text(encoding="utf-8"))
+
+def save_jobs(root,rows):
+    jobs(root)
+    tmp=root/("master-jobs-"+uuid.uuid4().hex+".tmp")
+    try:
+        with tmp.open("x",encoding="utf-8") as f:
+            json.dump(rows,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,root/JOBS)
+    finally:tmp.unlink(missing_ok=True)
+
+def task_for(project,name,prompt,pilot,version=1):
+    spec={"project":project,"asset":name,"prompt":prompt}
+    if version>1:spec["version"]=version
+    return "master-"+pilot.digest(spec)[:40]
+
+def recover_legacy(root,project,assets,pilot):
+    current=read(root);index=jobs(root);changed=False
+    for a in assets:
+        name=a.get("name");prompt=a.get("prompt")
+        if not name or not isinstance(prompt,str) or a.get("category") not in IMAGE_CATEGORIES or name in index:continue
+        task=task_for(project,name,prompt,pilot)
+        old=current.get(name)
+        if old and old.get("task")==task:
+            index[name]={"name":name,"task":task,"version":1,"state":"MEDIA_VERIFIED","history":[]}
+        elif (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
+            index[name]={"name":name,"task":task,"version":1,"state":"SUBMIT_ATTEMPTED","history":[]}
+        else:continue
+        changed=True
+    if changed:save_jobs(root,index)
+    return index
+
+def observe(root,index,name,pilot):
+    from . import muse_direct_connection as direct
+    from .muse_studio_post import inside
+    j=index[name];task=j["task"]
+    if j["state"] in TERMINAL:return
+    receipt_path=task+".direct.receipt.json"
+    if not (root/receipt_path).exists():
+        j["state"]="SUBMISSION_UNVERIFIED";save_jobs(root,index);return
+    try:
+        rec=json.loads(inside(root,receipt_path,{".json"}).read_text(encoding="utf-8"))
+        if rec.get("task")!=task or rec.get("kind")!="image":raise ValueError("Receipt mismatch")
+        center=direct.Direct.from_saved(pilot.TOOL)
+        manifest=rec["manifest"]
+        status=direct.execute(center,root,manifest,task,"status")
+        j["job"]=status.get("job") or rec["job"]
+        j["account_id"]=status.get("account_id") or j.get("account_id")
+        phase=status["state"]
+        j["provider_state"]=phase
+        if phase=="failed":j["state"]="FAILED"
+        elif phase=="completed":
+            j["state"]="DOWNLOADING";save_jobs(root,index)
+            result=direct.execute(center,root,manifest,task,"collect")
+            if result.get("kind")!="image" or result.get("decoded") is not True:raise ValueError("Verified image required")
+            new={"name":name,"task":task,"path":result["relative_path"],"sha256":result["sha256"],"approved":False,"version":j["version"]}
+            checked_image(root,new,True)
+            rows=read(root);old=rows.get(name)
+            if old and old.get("approved") and old["task"]!=task:raise ValueError("Approved Master locked")
+            if old and old["task"]==task:
+                if old["sha256"]!=new["sha256"]:raise ValueError("Master changed")
+                new=old
+            elif old:
+                # Keep original media files and archived registry metadata.
+                history=j.setdefault("history",[])
+                if not any(h.get("task")==old["task"] for h in history):history.append(dict(old))
+            rows[name]=new;write(root,rows)
+            j["state"]="MEDIA_VERIFIED"
+        elif phase=="started":j["state"]="PROCESSING"
+        else:j["state"]="STATUS_UNKNOWN"
+        j.pop("error",None)
+    except Exception:
+        # Preserve original attempt. A status/download failure is NOT a failed generation.
+        j["error"]="STATUS_OR_MEDIA_UNVERIFIED"
+        if j["state"]!="DOWNLOADING":j["state"]="RECOVERY_REQUIRED"
+    save_jobs(root,index)
+
 def process(data,root,project,pilot):
     action=data["action"];rows=read(root)
-    if action=="master_list":return {"state":"MASTER_REGISTRY","masters":rows}
+    assets=data["project"].get("masterAssets",[])
+    index=recover_legacy(root,project,assets,pilot)
+    if action=="master_list":return {"state":"MASTER_REGISTRY","masters":rows,"jobs":index}
     name=data.get("asset")
-    matches=[a for a in data["project"].get("masterAssets",[]) if a.get("name")==name]
+    matches=[a for a in assets if a.get("name")==name]
     if len(matches)!=1:raise ValueError("Master name missing or ambiguous")
     a=matches[0]
     if a.get("category") not in IMAGE_CATEGORIES:raise ValueError("Voice/audio are not image Masters")
     prompt=a.get("prompt")
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>200000:raise ValueError("Invalid Master prompt")
-    task="master-"+pilot.digest({"project":project,"asset":name,"prompt":prompt})[:40]
-    row=rows.get(name)
+    row=rows.get(name);j=index.get(name)
     if action=="master_approve":
-        if not row or row.get("task")!=task or data.get("review") is not True:raise ValueError("Collect and review image first")
+        if not row or not j or j["state"]!="MEDIA_VERIFIED" or row.get("task")!=j["task"] or data.get("review") is not True:
+            raise ValueError("Collect and review latest image first")
         checked_image(root,row,True);row["approved"]=True;write(root,rows)
-        return {"state":"MASTER_APPROVED","master":row}
-    if action not in ("master_prepare","master_submit","master_status","master_collect"):raise ValueError("Unknown Master action")
-    if action=="master_submit" and row and row.get("approved"):raise ValueError("Approved Master is locked")
-    Center,make_manifest,execute=pilot.load_sdk()
-    manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[])
-    if action=="master_prepare":return {"state":"MANIFEST_READY","task":task}
-    center=Center.from_saved(pilot.TOOL)
+        return {"state":"MASTER_APPROVED","master":row,"job":j}
+    if action in ("master_status","master_collect"):
+        if not j:raise ValueError("No submitted Master")
+        observe(root,index,name,pilot)
+        row=read(root).get(name)
+        if row and row["task"]==j["task"] and j["state"]=="MEDIA_VERIFIED":
+            return {"state":"MASTER_APPROVED" if row["approved"] else "MASTER_REVIEW_REQUIRED","master":row,"job":j}
+        return {"state":j["state"],"job":j}
+    if action=="master_prepare":
+        return {"state":"MANIFEST_READY","task":j["task"] if j else task_for(project,name,prompt,pilot)}
+    if action not in ("master_submit","master_regenerate"):raise ValueError("Unknown Master action")
+    if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
+    if row and row.get("approved"):raise ValueError("Approved Master is locked; do not replace references already used")
     if action=="master_submit":
-        if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
-        cap=center.discover()["providers"]["muse"]
-        if cap.get("route")=="MUSE2API_DIRECT":
-            if cap.get("state")!="MODELS_REACHABLE":raise ValueError("Configure Muse2API token and local URL in Settings")
-        elif cap.get("production") is not True or cap.get("state")!="OBSERVED" or not isinstance(cap.get("available"),int) or cap["available"]<1:
-            raise ValueError("Muse production is not OBSERVED or no free slot")
-        marker=root/(task+".submit.json")
-        pilot.save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
-        result=execute(center,root,manifest,task,action="submit",allow_generation=True)
-    elif action=="master_status":
-        result=execute(center,root,manifest,task,action="status")
+        if j or row:raise ValueError("Master already has a task; recover or explicitly regenerate")
+        version=1;history=[]
     else:
-        result=execute(center,root,manifest,task,action="collect")
-        if result.get("kind")!="image" or result.get("decoded") is not True:raise ValueError("Verified decoded image required")
-        new={"name":name,"task":task,"path":result["relative_path"],"sha256":result["sha256"],"approved":False}
-        checked_image(root,new,True)
-        if row and row.get("approved"):
-            if row["sha256"]!=new["sha256"]:raise ValueError("Approved Master cannot be replaced")
-            new=row
-        rows[name]=new;write(root,rows)
-        return {"state":"MASTER_APPROVED" if new["approved"] else "MASTER_REVIEW_REQUIRED","master":new}
-    return {"state":str(result.get("state","SDK_RETURNED")),"task":task}
+        if not j or j["state"] not in TERMINAL:raise ValueError("Only a verified image or provider-confirmed failure can be regenerated")
+        version=j["version"]+1
+        if version>99:raise ValueError("Master version limit")
+        history=list(j.get("history",[]))
+        if row and not any(h.get("task")==row["task"] for h in history):history.append(dict(row))
+        if j["state"]=="FAILED":history.append({"task":j["task"],"version":j["version"],"state":"FAILED"})
+    task=task_for(project,name,prompt,pilot,version)
+    Direct,make_manifest,execute=pilot.load_sdk()
+    manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[])
+    center=Direct.from_saved(pilot.TOOL)
+    if center.discover()["providers"]["muse"].get("state")!="MODELS_REACHABLE":
+        raise ValueError("Muse2API not reachable")
+    if (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
+        raise ValueError("Task already attempted; no duplicate submission")
+    j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history}
+    index[name]=j;save_jobs(root,index)
+    pilot.save_new(root/(task+".submit.json"),{"task":task,"state":"SUBMIT_ATTEMPTED"})
+    try:
+        result=execute(center,root,manifest,task,action="submit",allow_generation=True)
+        j["job"]=result.get("job");j["account_id"]=result.get("account_id")
+        j["provider_state"]=result.get("state")
+        # Even a completed response needs the collection checkpoint.
+        j["state"]="FAILED" if result.get("state")=="failed" else "PROCESSING"
+    except Exception:
+        j["state"]="SUBMISSION_UNVERIFIED"
+        j["error"]="SUBMISSION_NOT_VERIFIED_NO_RESEND"
+        save_jobs(root,index)
+        return {"state":j["state"],"job":j}
+    save_jobs(root,index)
+    return {"state":j["state"],"job":j}
