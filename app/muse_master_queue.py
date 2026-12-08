@@ -52,6 +52,13 @@ def control(root,action):
     d=read(root)
     if action=="master_queue_pause":d["running"]=False
     elif action=="master_queue_resume":d["running"]=True
+    elif action=="master_queue_cancel_waiting":
+        # Only cancel never-dispatched entries; don't touch attempts or media.
+        d["running"]=False
+        jobs=m.jobs(root)
+        for name,q in list(d["items"].items()):
+            if q.get("state")=="QUEUED" and (jobs.get(name) or {}).get("task")==q.get("expected_task"):
+                del d["items"][name]
     else:raise ValueError("Unknown queue control")
     write(root,d);return {"state":"MASTER_QUEUE_UPDATED","queue":view(root)}
 
