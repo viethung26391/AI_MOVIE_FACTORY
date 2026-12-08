@@ -439,7 +439,7 @@ window.museShotCards=(host,review=false)=>{
   }
  }
  const latest=r=>r.versions.at(-1),phase=r=>latest(r)?.state||'NEW';
- const labels={PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI',STALE:'CẦN KIỂM TRA LẠI'};
+ const labels={SUBMIT_ATTEMPTED:'ĐANG GỬI',PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI',STALE:'CẦN KIỂM TRA LẠI'};
  const status=r=>{
   const p=phase(r),job=queue.items?.[r.scene];
   if(['NEW','PREPARED','FAILED','REJECTED'].includes(p)&&job?.state==='UNVERIFIED')return 'KIỂM TRA NHIỆM VỤ';
@@ -449,9 +449,10 @@ window.museShotCards=(host,review=false)=>{
    if(r.waiting?.length)return 'CHỜ CẢNH TRƯỚC';
    if(job?.state==='QUEUED'){
     if(!queue.running)return 'TẠM DỪNG';
+    if(job.retry_count&&job.retry_at>Date.now()/1000)return 'CHỜ THỬ LẠI '+job.retry_count+'/2';
     if(queue.scheduler?.reason==='WORKER_ERROR')return 'LỖI ĐIỀU PHỐI';
     if(queue.scheduler?.capacity===0)return 'CHỜ SLOT MUSE';
-    return 'ĐANG XẾP HÀNG';
+    return job.retry_count?'XẾP HÀNG THỬ LẠI '+job.retry_count+'/2':'ĐANG XẾP HÀNG';
    }
   }
   return labels[p]||'SẴN SÀNG';
@@ -465,7 +466,7 @@ window.museShotCards=(host,review=false)=>{
  function toolbar(){
   const picked=rows.filter(r=>selected.has(r.scene));
   q('sceneCount').textContent=picked.length+' ô đã chọn';
-  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>v.state==='QUEUED')};
+  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>['QUEUED','SENT','DISPATCHING'].includes(v.state))};
   for(const [id,enabled] of Object.entries(rules))q(id).disabled=busy||!enabled;
  }
  let playingAll=false;
@@ -477,7 +478,7 @@ window.museShotCards=(host,review=false)=>{
  }
  function draw(){
   const grid=q('shotGrid'),approved=rows.filter(r=>phase(r)==='APPROVED').length;
-  const sent=rows.filter(r=>['PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
+  const sent=rows.filter(r=>['SUBMIT_ATTEMPTED','PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
    const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
@@ -490,7 +491,7 @@ window.museShotCards=(host,review=false)=>{
    const v=latest(r),src=v?.source,p=phase(r),key=String(r.scene),st=status(r);keep.add(key);
    let el=Array.from(grid.children).find(n=>n.dataset.scene===key);
    if(!el){el=document.createElement('section');el.dataset.scene=key;el.className=review?'studio-panel qc-row':'studio-panel shot-card';grid.append(el)}
-   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,src?.id,src?.preview,st,queue.items?.[r.scene]?.job,queue.items?.[r.scene]?.error_type,selected.has(r.scene),review&&current===r.scene,r.qa_alerts]);
+   const signature=JSON.stringify([r.title,r.duration,r.required,r.missing,r.blocked,r.waiting,v?.version,p,v?.account_id,v?.diagnostic_code,src?.id,src?.preview,st,queue.items?.[r.scene]?.retry_count,queue.items?.[r.scene]?.job,queue.items?.[r.scene]?.error_type,selected.has(r.scene),review&&current===r.scene,r.qa_alerts]);
    if(el.dataset.signature===signature)continue;
    el.dataset.signature=signature;el.classList.toggle('master-selected',selected.has(r.scene)||(review&&current===r.scene));
    const check='<input type="checkbox" data-scene-check="'+key+'" '+(selected.has(r.scene)?'checked':'')+'>';
@@ -498,7 +499,7 @@ window.museShotCards=(host,review=false)=>{
    const name='<h3>'+esc(r.title)+'</h3>';
    if(review){const qaVi=v=>({HIGH:'Cao',MEDIUM:'Trung bình',LOW:'Thấp',CRITICAL:'Nghiêm trọng',PROMPT_TEXT_LEAK:'Lộ chữ kỹ thuật',STYLE_DRIFT:'Lệch phong cách',CHARACTER_DRIFT:'Lệch nhân vật',PROP_DRIFT:'Lệch đạo cụ',ENVIRONMENT_DRIFT:'Lệch bối cảnh',VISUAL_ARTIFACT:'Lỗi hình ảnh',ANATOMY_ERROR:'Lỗi giải phẫu',MOTION_ERROR:'Lỗi chuyển động',CONTINUITY_ERROR:'Lỗi liên tục',AUDIO_ISSUE:'Lỗi âm thanh',LIP_SYNC_ERROR:'Lỗi khớp khẩu hình',KEEP_AS_IS:'Giữ nguyên',TRIMMED_OUT:'Cắt bỏ',MANUAL_REVIEW:'Kiểm tra thủ công',RERENDER_SCENE:'Tạo lại cảnh'}[v]||v);const qa=(r.qa_alerts||[]).map(a=>'<div class="frame-qa-alert"><b>'+esc(qaVi(a.severity)+' · '+qaVi(a.issue_type))+'</b><small>'+esc(a.detail+' · '+qaVi(a.recommended_action))+'</small></div>').join('');el.innerHTML=head+name+qa+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
    const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
-   const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'');
+   const reasonVi={PROVIDER_INTERNAL:'Lỗi xử lý phía Muse',TIMEOUT:'Hết thời gian phản hồi',CONNECTION:'Lỗi kết nối',HTTP_500:'Lỗi máy chủ',HTTP_502:'Lỗi gateway',HTTP_503:'Dịch vụ tạm không sẵn sàng',HTTP_504:'Gateway hết thời gian',HTTP_408:'Hết thời gian yêu cầu',CONTENT_POLICY:'Nội dung bị chặn',ASPECT_CONFLICT:'Mâu thuẫn tỷ lệ',QUOTA_OR_CREDIT:'Giới hạn lượt',RATE_LIMIT:'Giới hạn tốc độ',ACCOUNT_AUTH:'Lỗi xác thực',INVALID_INPUT:'Đầu vào không hợp lệ',PROVIDER_REASON_UNKNOWN:'Muse chưa cung cấp nguyên nhân',SUBMIT_RESPONSE_UNVERIFIED:'Chưa xác minh đã gửi'};const qi=queue.items?.[r.scene]||{};const why=v?.diagnostic_code||qi.last_failure;const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'')+(why?' · '+(reasonVi[why]||why):'')+(qi.retry_count?' · Thử lại '+qi.retry_count+'/2':'');
    el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
   }
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
