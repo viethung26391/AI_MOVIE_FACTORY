@@ -205,7 +205,9 @@ def process(data,root,project,pilot):
         if j["state"]=="FAILED":history.append({"task":j["task"],"version":j["version"],"state":"FAILED"})
     task=task_for(project,name,prompt,pilot,version,root=root)
     Direct,make_manifest,execute=pilot.load_sdk()
-    manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[])
+    aspect=data.get("aspect","16:9")
+    if aspect not in ("9:16","16:9"):raise ValueError("Tỷ lệ ảnh Master không hợp lệ")
+    manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[],size=aspect)
     center=Direct.from_saved(pilot.TOOL)
     if center.discover()["providers"]["muse"].get("state")!="MODELS_REACHABLE":
         raise ValueError("Muse2API not reachable")
@@ -213,7 +215,7 @@ def process(data,root,project,pilot):
     if archived_attempt(root,task):raise ValueError("Nhiệm vụ đã gửi ở bản lưu cũ. Làm lại toàn bộ phim để cấp mã mới.")
     if (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
         raise ValueError("Task already attempted; no duplicate submission")
-    j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history,"started_at":now()}
+    j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history,"started_at":now(),"aspect":aspect}
     index[name]=j;save_jobs(root,index)
     pilot.save_new(root/(task+".submit.json"),{"task":task,"state":"SUBMIT_ATTEMPTED"})
     try:
