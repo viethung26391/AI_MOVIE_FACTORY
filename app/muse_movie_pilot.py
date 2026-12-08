@@ -171,7 +171,9 @@ def run_action(data, base):
         return run_action({**data,"action":"submit","version":row["next_version"],"references":refs,"referenceTrial":True},base)
     if action.startswith("master_"):
         from app import muse_master_live, muse_master_queue as mq
-        if action in ("master_queue_pause","master_queue_resume"):return mq.control(root,action)
+        if action in ("master_queue_pause","master_queue_resume","master_queue_cancel_waiting"):
+            if action=="master_queue_cancel_waiting" and data.get("confirm") is not True:raise ValueError("Xác nhận bỏ các nhiệm vụ chưa gửi")
+            return mq.control(root,action)
         if action in ("master_submit","master_regenerate"):return mq.enqueue(root,p,aspect,data,sys.modules[__name__])
         result=muse_master_live.process(data,root,project,sys.modules[__name__])
         if action=="master_list":
@@ -903,7 +905,7 @@ window.museMasterBatch=async(items,action)=>{
   if(project===boundProject&&aspect===boundAspect)window.museMasterRegistry().catch(()=>{});
  }
 };
-window.museMasterQueueControl=async(action)=>{const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project,aspect})});const x=await res.json();if(!res.ok)throw Error(x.error);await window.museMasterRegistry()};
+window.museMasterQueueControl=async(action)=>{const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project,aspect,confirm:action==="master_queue_cancel_waiting"})});const x=await res.json();if(!res.ok)throw Error(x.error);await window.museMasterRegistry()};
 window.museMasterAction=(asset,action,expected={})=>window.museMasterBatch([{name:asset.name,...expected}],action);
 window.museMasterLive=asset=>window.museMasterAction(asset,'master_submit');
 let monitorBusy=false;
