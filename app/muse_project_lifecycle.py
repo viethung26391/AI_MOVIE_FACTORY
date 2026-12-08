@@ -225,15 +225,29 @@ def create_stage(base,root,p,aspect,mode,ep,snapshot_id):
             if stage.exists():shutil.rmtree(stage)
             raise
     return h,pack,stage,selected
+def rename_workspace(source,target):
+    """Retry transient Windows sharing violations; never overwrite a destination."""
+    import time
+    for attempt in range(9):
+        safe(source);safe(target)
+        if not source.is_dir():raise FileNotFoundError(str(source))
+        if target.exists():raise FileExistsError(str(target))
+        try:
+            source.rename(target)
+            return
+        except OSError as exc:
+            if getattr(exc,"winerror",None) not in (5,32,33) or attempt==8:raise
+            time.sleep(min(0.15*(2**attempt),1.5))
+
 def swap(h,pack,stage,root,meta):
     write_json(pack/"MANIFEST.json",meta)
     write_json(h/"PENDING.json",{"snapshot_id":pack.name,"project_id":root.name})
     moved=False
     try:
-        root.rename(pack/"WORKSPACE");moved=True
-        stage.rename(root)
+        rename_workspace(root,pack/"WORKSPACE");moved=True
+        rename_workspace(stage,root)
     except BaseException:
-        if moved and not root.exists() and (pack/"WORKSPACE").exists():(pack/"WORKSPACE").rename(root)
+        if moved and not root.exists() and (pack/"WORKSPACE").exists():rename_workspace(pack/"WORKSPACE",root)
         # Leave journal on disk if rollback itself failed.
         if root.exists() and not (pack/"WORKSPACE").exists():(h/"PENDING.json").unlink(missing_ok=True)
         raise
@@ -289,7 +303,7 @@ def repair(base,root):
     if not isinstance(sid,str) or not SNAP.fullmatch(sid) or j.get("project_id")!=root.name:raise ValueError("Journal không hợp lệ")
     pack=safe(h/sid);archive=safe(pack/"WORKSPACE")
     if not root.exists():
-        tree_safe(archive);archive.rename(root)
+        tree_safe(archive);rename_workspace(archive,root)
     tree_safe(root);pause(root)
     (h/"PENDING.json").unlink()
     return {"state":"PROJECT_REPAIRED","root":str(root),"deleted":deleted(root)}
