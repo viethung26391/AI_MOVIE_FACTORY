@@ -1,5 +1,5 @@
 """Shared scene-card view and read-only recovery of direct Muse video receipts."""
-import json, re, os, uuid
+import json, re, os, uuid, time
 from . import muse_studio_post as post, muse_master_live as master, muse_direct_connection as direct
 
 INDEX="SHOT_PROGRESS.json"
@@ -64,7 +64,7 @@ def snapshot(root,project,aspect,pilot):
                 attempted=(root/(task+".submit.json")).exists()
                 phase=("APPROVED" if source.get("approved") else "REJECTED" if source.get("rejected") else "REVIEW_REQUIRED") if source else rec.get("state") or ("PROCESSING" if receipt else "SUBMISSION_UNVERIFIED" if attempted else "PREPARED")
                 if source and not source.get("rejected") and not auto.current(root,source,latest_sources):phase="STALE"
-                versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"source":source})
+                versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"diagnostic_code":rec.get("diagnostic_code"),"failed_at":rec.get("failed_at"),"source":source})
             latest=versions[-1] if versions else None
             can_create=not blocked and not missing and not readiness["wait"] and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
             result.append({"episode":ep,"scene":sc,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"waiting":readiness["wait"],"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
@@ -87,7 +87,9 @@ def observe(root,b):
         row["job"]=status.get("job") or rec["job"]
         row["account_id"]=status.get("account_id") or row.get("account_id")
         phase=status["state"]
-        if phase=="failed":row["state"]="FAILED"
+        row["provider_state"]=phase
+        if phase=="failed":
+            row["state"]="FAILED";row["diagnostic_code"]=status.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN";row["failed_at"]=time.time()
         elif phase=="completed":
             row["state"]="DOWNLOADING";save(root,index)
             result=direct.execute(center,root,manifest,task,"collect")
@@ -97,7 +99,21 @@ def observe(root,b):
         elif phase=="started":row["state"]="PROCESSING"
         else:row["state"]="STATUS_UNKNOWN"
         row.pop("error",None)
-    except Exception:
+    except Exception as exc:
+        row["diagnostic_code"]=direct.diagnostic_code(exc,"STATUS_UNAVAILABLE")
         row["error"]="STATUS_OR_MEDIA_UNVERIFIED"
         if row.get("state")!="DOWNLOADING":row["state"]="RECOVERY_REQUIRED"
+    save(root,index)
+
+def finish_submission(root,task,result,error):
+    index=read(root);row=index.setdefault(task,{})
+    if row.get("state") in TERMINAL:return
+    if error is not None:
+        row.update(state="SUBMISSION_UNVERIFIED",diagnostic_code=direct.diagnostic_code(error,"SUBMIT_RESPONSE_UNVERIFIED"))
+    else:
+        phase=result.get("state")
+        row.update(job=result.get("job"),account_id=result.get("account_id"),provider_state=phase)
+        row["state"]="FAILED" if phase=="failed" else "PROCESSING" if phase in ("started","completed") else "STATUS_UNKNOWN"
+        if phase=="failed":
+            row.update(diagnostic_code=result.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN",failed_at=time.time())
     save(root,index)
