@@ -364,7 +364,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  const selectShot=(i,j,p)=>{ep=i;sh=j;pane=p;go(7);};
  const preview=(file,type)=>file?'<div class="studio-preview">'+(type==='video'?'<video controls preload="metadata" src="'+esc(file.url)+'"></video>':'<img alt="Ảnh local" src="'+esc(file.url)+'">')+'</div>':'<div class="studio-preview">Chưa có '+(type==='video'?'video':'ảnh')+'</div>';
  window.museNavigate=n=>go(n);
- function go(n){page=n;render();if(n===3&&window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));}
+ function go(n){if(adminBusy&&n!==16){toast('Đang quản lý dữ liệu dự án.');return}page=n;render();if(n===3&&window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));}
 
  let adminBusy=false;
  const resetModes=[
@@ -426,7 +426,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    return;
   }
 
-  if(page===1){view.innerHTML=heading('SERIES MANAGEMENT PRO','Quản lý JSON của từng bộ phim. Media và approval chưa lưu bền vững.',buttons([['import','Tạo / nhập bộ phim'],['save','Lưu bộ phim hiện tại'],['export','Xuất JSON']]))+'<div class="studio-grid">'+Object.entries(library).map(([id,x],i)=>'<section class="studio-panel"><h2>'+esc(x.project.title)+'</h2><p>'+esc(x.project.logline||'')+'</p><span class="tag">'+x.project.episodes.length+' tập</span><div class="studio-tools"><button data-series="'+i+'">Mở bộ phim</button></div></section>').join('')+'</div>'}
+  if(page===1){view.innerHTML=heading('SERIES MANAGEMENT PRO','Quản lý JSON của từng bộ phim. Media và approval chưa lưu bền vững.',buttons([['import','Tạo / nhập bộ phim'],['save','Lưu bộ phim hiện tại'],['export','Xuất JSON']])+'<div class="studio-tools"><button id="openProjectManager">Quản lý phim / thùng rác</button></div>')+'<div class="studio-grid">'+Object.entries(library).map(([id,x],i)=>'<section class="studio-panel"><h2>'+esc(x.project.title)+'</h2><p>'+esc(x.project.logline||'')+'</p><span class="tag">'+x.project.episodes.length+' tập</span><div class="studio-tools"><button data-series="'+i+'">Mở bộ phim</button></div></section>').join('')+'</div>'}
   if(page===2){view.innerHTML=heading('SCRIPT IMPORT PRO','Nhập JSON V3.1 hoặc bundle Flow. Giữ nguyên prompt và thoại.',buttons([['file','Chọn file JSON'],['series','Thư viện bộ phim'],['export','Xuất JSON hiện tại']]))+'<section class="studio-panel"><label class="label">Dán trực tiếp nội dung JSON</label><textarea id="studioDraft" class="import-text" placeholder="Dán JSON kịch bản tại đây"></textarea><div class="studio-tools"><button class="primary" data-action="validate">Kiểm tra kịch bản</button><button id="applyScript" data-action="apply" disabled>Xác nhận & nạp vào nhà máy</button></div></section><div id="studioValidation" aria-live="polite"></div>';$('studioDraft').value=draft;$('studioDraft').oninput=e=>{draft=e.target.value;report=null;reportDraft=null;paintReport()};paintReport()}
 
   if(page===3){
@@ -481,6 +481,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  const actions={series:()=>go(1),directsettings:()=>{if(window.museConnectionSettings)window.museConnectionSettings();else toast('Mở qua launcher Python để nhập token.')},masterrefresh:()=>{if(window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));else toast('Mở tool qua launcher Python.')},import:()=>go(2),file:()=>$('jsonInput').click(),sample:()=>{draft=JSON.stringify(SAMPLE,null,2);report=null;reportDraft=null;render();runValidation(false)},validate:()=>runValidation(),apply:()=>{try{if(!runValidation(false).ok){toast('Kịch bản còn lỗi, chưa nạp.');return}apply(JSON.parse(draft),'JSON đã nhập')}catch(e){toast(e.message)}},copyreport:async()=>{if(report&&reportDraft===draft){try{await navigator.clipboard.writeText(JSON.stringify(report,null,2));toast('Đã sao chép báo cáo')}catch(e){toast('Không sao chép được; dùng Xuất báo cáo JSON')}}},downloadreport:()=>{if(report&&reportDraft===draft)saveProductionJson(report,'MUSE_SCRIPT_VALIDATION_REPORT.json')},save:saveProject,export:download,duration:showDurationPlanner,log:()=>saveProductionJson(events,'MUSE_UI_LOG.json')};
  nav.onclick=e=>{const b=e.target.closest('[data-studio]');if(b)go(Number(b.dataset.studio))};
  view.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.productionShot!==undefined){sh=Number(b.dataset.productionShot);render();return}if(b.dataset.action){actions[b.dataset.action]?.();return}
+ if(b.id==='openProjectManager'){go(16);return}
  if(b.dataset.shotOpen){const [i,j,p]=b.dataset.shotOpen.split(':');selectShot(Number(i),Number(j),p);return}
  if(b.dataset.series!==undefined){const x=Object.values(library)[Number(b.dataset.series)];if(x)apply({...x.project,museProfile:{aspectRatio:x.aspect}},'JSON đã lưu');return}
  if(b.dataset.masterAction!==undefined){const [i,action]=b.dataset.masterAction.split(':');const a=project.masterAssets[Number(i)];if(a&&window.museMasterAction&&masterEligible(a,action)){window.museMasterAction(a,action,{task:liveMasterJobs[a.name]?.task,sha256:liveMasters[a.name]?.sha256})}return}
