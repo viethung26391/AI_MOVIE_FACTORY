@@ -417,7 +417,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
   if(page===5)return;
   if(page===16){renderProjectManagement();return}
   if([8,9,14,15].includes(page)){
-   const labels={8:['04 · DUYỆT CẢNH','Xem liên tục, duyệt và tạo lại các cảnh. Dùng chung video nguồn 720p.'],9:['05 · GHÉP & CẮT PHIM','Timeline tự điền theo kịch bản · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
+   const labels={8:['04 · DUYỆT CẢNH','Xem liên tục, duyệt và tạo lại các cảnh. Dùng chung video nguồn 720p.'],9:['05 · GHÉP & CẮT PHIM','Timeline chỉ của tập đang chọn · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
    view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>')+'<div id="postMount"></div>';
    $('studioEpisode').onchange=e=>{ep=Number(e.target.value);sh=0;render()};
    if(page===8&&window.museShotCards)window.museShotCards($('postMount'),true);
@@ -455,7 +455,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    refreshMasterToolbar();
   }
   if(page===7){
-   view.innerHTML=heading('03 · LÀM PHIM','Sản xuất Muse 720p · hàng đợi tự động · xem nhanh kết quả.','<label class="label">Tập phim</label><select id="studioEpisode">'+project.episodes.map((v,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+v.episodeNumber+' · '+esc(v.title)+'</option>').join('')+'</select>'+buttons([['duration','Thời lượng & nhóm video']]))+'<div id="productionDetail"></div>';
+   view.innerHTML=heading('03 · LÀM PHIM','Một video mỗi tập theo JSON · song song luôn bật · tối đa 15 Muse.','<label class="label">Tập phim</label><select id="studioEpisode">'+project.episodes.map((v,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+v.episodeNumber+' · '+esc(v.title)+'</option>').join('')+'</select>'+buttons([['duration','Thời lượng & nhóm video']]))+'<div id="productionDetail"></div>';
    $('studioEpisode').onchange=ev=>{ep=Number(ev.target.value);sh=0;render()};
    if(window.museShotCards)window.museShotCards($('productionDetail'),false);
    return;

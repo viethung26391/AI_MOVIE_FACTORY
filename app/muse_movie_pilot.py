@@ -28,6 +28,11 @@ def prepare_spec(data):
     ep, sc = data["episode"], data["scene"]
     if type(ep) is not int or type(sc) is not int or ep<1 or sc<1:
         raise ValueError("Invalid episode or shot number")
+    if data.get("whole_episode") is True:
+        from app import muse_episode_planner as planner
+        s=planner.episode_unit(p,ep,aspect)
+        if s["sceneNumber"]!=sc:raise ValueError("Invalid whole episode unit")
+        return p,s,aspect,s["assetNames"]
     matches = [s for e in p["episodes"] if e["episodeNumber"] == ep for s in e["scenes"] if s["sceneNumber"] == sc]
     if len(matches) != 1:
         raise ValueError("Ambiguous shot")
@@ -55,6 +60,7 @@ def prepare_spec(data):
 def provider_prompt(shot, names):
     """Preserve original creative text; append explicit reference map and locked dialogue."""
     prompt=shot["videoPrompt"]
+    if shot.get("whole_episode"):return prompt
     if names:
         prompt += "\n\nReference image order:\n" + "\n".join(
             "Image "+str(i+1)+": "+name for i,name in enumerate(names))
@@ -163,22 +169,29 @@ def run_action(data, base, batch=None):
     if action=="shot_list":
         from app import muse_shot_cards
         from app import muse_auto_production as auto
-        r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode",1),connect=data.get("strict"))
-        r["queue"]=auto.queue_view(root,data.get("episode",1))
+        full=data.get("whole_episode") is True
+        r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode",1),connect=data.get("strict"),whole_episode=full)
+        r["queue"]=auto.queue_view(root,data.get("episode",1),full)
+        if full:r["episode_queues"]={str(e["episodeNumber"]):auto.queue_view(root,e["episodeNumber"],True) for e in p["episodes"]}
         from app import muse_frame_editor as frame
         qa=frame.load_qa(root)
         for row in r["scenes"]:
             latest=row["versions"][-1].get("source") if row["versions"] else None
             row["qa_alerts"]=[a for a in qa.get(str(row["episode"]),{}).get("alerts",[]) if latest and a["source_id"]==latest["id"]]
         return r
+    if action=="queue_add_all":
+        from app import muse_auto_production as auto, muse_shot_cards
+        if data.get("whole_episode") is not True:raise ValueError("Whole episode mode required")
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],whole_episode=True)["scenes"]
+        return auto.queue_episodes(root,p,aspect,data,rows)
     if action in ("queue_add","queue_pause","queue_resume"):
         from app import muse_auto_production as auto, muse_shot_cards
-        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") if action=="queue_add" else None)["scenes"]
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") if action=="queue_add" else None,whole_episode=data.get("whole_episode") is True)["scenes"]
         return auto.queue_action(root,p,aspect,data,sys.modules[__name__],rows)
     if action=="shot_create":
         from app import muse_shot_cards, muse_master_live
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
-        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") is True)["scenes"]
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") is True,whole_episode=data.get("whole_episode") is True)["scenes"]
         selected=[r for r in rows if r["episode"]==data.get("episode") and r["scene"]==data.get("scene")]
         if len(selected)!=1 or not selected[0]["can_create"]:raise ValueError("Scene blocked, missing approved Master, or already submitted")
         row=selected[0]
@@ -196,6 +209,24 @@ def run_action(data, base, batch=None):
         elif action in ("master_status","master_collect") and result.get("job"):
             result["job"]=mq.overlay(root,{data.get("asset"):result["job"]})[data.get("asset")]
         return result
+    if action.startswith("post_") and data.get("whole_episode") is True:
+        from app import muse_episode_planner as planner
+        from app.muse_studio_post import state
+        ep=data.get("episode")
+        if type(ep) is not int:raise ValueError("Episode required")
+        unit=planner.episode_number(p,ep)
+        registry=state(root)
+        def scoped(src):
+            shot=src.get("shot") or {}
+            return shot.get("episode")==ep and shot.get("scene")==unit
+        def scoped_export(row):
+            return row.get("episode")==ep and bool(row.get("sources")) and all(scoped(registry["sources"].get(h,{})) for h in row["sources"])
+        if action=="post_list":
+            return {"state":"POST_REGISTRY","root":str(root),"sources":{h:s for h,s in registry["sources"].items() if scoped(s)},"exports":[r for r in registry["exports"] if scoped_export(r)],"post_epoch":lifecycle.generation(root,"post",ep)}
+        if action in ("post_approve","post_reject") and not scoped(registry["sources"].get(data.get("id"),{})):raise ValueError("Source belongs to another episode or legacy scene")
+        if action in ("post_upscale","post_finalize") and not any(r["path"]==data.get("path") and r["sha256"]==data.get("sha256") and scoped_export(r) for r in registry["exports"]):raise ValueError("Export belongs to another episode or legacy scene")
+        if action in ("post_gemini_request","post_gemini_validate") and not all(scoped(registry["sources"].get(h,{})) for h in data.get("ids",[])):raise ValueError("Wrong episode source")
+        if action=="post_import":raise ValueError("Use an episode-bound production receipt")
     if action=="post_list":
         from app.muse_studio_post import process
         result=process(root,aspect,data);result["post_epoch"]=lifecycle.generation(root,"post",data.get("episode",1));return result
@@ -211,7 +242,7 @@ def run_action(data, base, batch=None):
         data={k:v for k,v in data.items() if k!="_smart_validated"}
         if action in ("post_smart_proxy","post_smart_validate","post_smart_render","post_frame_validate","post_frame_preview","post_frame_render","post_frame_stills"):
             from app import muse_smart_cut as smart, muse_shot_cards
-            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],whole_episode=data.get("whole_episode") is True)["scenes"]
             ep_rows=[r for r in rows if r["episode"]==data.get("episode")]
             expected=[r["versions"][-1]["source"]["id"] for r in ep_rows if r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
             if not ep_rows or len(expected)!=len(ep_rows) or data.get("ids")!=expected:
@@ -238,7 +269,7 @@ def run_action(data, base, batch=None):
             action="post_render"
         if action=="post_render" and data.get("episode") is not None:
             from app import muse_shot_cards
-            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+            rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],whole_episode=data.get("whole_episode") is True)["scenes"]
             expected=[r["versions"][-1]["source"]["id"] for r in rows if r["episode"]==data["episode"] and r["versions"] and r["versions"][-1]["state"]=="APPROVED"]
             total=sum(r["episode"]==data["episode"] for r in rows)
             if total==0 or len(expected)!=total or list(dict.fromkeys(x.get("id") for x in data.get("clips",[])))!=expected:
@@ -272,7 +303,7 @@ def run_action(data, base, batch=None):
         raise ValueError("Bind all required Master images before execution")
     from app import muse_auto_production as auto
     if action in ("prepare","submit"):
-        extra,proof=auto.references(root,p,aspect,data["episode"],data["scene"],data.get("strict") is True,connect=data.get("strict") is True)
+        extra,proof=auto.references(root,p,aspect,data["episode"],data["scene"],data.get("strict") is True,connect=data.get("strict") is True and data.get("whole_episode") is not True)
         if set(extra)&set(bindings):raise ValueError("Continuity reference collision")
         bindings={**bindings,**extra}
         names=[*names,*extra]
@@ -404,6 +435,7 @@ def serve(base,desktop=False):
                             metrics=pd.metrics(pool,pd.load_summary(base))
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
                             mq.reconcile(root,sys.modules[__name__])
+                            auto.pause_legacy(root)
                             auto.reconcile(root,sys.modules[__name__])
                             master_capacity=metrics["capacity"]
                             # Reserve up to the observed shared slot budget, then send concurrently.
@@ -441,12 +473,12 @@ window.museShotCards=(host,review=false)=>{
  const selKey=boundAspect+':'+boundEpisode+':'+review;
  if(!map.has(selKey))map.set(selKey,new Set());
  const selected=map.get(selKey);
- let busy=false,rows=[],queue={items:{}},current=null,strict=false;
+ let busy=false,rows=[],allEpisodes=[],episodeQueues={},queue={items:{}},current=null,strict=false,fullPrompt='';
  const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&project.episodes[ep]?.episodeNumber===boundEpisode;
  const q=id=>host.querySelector('#'+id);
  async function call(action,extra={}){
   if(!alive())throw Error('Tập phim đã đổi');
-  const data={action,project:boundProject,aspect:boundAspect,episode:boundEpisode,...extra};
+  const data={action,project:boundProject,aspect:boundAspect,episode:boundEpisode,whole_episode:true,...extra};
   for(let i=0;i<8;i++){
    const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify(data)});
    const x=await res.json();
@@ -457,7 +489,7 @@ window.museShotCards=(host,review=false)=>{
  const latest=r=>r.versions.at(-1),phase=r=>latest(r)?.state||'NEW';
  const scriptEpisode=boundProject.episodes.find(e=>e.episodeNumber===boundEpisode);
  const scriptScenes=scriptEpisode?.scenes||[];
- const scriptPrompt=n=>scriptScenes.find(s=>s.sceneNumber===n)?.videoPrompt||"";
+ const scriptPrompt=n=>fullPrompt||allPrompts();
  const allPrompts=()=>scriptScenes.map(s=>"S"+String(s.sceneNumber).padStart(3,"0")+" · "+s.title+"\n"+(s.videoPrompt||"")).join("\n\n");
  async function copyPrompt(value){try{await navigator.clipboard.writeText(value);q("shotMessage").textContent="Đã sao chép prompt."}catch(_){const t=document.createElement("textarea");t.value=value;host.append(t);t.select();if(document.execCommand("copy")){t.remove();q("shotMessage").textContent="Đã sao chép prompt."}else q("shotMessage").textContent="Chọn và sao chép prompt trong ô văn bản."}}
 
@@ -484,22 +516,22 @@ window.museShotCards=(host,review=false)=>{
  const approveable=r=>phase(r)==='REVIEW_REQUIRED'&&!!latest(r)?.source?.preview;
  const redoable=r=>['REVIEW_REQUIRED','APPROVED','STALE','REJECTED','FAILED'].includes(phase(r))&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
  const btn=(id,label,style='')=>'<button id="'+id+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
- host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại cảnh lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Nối cảnh (chờ duyệt cảnh trước)</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
+ host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('episodeQueueAll','Tạo tất cả các tập','primary')+btn('sceneCreateAll','Tạo tập đang chọn','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại tập lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<span class="tag">SONG SONG LUÔN BẬT · TỐI ĐA 15 MUSE</span>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
  if(!review){
-  q('strictQC').onchange=e=>{strict=e.target.checked;refresh()};
+  const overview=document.createElement('section');overview.className='studio-panel';overview.id='episodeOverview';host.insertBefore(overview,q('shotGrid'));
   const panel=document.createElement('section');panel.className='studio-panel';panel.id='episodePromptPanel';
   panel.innerHTML='<div class="studio-tools"><b>PROMPT TẬP '+boundEpisode+' · '+esc(scriptEpisode?.title||'')+'</b>'+btn('copyEpisodePrompts','Sao chép tất cả')+btn('downloadEpisodePrompts','Lưu TXT')+'</div><details><summary>Xem toàn bộ '+scriptScenes.length+' prompt gốc của tập</summary><textarea readonly id="episodePromptText" rows="12" style="width:100%;resize:vertical;font-family:Consolas,monospace"></textarea></details>';
   host.insertBefore(panel,q('shotGrid'));q('episodePromptText').value=allPrompts();
   q('copyEpisodePrompts').onclick=()=>copyPrompt(allPrompts());
   q('downloadEpisodePrompts').onclick=()=>{const url=URL.createObjectURL(new Blob([allPrompts()],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='EP'+String(boundEpisode).padStart(3,'0')+'_PROMPTS.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
   const full=document.createElement('section');full.className='studio-panel';full.id='fullEpisodePromptPanel';
-  full.innerHTML='<b>MASTER PROMPT TOÀN TẬP · 30/60 GIÂY</b><p class="muted">Tự đọc thời lượng JSON; bản xem trước, chưa gửi video dài qua API.</p><div id="fullEpisodeStatus">Đang lập kế hoạch…</div><details><summary>Xem prompt tổng hợp</summary><textarea id="fullEpisodeText" readonly rows="14" style="width:100%;resize:vertical"></textarea></details><div class="studio-tools"><button id="copyFullEpisode" disabled>Sao chép Master Prompt</button><button id="saveFullEpisode" disabled>Lưu Master Prompt TXT</button></div>';
+  full.innerHTML='<b>MASTER PROMPT TOÀN TẬP · LONG VIDEO PRO</b><p class="muted">Một tập = một yêu cầu Muse. 60 giây đã nghiệm thu; mọi video đều cần QC đầu ra.</p><div id="fullEpisodeStatus">Đang lập kế hoạch…</div><details><summary>Xem prompt tổng hợp</summary><textarea id="fullEpisodeText" readonly rows="14" style="width:100%;resize:vertical"></textarea></details><div class="studio-tools"><button id="copyFullEpisode" disabled>Sao chép Master Prompt</button><button id="saveFullEpisode" disabled>Lưu Master Prompt TXT</button></div>';
   host.insertBefore(full,q('shotGrid'));
   call('episode_prompt_plan').then(x=>{
    if(!alive())return;
    const warning={DURATION_MISMATCH:'Tổng cảnh khác thời lượng mục tiêu; cần sửa JSON, không tự kéo giãn cảnh',EPISODE_OVER_60:'Tổng cảnh vượt 60 giây',REFERENCE_LIMIT_EXCEEDED:'Vượt 10 ảnh tham chiếu'};
-   q('fullEpisodeStatus').textContent='Mục tiêu '+x.target_seconds+'s · Tổng cảnh '+x.planned_seconds+'s · '+x.reference_names.length+' ảnh dự kiến · '+(x.warnings.length?x.warnings.map(w=>warning[w]||w).join(' · '):'Kế hoạch khớp')+' · Chưa xác minh tạo dài qua API.';
-   q('fullEpisodeText').value=x.prompt;q('copyFullEpisode').disabled=false;q('saveFullEpisode').disabled=false;
+   q('fullEpisodeStatus').textContent='Mục tiêu '+x.target_seconds+'s · Tổng cảnh '+x.planned_seconds+'s · '+x.reference_names.length+' ảnh dự kiến · '+(x.warnings.length?x.warnings.map(w=>warning[w]||w).join(' · '):'Kế hoạch khớp')+' · Tạo nguyên tập, không chia shot.';
+   fullPrompt=x.prompt;q('fullEpisodeText').value=x.prompt;q('copyFullEpisode').disabled=false;q('saveFullEpisode').disabled=false;
    q('copyFullEpisode').onclick=()=>copyPrompt(x.prompt);
    q('saveFullEpisode').onclick=()=>{const url=URL.createObjectURL(new Blob([x.prompt],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='EP'+String(boundEpisode).padStart(3,'0')+'_MASTER_PROMPT_'+x.planned_seconds+'s.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
   }).catch(e=>{if(alive())q('fullEpisodeStatus').textContent=e.message});
@@ -509,7 +541,7 @@ window.museShotCards=(host,review=false)=>{
  function toolbar(){
   const picked=rows.filter(r=>selected.has(r.scene));
   q('sceneCount').textContent=picked.length+' ô đã chọn';
-  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),sceneRetryFailed:rows.some(retryableFailed),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>['QUEUED','SENT','DISPATCHING'].includes(v.state))};
+  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{episodeQueueAll:allEpisodes.some(r=>!r.blocked&&['NEW','PREPARED'].includes(phase(r))&&!['QUEUED','DISPATCHING','SENT','UNVERIFIED'].includes(episodeQueues[String(r.episode)]?.items?.[r.scene]?.state)),sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),sceneRetryFailed:rows.some(retryableFailed),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>['QUEUED','SENT','DISPATCHING'].includes(v.state))};
   for(const [id,enabled] of Object.entries(rules))q(id).disabled=busy||!enabled;
  }
  let playingAll=false;
@@ -524,7 +556,9 @@ window.museShotCards=(host,review=false)=>{
   const sent=rows.filter(r=>['SUBMIT_ATTEMPTED','PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
-   q('shotSummary').textContent+=' · '+((queue.running?queue.strict:strict)?'Nối cảnh':'Song song độc lập');
+   q('shotSummary').textContent+=' · SONG SONG LUÔN BẬT · 1 VIDEO/TẬP';
+   q('episodeOverview').innerHTML='<b>HÀNG ĐỢI TOÀN SERIES · '+allEpisodes.length+' TẬP</b><div class="studio-tools">'+allEpisodes.map(r=>{const qi=episodeQueues[String(r.episode)]?.items?.[r.scene];return '<button data-jump-ep="'+r.episode+'" '+(r.episode===boundEpisode?'class="primary"':'')+'>EP '+r.episode+' · '+r.duration+'s · '+esc(qi?.state||labels[phase(r)]||phase(r))+'</button>'}).join('')+'</div>';
+   q('episodeOverview').onclick=e=>{const b=e.target.closest('[data-jump-ep]');if(b){const selector=document.getElementById('studioEpisode');if(selector){selector.value=String(boundProject.episodes.findIndex(x=>x.episodeNumber===Number(b.dataset.jumpEp)));selector.dispatchEvent(new Event('change'))}}};
    const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
    const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
    q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
@@ -558,7 +592,7 @@ window.museShotCards=(host,review=false)=>{
  }
  async function refresh(){
   if(!alive()||busy)return;
-  busy=true;try{const x=await call('shot_list',review?{}:{strict});if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);queue=x.queue||{items:{}};if(!review&&q('strictQC')){q('strictQC').disabled=!!queue.running;if(queue.running&&strict!==!!queue.strict){strict=!!queue.strict;q('strictQC').checked=strict;rows=(await call('shot_list',{strict})).scenes.filter(s=>s.episode===boundEpisode)}}draw()}
+  busy=true;try{const x=await call('shot_list');if(!alive())return;allEpisodes=x.scenes;episodeQueues=x.episode_queues||{};rows=x.scenes.filter(s=>s.episode===boundEpisode);queue=x.queue||{items:{}};draw()}
   catch(e){if(alive())q('shotMessage').textContent=e.message}
   finally{busy=false;if(alive())toolbar()}
  }
@@ -567,7 +601,7 @@ window.museShotCards=(host,review=false)=>{
   try{await fn();msg='Đã lưu checkpoint.'}catch(e){msg=e.message+' · Không tự gửi lại.'}
   finally{busy=false;if(alive()){q('shotMessage').textContent=msg;await refresh()}}
  }
- const add=(items,retry=false)=>call('queue_add',{scenes:items.map(r=>r.scene),approve:true,strict:review?queue.strict:strict,retry});
+ const add=(items,retry=false)=>call('queue_add',{scenes:items.map(r=>r.scene),approve:true,strict:false,retry});
  async function batchCreate(items){if(items.length&&confirm('Đưa '+items.length+' cảnh vào hàng đợi Muse? Tool sẽ tự gửi khi đủ điều kiện.'))await act(()=>add(items))}
  async function batchReview(items,redo=false){
   if(!items.length||!confirm((redo?'Tạo lại ':'Duyệt ')+items.length+' cảnh? '+(redo?'Các cảnh phụ thuộc có thể cần kiểm tra lại.':'Xác nhận đã xem nội dung các cảnh.')))return;
@@ -593,6 +627,7 @@ window.museShotCards=(host,review=false)=>{
   q('qcApprove').onclick=async()=>{const r=rows.find(r=>r.scene===current);if(r&&approveable(r)){await act(()=>call('post_approve',{id:latest(r).source.id,review:true}));if(alive())move(1)}};
   q('qcRedo').onclick=()=>batchReview(rows.filter(r=>r.scene===current&&redoable(r)),true);
  }else{
+  q('episodeQueueAll').onclick=()=>{const items=allEpisodes.filter(r=>!r.blocked&&['NEW','PREPARED'].includes(phase(r)));if(items.length&&confirm('Tạo '+items.length+' tập độc lập theo JSON? Tối đa 15 Muse khả dụng.'))act(()=>call('queue_add_all',{episodes:items.map(r=>r.episode),approve:true}))};
   q('sceneCreateAll').onclick=()=>batchCreate(rows.filter(createable));
   q('sceneCreateSel').onclick=()=>batchCreate(rows.filter(r=>selected.has(r.scene)&&createable(r)));
   q('sceneRetryFailed').onclick=()=>{const items=rows.filter(retryableFailed);if(items.length&&confirm('Tạo phiên bản mới cho '+items.length+' cảnh đã xác nhận thất bại? Chỉ tiếp tục nếu đã xử lý nguyên nhân lỗi. Có thể tốn lượt Muse.'))act(()=>add(items,true))};
@@ -632,7 +667,7 @@ window.musePostWorkspace=async(host,step)=>{
  const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode;
  async function call(action,extra={}){
   if(!alive())throw Error('Dự án hoặc tập đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,...extra})});
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:true,...extra})});
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  }
  const q=id=>host.querySelector('#'+id);
@@ -645,8 +680,8 @@ window.musePostWorkspace=async(host,step)=>{
  let busy=false;
  async function draw(message=''){
   const r=await call('post_list');if(!alive())return;
-  const rows=Object.values(r.sources).filter(v=>v.shot?.episode==null||v.shot.episode===episode);
-  const exports=r.exports.filter(v=>v.episode==null||v.episode===episode);
+  const rows=Object.values(r.sources).filter(v=>v.shot?.episode===episode);
+  const exports=r.exports.filter(v=>v.episode===episode);
   const drafts=exports.filter(v=>v.resolution==='720p');
   const options=(list,selected)=>'<option value="">Chọn bản phim…</option>'+list.map((v,i)=>'<option value="'+i+'" '+(v.path===selected?'selected':'')+'>'+esc(exportLabel(v))+'</option>').join('');
   if(step===9){
@@ -891,7 +926,11 @@ window.musePostWorkspace=async(host,step)=>{
    q('gemApply').onclick=()=>act(renderFrame);
    q('postRender').onclick=()=>act(async()=>{
     if(frameValid()){await renderFrame();return}
-    throw Error('Tạo gói phim tổng và kiểm tra đề xuất trước khi xuất phim.');
+    if(!complete())throw Error('Cần duyệt video của tập hiện tại.');
+    if(!confirm('Xuất bản 720p riêng tập '+episode+' từ video đã duyệt?'))return;
+    const x=await call('post_render',{clips:d.clips.map(v=>({id:v.id,in:v.in,out:v.out})),...mixArgs(),resolution:'720p'});
+    d.draft=x.export.path;d.final=x.export.path;persist();
+    if(alive()){q('postPreview').innerHTML=video(x.export);q('postResult').textContent='EP '+episode+' · '+x.export.duration.toFixed(3)+'s · '+x.export.path}
 
    });
    await sync();drawFrameWorkspace();

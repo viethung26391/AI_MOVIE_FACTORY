@@ -266,8 +266,8 @@ class MuseClient:
         refs = list(references or [])
         if len(refs) > 10:
             raise ProviderError('Fork Muse2API hỗ trợ tối đa 10 reference/tác vụ')
-        if int(duration) not in (5,6,8,10):
-            raise ProviderError('Thời lượng video Muse2API được tài liệu hóa: 5/6/8/10 giây')
+        if type(duration) is not int or not 1 <= duration <= 60:
+            raise ProviderError('Muse2API: yêu cầu thời lượng nguyên từ 1 đến 60 giây; cần QC thời lượng đầu ra')
         data = {'prompt': prompt, 'duration': int(duration), 'size': size}
         if refs:
             if not allow_unverified_references:

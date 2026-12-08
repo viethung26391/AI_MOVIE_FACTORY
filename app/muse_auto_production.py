@@ -165,13 +165,50 @@ def dispatch_capacity(pool,active):
     capacity=max(0,1-active)
     return {"pool_state":pool.get("state","UNKNOWN"),"accounts":len(accounts),"free":None,"local_active":active,"capacity":capacity,"reason":"CONSERVATIVE_SINGLE_SLOT" if capacity else "LOCAL_CHECKPOINT_LIMIT"}
 
-def queue_view(root,ep):
+def queue_view(root,ep,whole_episode=False):
     q=read(root)["episodes"].get(str(ep),{})
-    return {"running":bool(q.get("running")),"strict":bool(q.get("strict")),"items":q.get("items",{})}
+    if whole_episode and not q.get("whole_episode"):q={}
+    return {"running":bool(q.get("running")),"strict":bool(q.get("strict")),"items":q.get("items",{}),"whole_episode":bool(q.get("whole_episode"))}
+
+def pause_legacy(root):
+    # Preserve all receipts and media; never resume obsolete 10s submissions on upgrade.
+    d=read(root);changed=False
+    for q in d["episodes"].values():
+        if q.get("whole_episode"):continue
+        if q.get("running"):q["running"]=False;changed=True
+    if changed:write(root,d)
+
+def queue_episodes(root,p,aspect,data,rows):
+    if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
+    selected=data.get("episodes")
+    known={r["episode"]:r for r in rows}
+    if not isinstance(selected,list) or not selected or len(selected)>10000 or any(type(n) is not int or n not in known for n in selected):raise ValueError("Select valid episodes")
+    d=read(root);d["project"]=p;d["aspect"]=aspect
+    added=[];skipped=[]
+    for ep in dict.fromkeys(selected):
+        r=known[ep];q=d["episodes"].setdefault(str(ep),{"items":{}})
+        if not q.get("whole_episode"):
+            # Retain legacy checkpoint items for audit but do not submit them.
+            for item in q["items"].values():
+                if item.get("state")=="QUEUED":item["state"]="SKIPPED_LEGACY"
+            q.update(whole_episode=True,strict=False,running=False)
+        v=r["versions"][-1] if r["versions"] else None
+        phase=v["state"] if v else "NEW"
+        old=q["items"].get(str(r["scene"]),{})
+        if r.get("blocked") or phase not in ("NEW","PREPARED","REJECTED","FAILED") or (phase in ("REJECTED","FAILED") and data.get("retry") is not True) or (old.get("version")==r["next_version"] and old.get("state") in ("QUEUED","DISPATCHING","SENT","UNVERIFIED")):
+            skipped.append(ep);continue
+        q["items"][str(r["scene"])]={"version":r["next_version"],"state":"QUEUED"}
+        q["running"]=True;added.append(ep)
+    write(root,d)
+    return {"state":"QUEUE_UPDATED","added":added,"skipped":skipped,"queue":queue_view(root,data["episode"],True)}
 def queue_action(root,p,aspect,data,pilot,rows):
     ep=data["episode"];action=data["action"]
     d=read(root);episodes=d["episodes"]
     q=episodes.setdefault(str(ep),{"running":False,"strict":False,"items":{}})
+    if data.get("whole_episode") is True and action=="queue_add":
+        return queue_episodes(root,p,aspect,{**data,"episodes":[ep]},rows)
+    if data.get("whole_episode") is True and not q.get("whole_episode"):
+        raise ValueError("No whole episode queue")
     if action=="queue_pause":q["running"]=False
     elif action=="queue_resume":
         if not any(x["state"] in ("QUEUED","SENT","DISPATCHING") for x in q["items"].values()):raise ValueError("No queued scene")
@@ -210,7 +247,7 @@ def reconcile(root,pilot):
     if not p or aspect not in post.ASPECTS:return
     if root.name!="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]:return
     if not any(q.get("running") and any(i.get("state") in ("SENT","DISPATCHING") for i in q["items"].values()) for q in d["episodes"].values()):return
-    rows={(r["episode"],r["scene"]):r for r in cards.snapshot(root,p,aspect,pilot)["scenes"]}
+    rows={(r["episode"],r["scene"]):r for r in cards.snapshot(root,p,aspect,pilot,whole_episode=None)["scenes"]}
     changed=False
     for ep,q in d["episodes"].items():
         if not q.get("running"):continue
@@ -245,7 +282,7 @@ def dispatch(root,base,pilot,capacity,batch=None):
     expected="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]
     if root.name!=expected:return False
     if not any(q.get("running") and any(i["state"] in ("QUEUED","DISPATCHING") for i in q["items"].values()) for q in d["episodes"].values()):return False
-    rows=cards.snapshot(root,p,aspect,pilot)["scenes"]
+    rows=cards.snapshot(root,p,aspect,pilot,whole_episode=None)["scenes"]
     for ep,q in d["episodes"].items():
         if not q.get("running"):continue
         for sc,item in q["items"].items():
@@ -259,10 +296,10 @@ def dispatch(root,base,pilot,capacity,batch=None):
             if r["next_version"]!=item["version"] or (v and v["state"] not in ("PREPARED","FAILED","REJECTED")):
                 item["state"]="SKIPPED";write(root,d);continue
             if not r["can_create"]:continue
-            if readiness(root,p,int(ep),int(sc),q.get("strict",False),connect=q.get("strict") is True)["wait"]:continue
+            if not q.get("whole_episode") and readiness(root,p,int(ep),int(sc),q.get("strict",False),connect=q.get("strict") is True)["wait"]:continue
             item["state"]="DISPATCHING";write(root,d)
             try:
-                data={"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)}
+                data={"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":False if q.get("whole_episode") else q.get("strict",False),"whole_episode":bool(q.get("whole_episode"))}
                 result=pilot.run_action(data,base,batch=batch) if batch is not None else pilot.run_action(data,base)
                 item["state"]="SENT"
                 if isinstance(result,dict) and isinstance(result.get("job"),str):item["job"]=result["job"]

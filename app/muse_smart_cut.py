@@ -25,6 +25,10 @@ def request_inventory(root,aspect,data):
     if type(episode) is not int or episode<1 or not isinstance(ids,list) or not 1<=len(ids)<=200 or any(not isinstance(k,str) for k in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid scene inventory")
     registry=post.state(root)["sources"];latest=auto.latest_sources(root);rows=[];offset=0
     script={s["sceneNumber"]:s for e in data.get("project",{}).get("episodes",[]) if e["episodeNumber"]==episode for s in e["scenes"]}
+    if data.get("whole_episode") is True:
+        from . import muse_episode_planner as planner
+        unit=planner.episode_unit(data["project"],episode,aspect)
+        script={unit["sceneNumber"]:{**unit,"dialogue":unit["script_dialogue"]}}
     for k in ids:
         row=registry.get(k)
         if not row or not row.get("approved") or not row.get("shot") or row["shot"]["episode"]!=episode or not auto.current(root,row,latest):raise ValueError("Use current approved episode sources")

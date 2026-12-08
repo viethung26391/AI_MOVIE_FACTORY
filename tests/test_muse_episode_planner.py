@@ -14,6 +14,17 @@ class EpisodePlannerTests(unittest.TestCase):
         self.assertIn("Xin chào",x["prompt"])
         self.assertEqual(x["reference_names"],["Hero"])
         self.assertFalse(x["dispatch_enabled"])
+    def test_whole_episode_unit_is_isolated(self):
+        import copy
+        p0=self.project();other=copy.deepcopy(p0["episodes"][0]);other["episodeNumber"]=2
+        other["scenes"][0]["videoPrompt"]="OTHER EPISODE ONLY";p0["episodes"].append(other)
+        original=copy.deepcopy(p0)
+        a=p.episode_unit(p0,1,"9:16");b=p.episode_unit(p0,2,"9:16")
+        self.assertEqual(a["durationSeconds"],60)
+        self.assertNotIn("OTHER EPISODE ONLY",a["videoPrompt"])
+        self.assertIn("OTHER EPISODE ONLY",b["videoPrompt"])
+        self.assertNotIn(a["sceneNumber"],[s["sceneNumber"] for s in p0["episodes"][0]["scenes"]])
+        self.assertEqual(p0,original)
     def test_mismatch_not_stretched(self):
         x=p.plan(self.project(5),1,"9:16")
         self.assertEqual(x["planned_seconds"],30)

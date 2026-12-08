@@ -49,6 +49,22 @@ def plan(project,episode,aspect):
     parts.extend(blocks)
     return {"target_seconds":target,"planned_seconds":start,"aspect":aspect,"reference_names":refs,"timeline":timeline,"warnings":warnings,"prompt":"\n\n".join(parts),"dispatch_enabled":False}
 
+def episode_number(project,episode):
+    matches=[e for e in project["episodes"] if e["episodeNumber"]==episode]
+    if len(matches)!=1 or not matches[0]["scenes"]:raise ValueError("Invalid episode")
+    return max(s["sceneNumber"] for s in matches[0]["scenes"])+1
+
+def episode_unit(project,episode,aspect):
+    """A synthetic production unit, never part of the original script or its digest."""
+    number=episode_number(project,episode)
+    e=next(e for e in project["episodes"] if e["episodeNumber"]==episode)
+    x=plan(project,episode,aspect)
+    if x["warnings"]:raise ValueError("Episode plan blocked: "+", ".join(x["warnings"]))
+    return {"sceneNumber":number,"title":e["title"],"durationSeconds":x["planned_seconds"],
+            "videoPrompt":x["prompt"],"assetNames":x["reference_names"],
+            "dialogue":"","whole_episode":True,
+            "script_dialogue":"\n".join(s.get("dialogue","") for s in e["scenes"])}
+
 def contract(doc):
     """Inspect explicit bounds/enum for POST /v1/videos. No POST request."""
     try:

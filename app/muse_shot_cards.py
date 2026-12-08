@@ -31,7 +31,7 @@ def bindings(root):
             yield {"episode":int(m[1]),"scene":int(m[2]),"version":int(m[3] or 1),"task":task,"references":row["references"]}
         except (ValueError,KeyError,OSError,TypeError):continue
 
-def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None):
+def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_episode=False):
     from . import muse_auto_production as auto
     progress=read(root)
     modes=auto.read(root)["episodes"]
@@ -43,20 +43,29 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None):
         by_scene.setdefault(key,[]).append(b)
     sources=post.state(root)["sources"]
     result=[]
+    from . import muse_episode_planner as planner
     for e in project["episodes"]:
-        for s in e["scenes"]:
-            ep,sc=e["episodeNumber"],s["sceneNumber"]
+        ep=e["episodeNumber"]
+        full=bool(modes.get(str(ep),{}).get("whole_episode")) if whole_episode is None else whole_episode
+        units=e["scenes"]
+        if full:
+            units=[{"sceneNumber":planner.episode_number(project,ep),"title":e.get("title","Episode"),"durationSeconds":sum(s.get("durationSeconds",10) for s in e["scenes"])}]
+        for s in units:
+            sc=s["sceneNumber"]
             entries=sorted(by_scene.get((ep,sc),[]),key=lambda b:b["version"])
             required=[];missing=[];blocked=None
             try:
-                _,_,_,required=pilot.prepare_spec({"project":project,"aspect":aspect,"episode":ep,"scene":sc})
+                _,_,_,required=pilot.prepare_spec({"project":project,"aspect":aspect,"episode":ep,"scene":sc,"whole_episode":full})
                 approved=master.approved_refs(root,required)
                 missing=[n for n in required if n not in approved]
             except (ValueError,KeyError,OSError) as exc:
                 blocked=str(exc)[:180]
-            linked=(connect is True) if ep==mode_episode and connect is not None else modes.get(str(ep),{}).get("strict") is True
-            if linked not in graphs:graphs[linked]=auto.graph(project,connect=linked)
-            readiness=auto.readiness(root,project,ep,sc,linked,g=graphs[linked],sources=latest_sources)
+            if full:
+                readiness={"error":None,"wait":[],"frames":[]}
+            else:
+                linked=(connect is True) if ep==mode_episode and connect is not None else modes.get(str(ep),{}).get("strict") is True
+                if linked not in graphs:graphs[linked]=auto.graph(project,connect=linked)
+                readiness=auto.readiness(root,project,ep,sc,linked,g=graphs[linked],sources=latest_sources)
             blocked=blocked or readiness["error"]
             if len(required)+len(readiness["frames"])>10:blocked="More than 10 image references"
             versions=[]
@@ -71,7 +80,7 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None):
                 versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"diagnostic_code":rec.get("diagnostic_code"),"failed_at":rec.get("failed_at"),"source":source})
             latest=versions[-1] if versions else None
             can_create=not blocked and not missing and not readiness["wait"] and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
-            result.append({"episode":ep,"scene":sc,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"waiting":readiness["wait"],"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
+            result.append({"episode":ep,"scene":sc,"whole_episode":full,"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"waiting":readiness["wait"],"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
     return {"state":"SHOT_REGISTRY","scenes":result}
 
 def pending(root):
@@ -98,6 +107,12 @@ def observe(root,b):
             row["state"]="DOWNLOADING";save(root,index)
             result=direct.execute(center,root,manifest,task,"collect")
             if result.get("kind")!="video" or not result.get("decoded"):raise ValueError("Verified video required")
+            if type(manifest.get("duration")) is int and manifest["duration"]>10:
+                _,_,info=post.verify(root,result["relative_path"],manifest["size"],result["sha256"])
+                row["requested_seconds"]=manifest["duration"];row["actual_seconds"]=info["duration_seconds"]
+                if abs(info["duration_seconds"]-manifest["duration"])>1:
+                    row.update(state="FAILED",diagnostic_code="DURATION_MISMATCH",failed_at=time.time())
+                    save(root,index);return
             post.register(root,result["relative_path"],manifest["size"],"DIRECT_MUSE_VERIFIED",result["sha256"],task,shot={k:b[k] for k in ("episode","scene","version")})
             row["state"]="MEDIA_VERIFIED"
         elif phase=="started":row["state"]="PROCESSING"
