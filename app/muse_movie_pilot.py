@@ -458,15 +458,16 @@ window.museShotCards=(host,review=false)=>{
   return labels[p]||'SẴN SÀNG';
  };
  const createable=r=>['NEW','PREPARED'].includes(phase(r))&&!r.blocked&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
+ const retryableFailed=r=>phase(r)==='FAILED'&&r.can_create&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
  const approveable=r=>phase(r)==='REVIEW_REQUIRED'&&!!latest(r)?.source?.preview;
  const redoable=r=>['REVIEW_REQUIRED','APPROVED','STALE','REJECTED','FAILED'].includes(phase(r))&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
  const btn=(id,label,style='')=>'<button id="'+id+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
- host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Chờ duyệt cảnh trước</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
+ host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại cảnh lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Chờ duyệt cảnh trước</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
  if(!review)q('strictQC').onchange=e=>strict=e.target.checked;
  function toolbar(){
   const picked=rows.filter(r=>selected.has(r.scene));
   q('sceneCount').textContent=picked.length+' ô đã chọn';
-  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>['QUEUED','SENT','DISPATCHING'].includes(v.state))};
+  const rules=review?{sceneApproveAll:rows.some(approveable),sceneApproveSel:picked.some(approveable),sceneRedoSel:picked.some(redoable),qcApprove:rows.some(r=>r.scene===current&&approveable(r)),qcRedo:rows.some(r=>r.scene===current&&redoable(r)),qcPrev:rows.length>1,qcNext:rows.length>1,qcPlayAll:rows.some(r=>latest(r)?.source?.preview)}:{sceneCreateAll:rows.some(createable),sceneCreateSel:picked.some(createable),sceneRetryFailed:rows.some(retryableFailed),scenePause:queue.running,sceneResume:!queue.running&&Object.values(queue.items||{}).some(v=>['QUEUED','SENT','DISPATCHING'].includes(v.state))};
   for(const [id,enabled] of Object.entries(rules))q(id).disabled=busy||!enabled;
  }
  let playingAll=false;
@@ -550,6 +551,7 @@ window.museShotCards=(host,review=false)=>{
  }else{
   q('sceneCreateAll').onclick=()=>batchCreate(rows.filter(createable));
   q('sceneCreateSel').onclick=()=>batchCreate(rows.filter(r=>selected.has(r.scene)&&createable(r)));
+  q('sceneRetryFailed').onclick=()=>{const items=rows.filter(retryableFailed);if(items.length&&confirm('Tạo phiên bản mới cho '+items.length+' cảnh đã xác nhận thất bại? Chỉ tiếp tục nếu đã xử lý nguyên nhân lỗi. Có thể tốn lượt Muse.'))act(()=>add(items,true))};
   q('scenePause').onclick=()=>act(()=>call('queue_pause'));
   q('sceneResume').onclick=()=>act(()=>call('queue_resume'));
  }
