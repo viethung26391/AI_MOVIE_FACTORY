@@ -271,14 +271,15 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
 </script>
 <script>
 (function(){
- const pages={1:'Thư viện bộ phim',2:'ADD JSON',3:'Tạo Master',7:'Làm phim',8:'Duyệt cảnh / làm lại',9:'Ghép & cắt phim',11:'Nhật ký hoạt động',12:'Cài đặt Muse2API',14:'Upscale 2K / 4K',15:'Xuất phim',16:'Quản lý / thùng rác'};
+ const pages={1:'Thư viện bộ phim',2:'ADD JSON',3:'Tạo Master',7:'Làm phim',8:'Duyệt cảnh / làm lại',9:'Ghép & cắt phim',11:'Nhật ký hoạt động',12:'Cài đặt Muse2API',14:'Upscale 2K / 4K',15:'Xuất phim',16:'Quản lý / thùng rác',17:'Hậu kỳ video ngoài'};
  const stages=[2,3,7,8,9,14,15],aux=[16,12,11];
  const layout=document.querySelector('.layout'),top=document.querySelector('.top');
- const nav=document.createElement('aside');nav.className='studio-nav';const navBtn=(i,label)=>'<button data-studio="'+i+'"><span class="navnum">'+label+'</span>'+esc(pages[i])+'</button>';nav.innerHTML='<div class="brand2">HUNGPV · MUSE</div><div class="subbrand">MOVIE FACTORY PRO · OBSIDIAN</div><div class="eyebrow" style="padding:9px">QUY TRÌNH SẢN XUẤT</div>'+stages.map((i,n)=>navBtn(i,String(n+1).padStart(2,'0'))).join('')+'<details><summary style="padding:12px 9px;cursor:pointer;color:#9bb5c9">Cài đặt & nhật ký</summary>'+aux.map(i=>navBtn(i,'·')).join('')+'</details><footer>LOCAL WORKSPACE · 720p<br>MUSE2API DIRECT · NO OTHER AI API</footer>';document.body.prepend(nav);
+ const nav=document.createElement('aside');nav.className='studio-nav';const navBtn=(i,label)=>'<button data-studio="'+i+'"><span class="navnum">'+label+'</span>'+esc(pages[i])+'</button>';nav.innerHTML='<div class="brand2">HUNGPV · MUSE</div><div class="subbrand">MOVIE FACTORY PRO · OBSIDIAN</div><div class="eyebrow" style="padding:9px">QUY TRÌNH SẢN XUẤT</div>'+stages.map((i,n)=>navBtn(i,String(n+1).padStart(2,'0'))).join('')+'<div class="eyebrow" style="padding:9px">CÔNG CỤ ĐỘC LẬP</div>'+navBtn(17,'↳')+'<details><summary style="padding:12px 9px;cursor:pointer;color:#9bb5c9">Cài đặt & nhật ký</summary>'+aux.map(i=>navBtn(i,'·')).join('')+'</details><footer>LOCAL WORKSPACE · 720p<br>MUSE2API DIRECT · NO OTHER AI API</footer>';document.body.prepend(nav);
  const adminBtn=document.createElement('button');adminBtn.textContent='Quản lý phim';adminBtn.className='ghost';adminBtn.onclick=()=>go(16);top.append(adminBtn);
  const status=document.createElement('div');status.className='studio-status';top.after(status);
  const view=document.createElement('main');view.className='studio-content';layout.before(view);
  let page=2,source='DEMO · JSON mẫu',draft='',events=[],masterFiles={},sceneFiles={},library={};
+ let localPost=null,localPostStep=9,localImportBusy=false;
  let report=null,reportDraft=null;let liveMasters=Object.create(null),liveMasterJobs=Object.create(null),livePool={state:"UNAVAILABLE",accounts:[]};
 
  // Labels are presentation only: never mutate JSON, asset keys or checkpoint identities.
@@ -410,31 +411,48 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
   }).catch(e=>{if(alive())status.textContent=e.message});
  }
  function openLocalPost(x){
-  purgeCache('',[]);project=x.project;aspect=x.aspect;ep=sh=0;source='VIDEO LOCAL · HẬU KỲ';
-  library[project.seriesId]={project:structuredClone(project),aspect};saveLibrary();page=9;refresh();go(9);
+  if(!x?.project?.postOnly)return;
+  localPost=x;localPostStep=9;go(17);
+ }
+ function renderLocalPost(){
+  view.innerHTML=heading('HẬU KỲ VIDEO NGOÀI · DỰ ÁN ĐỘC LẬP','Nhập video có sẵn. Không thay đổi phim Muse đang mở, Master, hàng đợi hay timeline của phim đó.',
+   '<div class="studio-tools"><button id="importLocalVideo" class="primary">＋ IMPORT VIDEO · DỰ ÁN MỚI</button><button id="reloadLocalProjects">Làm mới danh sách</button><button id="backMoviePost">Quay lại ghép & cắt phim (05)</button></div><label class="label">Dự án video ngoài</label><select id="localPostProjects"><option value="">Chọn dự án đã lưu…</option></select><input id="localVideoFile" type="file" accept=".mp4,.mov,.mkv,.avi,.webm,.m4v" hidden><p id="localImportStatus" class="muted">Giữ nguyên video gốc · Bản làm việc 720p · Không sử dụng Muse.</p>')+
+   '<div id="localEditor">'+(localPost?'<section class="studio-panel"><h3>'+esc(localPost.project.title)+'</h3><p>'+esc(localPost.aspect)+' · Dự án video ngoài</p><div class="studio-tools">'+[[9,'Ghép & cắt · Gemini'],[14,'Upscale'],[15,'Xuất MP4']].map(([step,label])=>'<button data-local-step="'+step+'" '+(localPostStep===step?'class="primary"':'')+'>'+label+'</button>').join('')+'</div></section><div id="postMount"></div>':'<section class="studio-panel"><p>Chọn video hoặc mở dự án hậu kỳ đã lưu để bắt đầu.</p></section>')+'</div>';
+  const input=$('localVideoFile'),statusBox=$('localImportStatus'),select=$('localPostProjects'),button=$('importLocalVideo');
+  $('backMoviePost').onclick=()=>go(9);
+  button.disabled=localImportBusy||!window.museImportLocalVideo;
+  button.onclick=()=>input.click();
+  input.onchange=async()=>{const file=input.files?.[0];if(!file||localImportBusy)return;
+   if(!confirm('Tạo dự án hậu kỳ riêng từ '+file.name+'? Phim đang mở được giữ nguyên.')){input.value='';return}
+   localImportBusy=true;button.disabled=true;statusBox.textContent='Đang nhập và kiểm tra video local…';
+   try{const x=await window.museImportLocalVideo(file,window.museMakePostProgress(statusBox.parentElement));localPost=x;localPostStep=9;if(page===17)renderLocalPost();else toast('Đã lưu dự án video ngoài.')}
+   catch(e){if(statusBox.isConnected)statusBox.textContent=e.message;else toast(e.message)}
+   finally{localImportBusy=false;input.value='';if(page===17&&$('importLocalVideo'))$('importLocalVideo').disabled=false}
+  };
+  async function reload(){
+   if(!window.museListLocalVideos){statusBox.textContent='Mở Desktop Edition để nhập video.';return}
+   try{const list=await window.museListLocalVideos();if(!select.isConnected)return;
+    select.replaceChildren(new Option('Chọn dự án đã lưu…',''));
+    list.forEach((x,i)=>{const o=new Option(x.project.title+' · '+Number(x.duration).toFixed(1)+'s',String(i));o.selected=x.project.seriesId===localPost?.project?.seriesId;select.append(o)});
+    select.onchange=()=>{if(select.value!=='')openLocalPost(list[Number(select.value)])};
+   }catch(e){if(statusBox.isConnected)statusBox.textContent=e.message}
+  }
+  $('reloadLocalProjects').onclick=reload;reload();
+  view.querySelectorAll('[data-local-step]').forEach(b=>b.onclick=()=>{localPostStep=Number(b.dataset.localStep);renderLocalPost()});
+  if(localPost&&window.musePostWorkspace)window.musePostWorkspace($('postMount'),localPostStep,{project:localPost.project,aspect:localPost.aspect,episodeIndex:0});
  }
  function render(){
   const t=stats();
   status.innerHTML='<b>'+esc(project.title)+'</b><span>'+t.episodes+' tập · '+t.shots+' shot · '+t.master+' Master khai báo</span><span>720p · '+esc(aspect)+'</span><span>'+esc(source)+'</span>';
+  if(page===17)status.innerHTML='<b>HẬU KỲ VIDEO NGOÀI</b><span>'+esc(localPost?.project?.title||'Chưa chọn video')+'</span><span>Phim Muse đang mở: '+esc(project.title)+'</span>';
   nav.querySelectorAll('button').forEach(x=>x.classList.toggle('active',Number(x.dataset.studio)===(page===1?2:page)));
   layout.classList.toggle('hidden',page!==5);view.classList.toggle('hidden',page===5);
   if(page===5)return;
   if(page===16){renderProjectManagement();return}
+  if(page===17){renderLocalPost();return}
   if([8,9,14,15].includes(page)){
    const labels={8:['04 · DUYỆT CẢNH','Xem liên tục, duyệt và tạo lại các cảnh. Dùng chung video nguồn 720p.'],9:['05 · GHÉP & CẮT PHIM','Timeline chỉ của tập đang chọn · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
-   view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>'+(page===9?'<div class="studio-tools"><button id="importLocalVideo" class="primary">＋ IMPORT VIDEO · DỰ ÁN MỚI</button><select id="localPostProjects"><option value="">Mở dự án hậu kỳ đã lưu…</option></select><input id="localVideoFile" type="file" accept=".mp4,.mov,.mkv,.avi,.webm,.m4v" hidden></div><p id="localImportStatus" class="muted">Nhập video có sẵn, không cần JSON hay Master. Giữ file gốc, tạo bản làm việc 720p.</p>':''))+'<div id="postMount"></div>';
-   if(page===9&&window.museImportLocalVideo){
-    const input=$('localVideoFile'),statusBox=$('localImportStatus'),select=$('localPostProjects'),button=$('importLocalVideo');
-    button.onclick=()=>input.click();
-    input.onchange=async()=>{const file=input.files?.[0];if(!file)return;
-     if(!confirm('Tạo dự án hậu kỳ mới từ '+file.name+'? Dự án hiện tại không bị ghi đè.')){input.value='';return}
-     button.disabled=true;statusBox.textContent='Đang nhập và kiểm tra video local…';
-     try{const x=await window.museImportLocalVideo(file,window.museMakePostProgress(statusBox.parentElement));if(statusBox.isConnected)openLocalPost(x);else toast('Đã lưu dự án hậu kỳ mới; mở lại trong mục 05.')}
-     catch(e){if(statusBox.isConnected)statusBox.textContent=e.message;else toast(e.message)}
-     finally{button.disabled=false;input.value=''}
-    };
-    window.museListLocalVideos().then(list=>{if(!select.isConnected)return;list.forEach((x,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=x.project.title+' · '+Number(x.duration).toFixed(1)+'s';select.append(o)});select.onchange=()=>{if(select.value!=='')openLocalPost(list[Number(select.value)])}}).catch(e=>{if(statusBox.isConnected)statusBox.textContent=e.message});
-   }
+   view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>' )+'<div id="postMount"></div>';
    $('studioEpisode').onchange=e=>{ep=Number(e.target.value);sh=0;render()};
    if(page===8&&window.museShotCards)window.museShotCards($('postMount'),true);
    else if(window.musePostWorkspace)window.musePostWorkspace($('postMount'),page);
@@ -442,7 +460,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    return;
   }
 
-  if(page===1){view.innerHTML=heading('SERIES MANAGEMENT PRO','Quản lý JSON của từng bộ phim. Media và approval chưa lưu bền vững.',buttons([['import','Tạo / nhập bộ phim'],['save','Lưu bộ phim hiện tại'],['export','Xuất JSON']])+'<div class="studio-tools"><button id="openProjectManager">Quản lý phim / thùng rác</button></div>')+'<div class="studio-grid">'+Object.entries(library).map(([id,x],i)=>'<section class="studio-panel"><h2>'+esc(x.project.title)+'</h2><p>'+esc(x.project.logline||'')+'</p><span class="tag">'+x.project.episodes.length+' tập</span><div class="studio-tools"><button data-series="'+i+'">Mở bộ phim</button></div></section>').join('')+'</div>'}
+  if(page===1){view.innerHTML=heading('SERIES MANAGEMENT PRO','Quản lý JSON của từng bộ phim. Media và approval chưa lưu bền vững.',buttons([['import','Tạo / nhập bộ phim'],['save','Lưu bộ phim hiện tại'],['export','Xuất JSON']])+'<div class="studio-tools"><button id="openProjectManager">Quản lý phim / thùng rác</button></div>')+'<div class="studio-grid">'+Object.entries(library).map(([id,x],i)=>x.project.postOnly?'':'<section class="studio-panel"><h2>'+esc(x.project.title)+'</h2><p>'+esc(x.project.logline||'')+'</p><span class="tag">'+x.project.episodes.length+' tập</span><div class="studio-tools"><button data-series="'+i+'">Mở bộ phim</button></div></section>').join('')+'</div>'}
   if(page===2){view.innerHTML=heading('SCRIPT IMPORT PRO','Nhập JSON V3.1 hoặc bundle Flow. Giữ nguyên prompt và thoại.',buttons([['file','Chọn file JSON'],['series','Thư viện bộ phim'],['export','Xuất JSON hiện tại']]))+'<section class="studio-panel"><label class="label">Dán trực tiếp nội dung JSON</label><textarea id="studioDraft" class="import-text" placeholder="Dán JSON kịch bản tại đây"></textarea><div class="studio-tools"><button class="primary" data-action="validate">Kiểm tra kịch bản</button><button id="applyScript" data-action="apply" disabled>Xác nhận & nạp vào nhà máy</button></div></section><div id="studioValidation" aria-live="polite"></div>';$('studioDraft').value=draft;$('studioDraft').oninput=e=>{draft=e.target.value;report=null;reportDraft=null;paintReport()};paintReport()}
 
   if(page===3){
@@ -536,7 +554,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.5 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.6 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>

@@ -711,23 +711,33 @@ window.museImportLocalVideo=async(file,paint)=>{
  const x=await response.json();if(!response.ok)throw Error(x.error||'Import failed');return x;
 };
 window.museMakePostProgress=makePostProgress;
+async function postReadWithRetry(options,alive=()=>true){
+ for(let i=0;i<20;i++){
+  if(!alive())throw Error('Workspace đã đổi');
+  const res=await fetch('/pilot',options);const x=await res.json();
+  if(res.status===409&&x.error==='Pilot busy'&&i<19){await new Promise(r=>setTimeout(r,Math.min(2000,500+i*150)));continue}
+  if(!res.ok)throw Error(x.error==='Pilot busy'?'Engine đang bận. Có thể bấm tải lại hậu kỳ.':x.error);
+  return x;
+ }
+}
 window.museListLocalVideos=async()=>{
- const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'post_import_projects'})});
- const x=await response.json();if(!response.ok)throw Error(x.error);return x.projects;
+ const x=await postReadWithRetry({method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'post_import_projects'})});return x.projects;
 };
-window.musePostWorkspace=async(host,step)=>{
- const boundProject=project,boundAspect=aspect,boundEpisode=ep,episode=project.episodes[ep].episodeNumber;
- let map=postDrafts.get(project);if(!map){map=new Map();postDrafts.set(project,map)}
- const key=aspect+':'+episode;
+window.musePostWorkspace=async(host,step,localContext=null)=>{
+ const boundProject=localContext?.project||project,boundAspect=localContext?.aspect||aspect,boundEpisode=localContext?.episodeIndex??ep,episode=boundProject.episodes[boundEpisode].episodeNumber;
+ let map=postDrafts.get(boundProject);if(!map){map=new Map();postDrafts.set(boundProject,map)}
+ const key=boundAspect+':'+episode;
  if(!map.has(key))map.set(key,{clips:[],tracks:'[]',srt:'',lang:'en',target:'',audio:false,plan:'',draft:'',final:'',resolution:'2K'});
  const d=map.get(key);
- const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode;
+ const alive=()=>host.isConnected&&(localContext!==null||(project===boundProject&&aspect===boundAspect&&ep===boundEpisode));
  let paintProgress=null;
  async function call(action,extra={}){
   if(!alive())throw Error('Dự án hoặc tập đã đổi');
+  const options={method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:!boundProject.postOnly,...extra})};
+  if(['post_list','shot_list'].includes(action))return postReadWithRetry(options,alive);
   if(postProgressActions.has(action)&&!host.querySelector('.post-live-progress'))paintProgress=makePostProgress(host);
-  const res=await trackedPost('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:!boundProject.postOnly,...extra})},postProgressActions.has(action)?paintProgress:null);
-  const x=await res.json();if(!res.ok)throw Error(x.error);return x;
+  const res=await trackedPost('/pilot',options,postProgressActions.has(action)?paintProgress:null);
+  const x=await res.json();if(!res.ok)throw Error(x.error==='Pilot busy'?'Engine đang bận, chưa chạy thao tác. Bấm lại khi rảnh.':x.error);return x;
  }
  const q=id=>host.querySelector('#'+id);
  const btn=(id,label,extra='')=>'<button id="'+id+'" '+extra+'>'+label+'</button>';
@@ -1006,7 +1016,7 @@ window.musePostWorkspace=async(host,step)=>{
    setTimeout(tick,6000);
   }else if(step===14){
    host.innerHTML='<div class="cinema-upscale"><section class="cinema-preview"><div class="cinema-panelbar"><b>PHIM GỐC · 720p</b><span class="tag">NGUỒN ĐÃ KHÓA</span></div><div id="upSource">'+video(null)+'</div><div id="upSourceMeta" class="muted small">Chưa có bản dựng</div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>XEM BẢN NÂNG ĐỘ PHÂN GIẢI</b><span id="upTargetLabel" class="tag">2K</span></div><div id="postPreview">'+video(null)+'</div><div id="upOutputMeta" class="muted small">Chưa upscale</div></section><section class="studio-panel upscale-controls"><h3>Nâng độ phân giải bản dựng 720p</h3><p>Không dựng lại timeline, không gọi Muse. FFmpeg Lanczos, không phải AI Super Resolution.</p><label class="label">Bản dựng</label><select id="draftSelect">'+options(drafts,d.draft)+'</select><label class="label">Độ phân giải</label><select id="upRes"><option>1080p</option><option>2K</option><option>4K</option></select><div class="studio-tools">'+btn('upRun','Nâng độ phân giải','class="primary"')+'</div>'+result+'</section></div>';
-   q('upRes').value=d.resolution;const targetLabel=()=>{const heights={'1080p':1080,'2K':1440,'4K':2160},h=heights[d.resolution],w=Math.round(h*16/9);q('upTargetLabel').textContent=d.resolution+' · '+(aspect==='9:16'?h+'×'+w:w+'×'+h)};q('upRes').onchange=()=>{d.resolution=q('upRes').value;targetLabel();showSource()};targetLabel();
+   q('upRes').value=d.resolution;const targetLabel=()=>{const heights={'1080p':1080,'2K':1440,'4K':2160},h=heights[d.resolution],w=Math.round(h*16/9);q('upTargetLabel').textContent=d.resolution+' · '+(boundAspect==='9:16'?h+'×'+w:w+'×'+h)};q('upRes').onchange=()=>{d.resolution=q('upRes').value;targetLabel();showSource()};targetLabel();
    const selected=()=>q('draftSelect').value===''?null:drafts[Number(q('draftSelect').value)];
    function showSource(){const v=selected();d.draft=v?.path||'';q('upSource').innerHTML=video(v);q('upSourceMeta').textContent=v?exportLabel(v):'Dựng phim 720p ở bước 05 trước.';const out=v?exports.find(a=>a.parent_path===v.path&&a.parent_sha256===v.sha256&&a.resolution===d.resolution):null;q('postPreview').innerHTML=video(out);q('upOutputMeta').textContent=out?exportLabel(out):'Chưa có bản upscale tương ứng.';q('upRun').disabled=!v||busy}
    q('draftSelect').onchange=showSource;
@@ -1023,7 +1033,11 @@ window.musePostWorkspace=async(host,step)=>{
  }
  async function act(fn){if(busy)return;busy=true;const output=q('postResult');const btns=[...host.querySelectorAll('button')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);if(output)output.textContent='Đang xử lý…';try{await fn()}catch(e){if(alive()&&q('postResult'))q('postResult').textContent=e.message}finally{busy=false;btns.forEach(b=>b.disabled=false);if(alive()&&step===9&&q('postRender')){const ok=d.clips.length>0&&d.clips.every(v=>v.id&&Number.isFinite(v.in)&&Number.isFinite(v.out)&&v.in>=0&&v.out>v.in&&v.out<=v.duration+.001);for(const id of ['postRender','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;}if(alive()&&step===14&&q('upRun'))q('upRun').disabled=q('draftSelect').value===''}}
  host.innerHTML='<p>Đang đọc thư viện video đã xác minh…</p>';
- try{await draw()}catch(e){if(alive())host.textContent=e.message}
+ try{await draw()}catch(e){if(alive()){
+  host.replaceChildren();const panel=document.createElement('section');panel.className='studio-panel';
+  const message=document.createElement('p');message.textContent=e.message;panel.append(message);
+  const retry=document.createElement('button');retry.textContent='Tải lại màn hậu kỳ';retry.className='primary';retry.onclick=()=>window.musePostWorkspace(host,step,localContext);panel.append(retry);host.append(panel);
+ }}
 };
 
 // Direct card actions. Polling is read-only; server recovery performs status/collect.
