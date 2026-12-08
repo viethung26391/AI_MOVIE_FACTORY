@@ -92,6 +92,7 @@ def observe(root,index,name,pilot,diagnose=False):
     j=index[name];task=j["task"]
     if j["state"] in TERMINAL and not (diagnose and j["state"]=="FAILED"):return
     terminal=j["state"]=="FAILED"
+    if terminal and j.get("submission_state")=="NOT_SENT":return
     j["checked_at"]=now()
     if terminal:
         # Historical failure: query only; do not change terminal status or submit.
@@ -202,15 +203,19 @@ def process(data,root,project,pilot,batch=None):
         if version>99:raise ValueError("Master version limit")
         history=list(j.get("history",[]))
         if row and not any(h.get("task")==row["task"] for h in history):history.append(dict(row))
-        if j["state"]=="FAILED":history.append({"task":j["task"],"version":j["version"],"state":"FAILED"})
+        if j["state"]=="FAILED":history.append({k:j[k] for k in ("task","version","state","diagnostic_code","submission_state","job","account_id","finished_at") if k in j})
     task=task_for(project,name,prompt,pilot,version,root=root)
     Direct,make_manifest,execute=pilot.load_sdk()
     aspect=data.get("aspect","16:9")
     if aspect not in ("9:16","16:9"):raise ValueError("Tỷ lệ ảnh Master không hợp lệ")
     manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[],size=aspect)
     center=Direct.from_saved(pilot.TOOL)
-    if center.discover()["providers"]["muse"].get("state")!="MODELS_REACHABLE":
-        raise ValueError("Muse2API not reachable")
+    capability=center.discover()["providers"]["muse"]
+    if capability.get("state")!="MODELS_REACHABLE":
+        from . import muse_direct_connection as direct
+        reason=capability.get("reason")
+        code=reason if reason in ("HTTP_401","HTTP_403","HTTP_404","HTTP_429","HTTP_500","HTTP_502","HTTP_503","HTTP_504","MUSE_MODEL_IDENTITY_NOT_VERIFIED") else ("PREFLIGHT_UNREACHABLE" if capability.get("state")=="UNREACHABLE" else "PREFLIGHT_NOT_READY")
+        raise direct.DiagnosticError(code)
     from .muse_project_lifecycle import archived_attempt
     if archived_attempt(root,task):raise ValueError("Nhiệm vụ đã gửi ở bản lưu cũ. Làm lại toàn bộ phim để cấp mã mới.")
     if (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
@@ -222,8 +227,13 @@ def process(data,root,project,pilot,batch=None):
         try:
             batch.reserve(center,root,manifest,task,execute,lambda result,error:finish_submission(root,name,task,result,error))
             return {"state":"SUBMIT_ATTEMPTED","job":j}
-        except Exception as exc:
-            return finish_submission(root,name,task,None,exc)
+        except Exception:
+            # Batch.reserve has not executed any HTTP request. Keep the immutable
+            # attempt marker, record positive no-send evidence, allocate a fresh version on retry.
+            index=jobs(root);j=index[name]
+            j.update(state="FAILED",submission_state="NOT_SENT",diagnostic_code="LOCAL_RESERVATION_FAILED",finished_at=now())
+            save_jobs(root,index)
+            return {"state":j["state"],"job":j}
     try:result=execute(center,root,manifest,task,action="submit",allow_generation=True)
     except Exception as exc:return finish_submission(root,name,task,None,exc)
     return finish_submission(root,name,task,result,None)
