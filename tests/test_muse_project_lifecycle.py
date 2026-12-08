@@ -92,10 +92,42 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue((self.root/(self.master_task+".png")).is_file())
         self.assertFalse(auto.read(self.root)["episodes"]["1"]["running"])
         self.assertFalse(l.snapshot_list(self.base))
+    def test_windows_transient_rename_retry(self):
+        original=Path.rename
+        calls=[]
+        def rename(path,target):
+            if path==self.root:
+                calls.append(path)
+                if len(calls)<=2:
+                    exc=PermissionError("Simulated Windows sharing violation")
+                    exc.winerror=5
+                    raise exc
+            return original(path,target)
+        with patch.object(Path,"rename",rename),patch("time.sleep"):
+            result=self.reset("episode")
+        self.assertEqual(len(calls),3)
+        self.assertEqual(set(post.state(self.root)["sources"]),{self.ids[2]})
+        archive=l.home(self.base,self.project)/result["snapshot_id"]/"WORKSPACE"
+        self.assertTrue((archive/(self.tasks[1]+".mp4")).is_file())
+        self.assertFalse(l.pending(self.base,self.project))
+    def test_windows_persistent_stage_lock_rolls_back(self):
+        original=Path.rename
+        def rename(path,target):
+            if path.name=="STAGE":
+                exc=PermissionError("Simulated persistent Windows lock")
+                exc.winerror=32
+                raise exc
+            return original(path,target)
+        with patch.object(Path,"rename",rename),patch("time.sleep"):
+            with self.assertRaises(PermissionError):self.reset("episode")
+        self.assertEqual(set(post.state(self.root)["sources"]),set(self.ids.values()))
+        self.assertTrue((self.root/(self.tasks[1]+".mp4")).is_file())
+        self.assertFalse(l.pending(self.base,self.project))
+        self.assertFalse(l.snapshot_list(self.base))
     def test_interrupted_swap_repair(self):
         h=l.home(self.base,self.project);sid="a"*32;pack=h/sid;pack.mkdir(parents=True)
         l.write_json(h/"PENDING.json",{"snapshot_id":sid,"project_id":self.project})
-        self.root.rename(pack/"WORKSPACE")
+        l.rename_workspace(self.root,pack/"WORKSPACE")
         self.assertTrue(l.pending(self.base,self.project))
         l.repair(self.base,self.root)
         self.assertFalse(l.pending(self.base,self.project))
