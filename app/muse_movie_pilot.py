@@ -118,12 +118,9 @@ def run_action(data, base):
                         links[jid]={"label":f"EP {epn} · S{scn}: "+str(titles.get((epn,scn),""))[:160],"version":int(m[3] or 1)}
                     except (OSError,ValueError,KeyError,TypeError):continue
         snapshot["shot_jobs"]=links
-        from app import muse_auto_production as auto, muse_master_live as masters, muse_shot_cards as shots
-        active=0
-        for other in base.glob("muse-direct-*"):
-            if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
-            active+=len(shots.pending(other))+sum(j.get("state") not in masters.TERMINAL for j in masters.jobs(other).values())
-        snapshot["capacity"]=auto.dispatch_capacity(snapshot,active)
+        from app import muse_pool_diagnostics as pd
+        summary=pd.load_summary(base)
+        snapshot["capacity"]=pd.metrics(snapshot,summary)
         return snapshot
     if action in ("connection_set","connection_clear"):
         from app import muse_direct_connection as direct
@@ -348,7 +345,7 @@ def serve(base,desktop=False):
     scheduler_status={}
     def master_recovery():
         from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto, muse_master_queue as mq
-        from app import muse_project_lifecycle as lifecycle
+        from app import muse_project_lifecycle as lifecycle, muse_pool_diagnostics as pd
         cursor={}
         turn=0
         # Recover receipts, then dispatch only explicitly authorized persisted queue items.
@@ -379,17 +376,10 @@ def serve(base,desktop=False):
                                 masters.save_jobs(root,index)
                         if ((root/auto.QUEUE).is_file() or (root/mq.QUEUE).is_file()) and not closing.is_set():
                             pool=direct.pool_snapshot()
-                            active=0
-                            for other in base.glob("muse-direct-*"):
-                                if not other.is_dir() or other.is_symlink() or other.resolve()!=other or getattr(other.lstat(),"st_file_attributes",0)&1024:continue
-                                active+=len(shots.pending(other))
-                                active+=sum(j.get("state") not in masters.TERMINAL for j in masters.jobs(other).values())
                             from datetime import datetime, timezone
-                            metrics=auto.dispatch_capacity(pool,active)
+                            metrics=pd.metrics(pool,pd.load_summary(base))
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
-                            master_capacity=metrics["capacity"] if pool.get("state")=="OBSERVED" and type(metrics["free"]) is int and metrics["free"]>0 else 0
-                            if pool.get("state")!="OBSERVED" or type(metrics["free"]) is not int:
-                                scheduler_status[root.name].update(capacity=0,reason="WAITING_VERIFIED_POOL")
+                            master_capacity=metrics["capacity"]
                             # Alternate preference across passes; refresh capacity on next pass, never double dispatch.
                             if turn%2==1 and mq.dispatch(root,sys.modules[__name__],master_capacity):continue
                             if (root/auto.QUEUE).is_file() and any(q.get("running") and any(i["state"]=="QUEUED" for i in q["items"].values()) for q in auto.read(root)["episodes"].values()):
@@ -471,7 +461,7 @@ window.museShotCards=(host,review=false)=>{
   const sent=rows.filter(r=>['PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
-   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chờ xác minh tài khoản rảnh'};
+   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
    const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
    q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
   }
