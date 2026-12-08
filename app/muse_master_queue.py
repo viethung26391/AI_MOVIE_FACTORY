@@ -62,7 +62,7 @@ def control(root,action):
     else:raise ValueError("Unknown queue control")
     write(root,d);return {"state":"MASTER_QUEUE_UPDATED","queue":view(root)}
 
-def dispatch(root,pilot,capacity):
+def dispatch(root,pilot,capacity,batch=None):
     """One submit per worker pass. Return True if a capacity slot was consumed."""
     from . import muse_direct_connection as direct
     d=read(root);p=d.get("project");aspect=d.get("aspect")
@@ -81,7 +81,7 @@ def dispatch(root,pilot,capacity):
         try:
             data={"action":q["action"],"project":p,"aspect":aspect,"asset":name,"approve":True}
             if q["action"]=="master_regenerate":data["expected_task"]=q["expected_task"]
-            m.process(data,root,root.name,pilot)
+            m.process(data,root,root.name,pilot,batch=batch)
             q["state"]="SENT"
         except Exception as exc:
             j=m.jobs(root).get(name)
