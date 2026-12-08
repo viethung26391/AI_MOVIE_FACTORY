@@ -85,7 +85,10 @@ def waveform_raw(source,path,frames):
     """Real PCM peak envelope, 60 frame bins around the current frame.
     Each output row is a raster, never synthetic audio observations.
     """
+    from . import muse_post_progress as progress
+    progress.stage("Đọc âm thanh gốc")
     peaks=audio_peaks(source,frames)
+    progress.stage("Tạo sóng âm",frames,"frame")
     width,height=180,32
     with path.open("xb") as out:
         for n in range(frames):
@@ -97,6 +100,7 @@ def waveform_raw(source,path,frames):
                     if i==30:color=b"\xff\xdc\x52"
                     row.extend(color*2+b"\x10\x18\x20")
                 out.write(row)
+            if n%15==0 or n==frames-1:progress.advance(n+1)
     return width,height
 
 def embed(source,dest,w,h,f,frames):
@@ -239,6 +243,7 @@ def render_segments(root,aspect,validated,dest,preview=False,master=False):
     Audio is PCM until final AAC encode; no keyframe-seek cuts.
     """
     if validated["blocked"]:raise ValueError("Resolve protected audio overlaps before rendering")
+    from . import muse_post_progress as progress
     inv=validated["inventory"];rows={r["scene"]:r for r in inv["scenes"]}
     w,h=((360,640) if aspect=="9:16" else (640,360)) if preview else post.ASPECTS[aspect]
     with tempfile.TemporaryDirectory(prefix="frame_render_",dir=dest.parent) as td:
@@ -254,13 +259,15 @@ def render_segments(root,aspect,validated,dest,preview=False,master=False):
             vf=normalization(r["frames"])+f",trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS,scale={w}:{h},setsar=1"
             # Fade only actual edited boundaries, not natural full-scene joins.
             af=_audio_filter(a,b,a>0,b<r["frames"])
-            legacy._ff([*args,"-map","0:v:0","-map","0:a:0" if info["has_audio"] else "1:a:0","-vf",vf,"-af",af,"-t",f"{(b-a)/30:.9f}","-c:v","libx264","-preset","veryfast","-crf","0","-pix_fmt","yuv420p","-threads","2","-c:a","pcm_s16le","-ar","48000","-ac","2",part])
+            progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error",*args,"-map","0:v:0","-map","0:a:0" if info["has_audio"] else "1:a:0","-vf",vf,"-af",af,"-t",f"{(b-a)/30:.9f}","-c:v","libx264","-preset","veryfast","-crf","0","-pix_fmt","yuv420p","-threads","2","-c:a","pcm_s16le","-ar","48000","-ac","2",part],(b-a)/30,f"Mã hóa đoạn {n+1}/{len(validated['segments'])}")
+            progress.stage(f"Kiểm tra đoạn {n+1}/{len(validated['segments'])}")
             if legacy._count_frames(part)!=b-a:raise ValueError("Segment frame count mismatch")
             parts.append((part,b-a))
         listing=work/"concat.txt";listing.write_text("".join(f"file '{p.name}'\nduration {n/30:.9f}\n" for p,n in parts),encoding="ascii")
         # Matroska timestamps are millisecond precision. Regenerate CFR video PTS
         # from concatenated decoded frames, preserving count without keyframe trims.
-        legacy._ff(["-f","concat","-safe","1","-i",listing,"-vf","setpts=N/(30*TB)","-r","30","-fps_mode","cfr","-c:v","libx264","-preset","veryfast","-crf","0" if master else ("24" if preview else "18"),"-pix_fmt","yuv420p","-threads","2","-af",f"aresample=48000,apad,atrim=end_sample={validated['total_frames']*SAMPLES},asetpts=PTS-STARTPTS",*(["-c:a","pcm_s16le"] if master else ["-c:a","aac","-b:a","192k","-movflags","+faststart"]),dest])
+        progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error","-f","concat","-safe","1","-i",listing,"-vf","setpts=N/(30*TB)","-r","30","-fps_mode","cfr","-c:v","libx264","-preset","veryfast","-crf","0" if master else ("24" if preview else "18"),"-pix_fmt","yuv420p","-threads","2","-af",f"aresample=48000,apad,atrim=end_sample={validated['total_frames']*SAMPLES},asetpts=PTS-STARTPTS",*(["-c:a","pcm_s16le"] if master else ["-c:a","aac","-b:a","192k","-movflags","+faststart"]),dest],validated["total_frames"]/30,"Ghép các đoạn giữ lại")
+        progress.stage("Xác minh SHA-256, số frame và thời lượng")
         if any(media.file_sha256(p)!=sha for sha,(p,_) in sources.items()):raise ValueError("Source changed during render")
         if legacy._count_frames(dest)!=validated["total_frames"]:raise ValueError("Final frame count mismatch")
         info=media.probe_media(dest)

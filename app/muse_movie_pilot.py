@@ -681,10 +681,36 @@ healthBtn.onclick=checkConnection;checkConnection();
 const postDrafts=new WeakMap();
 window.museForgetProjectDrafts=(p,root,episodes)=>{postDrafts.delete(p);for(const ep of episodes||[]){try{const base="HUNGPV_TIMELINE_V25:"+root+":"+ep;for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k===base||k?.startsWith(base+":"))localStorage.removeItem(k)}}catch(_){}}};
 window.museProjectAdmin=async(action,extra={})=>{for(let attempt=0;attempt<8;attempt++){const res=await fetch("/pilot",{method:"POST",headers:{"Content-Type":"application/json","X-Local-Session":SESSION},body:JSON.stringify({action,project,aspect,...extra})});const x=await res.json();if(res.status===409&&x.error==="Pilot busy"&&attempt<7){await new Promise(r=>setTimeout(r,500+attempt*250));continue}if(!res.ok)throw Error(x.error||"Không xử lý được dự án");return x}};
-window.museImportLocalVideo=async(file)=>{
- const response=await fetch('/post-import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Local-Session':SESSION,'X-Video-Name':encodeURIComponent(file.name)},body:file});
+const postProgressActions=new Set(['post_smart_proxy','post_frame_validate','post_frame_preview','post_frame_render','post_frame_stills','post_render','post_upscale','post_finalize','post_approve']);
+function makePostProgress(host){
+ const box=document.createElement('section');box.className='studio-panel post-live-progress';box.setAttribute('role','status');
+ box.style.cssText='position:sticky;top:0;z-index:40;border:1px solid #54b9a6;background:#152934';
+ box.innerHTML='<div class="studio-tools"><b data-progress-title>TIẾN ĐỘ XỬ LÝ</b><strong data-progress-number></strong></div><progress max="100" style="width:100%;height:18px;accent-color:#59d3ad"></progress><p data-progress-detail class="muted small"></p>';
+ host.prepend(box);box.hidden=true;
+ return x=>{if(!box.isConnected)return;box.hidden=false;
+  box.querySelector('[data-progress-title]').textContent=x.stage||'Đang xử lý';
+  box.querySelector('[data-progress-number]').textContent=x.percent==null?'Đang xử lý':x.percent+'%'+(x.state==='RUNNING'?' · công đoạn':'');
+  const bar=box.querySelector('progress');if(x.percent==null)bar.removeAttribute('value');else bar.value=x.percent;
+  box.querySelector('[data-progress-detail]').textContent=(x.total!=null?Number(x.done||0).toFixed(x.unit==='s'?1:0)+' / '+Number(x.total).toFixed(x.unit==='s'?1:0)+' '+x.unit+' · ':'')+'Đã chạy: '+Math.floor(x.elapsed_seconds||0)+'s';
+ };
+}
+async function trackedPost(url,options,paint){
+ if(!paint)return fetch(url,options);
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),started=Date.now();let stopped=false,timer=null;
+ paint({state:'RUNNING',stage:'Đang gửi dữ liệu local',percent:null});
+ async function poll(){if(stopped)return;try{const res=await fetch('/post-progress/'+id,{headers:{'X-Local-Session':SESSION},cache:'no-store'});if(res.ok){const x=await res.json();if(!stopped)paint(x)}}catch(_){}finally{if(!stopped)timer=setTimeout(poll,750)}}
+ poll();
+ try{const response=await fetch(url,{...options,headers:{...options.headers,'X-Post-Progress':id}});
+  paint({state:response.ok?'DONE':'FAILED',stage:response.ok?'Hoàn tất và xác minh':'Tác vụ chưa hoàn tất · xem thông báo lỗi',percent:response.ok?100:null,elapsed_seconds:(Date.now()-started)/1000});
+  return response;
+ }catch(e){paint({state:'UNKNOWN',stage:'Mất kết nối · chưa xác minh kết quả',percent:null,elapsed_seconds:(Date.now()-started)/1000});throw e}
+ finally{stopped=true;if(timer!==null)clearTimeout(timer)}
+}
+window.museImportLocalVideo=async(file,paint)=>{
+ const response=await trackedPost('/post-import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Local-Session':SESSION,'X-Video-Name':encodeURIComponent(file.name)},body:file},paint);
  const x=await response.json();if(!response.ok)throw Error(x.error||'Import failed');return x;
 };
+window.museMakePostProgress=makePostProgress;
 window.museListLocalVideos=async()=>{
  const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'post_import_projects'})});
  const x=await response.json();if(!response.ok)throw Error(x.error);return x.projects;
@@ -696,9 +722,11 @@ window.musePostWorkspace=async(host,step)=>{
  if(!map.has(key))map.set(key,{clips:[],tracks:'[]',srt:'',lang:'en',target:'',audio:false,plan:'',draft:'',final:'',resolution:'2K'});
  const d=map.get(key);
  const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode;
+ let paintProgress=null;
  async function call(action,extra={}){
   if(!alive())throw Error('Dự án hoặc tập đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:!boundProject.postOnly,...extra})});
+  if(postProgressActions.has(action)&&!host.querySelector('.post-live-progress'))paintProgress=makePostProgress(host);
+  const res=await trackedPost('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:!boundProject.postOnly,...extra})},postProgressActions.has(action)?paintProgress:null);
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  }
  const q=id=>host.querySelector('#'+id);
@@ -875,7 +903,7 @@ window.musePostWorkspace=async(host,step)=>{
      return '<div id="frameCut'+i+'" class="frame-cut-card"><div class="frame-cut-head"><label><input type="checkbox" data-frame-toggle="'+i+'" '+(e.enabled?'checked':'')+'> '+sceneLabel(cut.scene)+' · '+esc(vi(cut.confidence))+'</label><span class="tag">'+(b-a)+'F · '+frameSeconds(b-a)+'</span></div><p>'+esc(cut.reason)+'</p><small>GLOBAL F'+(r.global_start_frame+a)+' – F'+(r.global_start_frame+b)+' (không gồm frame cuối)</small><div class="frame-fields"><div><label>FRAME BẮT ĐẦU BỎ</label>'+number('start_frame',a,0,b-1)+'</div><div><label>FRAME GIỮ TIẾP (không tính vào đoạn bỏ)</label>'+number('end_frame_exclusive',b,a+1,r.frames)+'</div></div><div class="studio-tools"><button data-frame-still="'+i+'">4 ảnh tại biên cắt</button><button data-frame-discard="'+i+'">Xem đoạn bỏ</button></div></div>';
     }).join('');
     const protectedHtml=(x.plan.protected_dialogue||[]).map(a=>'<p>'+sceneLabel(a.scene)+' · F'+a.global_start_frame+'–'+a.global_end_frame_exclusive+' + 5F · '+esc(a.dialogue)+'</p>').join('')||'<p class="muted">Không có đoạn thoại được định vị trong JSON; vẫn phải nghe và duyệt thủ công.</p>';
-    host2.innerHTML='<div class="frame-header"><b>GLOBAL FRAME EDITOR · 30 FPS</b><span class="tag">TRƯỚC / SAU</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử phim sau cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.concat(m.keep.filter(s=>s.b-s.a<9).map(s=>'Đoạn giữ F'+s.a+'–'+s.b+' ngắn dưới 9F; kiểm tra chớp hình.')).map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>BẢO VỆ THOẠI / ÂM THANH · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CẢNH BÁO CHẤT LƯỢNG · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<label class="frame-qa-alert"><input id="frameQaAck" type="checkbox" '+(d.frameQaAck?'checked':'')+'> Tôi đã xem và chấp nhận các cảnh báo QA nghiêm trọng chưa xử lý.</label>':'')+'<p class="muted">Bản xem thử là video 360p riêng, không phải thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
+    host2.innerHTML='<div class="frame-header"><b>GLOBAL FRAME EDITOR · 30 FPS</b><span class="tag">TRƯỚC / SAU</span></div><div class="frame-stats"><div><small>GỐC</small><strong>'+total+'F · '+frameSeconds(total)+'</strong></div><div><small>CẮT</small><strong class="frame-red">'+m.removed+'F · '+frameSeconds(m.removed)+'</strong></div><div><small>SAU CẮT</small><strong class="frame-green">'+m.total+'F · '+frameSeconds(m.total)+'</strong></div></div><div class="studio-tools"><button id="frameUndo" '+(!d.frameUndo?.length?'disabled':'')+'>Hoàn tác</button><button id="frameRedo" '+(!d.frameRedo?.length?'disabled':'')+'>Làm lại</button><button id="frameAll">Chọn tất cả</button><button id="frameNone">Bỏ tất cả / bản gốc</button><button id="frameRestore">Khôi phục đề xuất</button><label>Zoom <select id="frameZoom">'+[1,2,4,8,16,30].map(n=>'<option value="'+n+'" '+(zoom===n?'selected':'')+'>'+n+'×</option>').join('')+'</select></label></div><h4>TRƯỚC CẮT · xanh giữ / đỏ bỏ (frame gốc)</h4>'+bar('before')+waveform('before')+'<h4>SAU CẮT · thứ tự frame dựng</h4>'+bar('after')+waveform('after')+'<div class="frame-monitors"><div><b>TRƯỚC CẮT</b><div id="frameBeforeMonitor">'+video(null)+'</div><button data-frame-preview="before">Xem phim gốc 360p</button></div><div><b>SAU CẮT</b><div id="frameAfterMonitor">'+video(null)+'</div><button data-frame-preview="after" '+(m.blocked.length?'disabled':'')+'>Xem thử phim sau cắt</button></div></div><div id="frameInspect"></div><div class="frame-warnings">'+m.blocked.concat(m.keep.filter(s=>s.b-s.a<9).map(s=>'Đoạn giữ F'+s.a+'–'+s.b+' ngắn dưới 9F; kiểm tra chớp hình.')).map(s=>'<p>'+esc(s)+'</p>').join('')+'</div><h4>ĐỀ XUẤT CẮT</h4><div class="frame-cuts">'+(cards||'<p>Giữ toàn bộ cảnh.</p>')+'</div><details open><summary>BẢO VỆ THOẠI / ÂM THANH · '+(x.plan.protected_dialogue||[]).length+'</summary>'+protectedHtml+'</details><details open><summary>CẢNH BÁO CHẤT LƯỢNG · '+qa.length+'</summary>'+qaHtml+'</details>'+(severe?'<p class="muted">Cảnh báo QA chỉ để tham khảo. Bấm Duyệt & cắt phim để xác nhận giữ nguyên nếu chấp nhận.</p>':'')+'<p class="muted">Bản xem thử là video 360p riêng, không phải thành phẩm. Chỉ dựng 720p sau khi duyệt. Thay đổi điểm cắt sẽ hủy xác nhận trước đó.</p>';
     if(q('frameQaAck'))q('frameQaAck').onchange=e=>{d.frameQaAck=e.target.checked;persist()};
     q('frameZoom').onchange=e=>{d.frameZoom=Number(e.target.value);persist();drawFrameWorkspace()};
     q('frameUndo').onclick=()=>history(-1);q('frameRedo').onclick=()=>history(1);
@@ -945,12 +973,12 @@ window.musePostWorkspace=async(host,step)=>{
     if(!frameValid()||draft().pending)throw Error('Nhập và kiểm tra JSON để tạo timeline đề xuất.');
      if(!draft().previewPath)throw Error('Bấm Xem thử phim sau cắt trước khi xuất.');
     if(model().blocked.length)throw Error(model().blocked.join('; '));
-    if(!d.audio)throw Error('Xác nhận đã xem và kiểm tra âm thanh.');
-    if(draft().plan.qa_alerts.some(a=>['HIGH','CRITICAL'].includes(a.severity)&&a.recommended_action==='RERENDER_SCENE')&&!d.frameQaAck)throw Error('Xác nhận cảnh báo QA nghiêm trọng.');
-    const short=model().keep.some(s=>s.b-s.a<9);if(short&&!confirm('Có đoạn giữ dưới 9 frame. Anh đã xem và chấp nhận nguy cơ chớp hình?'))return;
-     if(!confirm('Dựng bản 720p từ '+model().total+' frame giữ lại? Video nguồn giữ nguyên.'))return;
+    const severe=draft().plan.qa_alerts.filter(a=>['HIGH','CRITICAL'].includes(a.severity)&&a.recommended_action==='RERENDER_SCENE').length;
+    const short=model().keep.some(s=>s.b-s.a<9);
+    if(!confirm('Duyệt hình ảnh, lời thoại và âm thanh; xuất 720p từ '+model().total+' frame giữ lại?'+(severe?' Giữ nguyên '+severe+' cảnh báo QA nghiêm trọng theo quyết định của anh.':'')+(short?' Có đoạn giữ dưới 9 frame.':'')+' Video nguồn giữ nguyên.'))return;
+    d.audio=true;d.frameQaAck=true;q('gemAudio').checked=true;persist();
     playing=false;
-    const x=await call('post_frame_render',{...frameArgs(),...mixArgs(),review:true,qa_ack:d.frameQaAck===true,preview_path:draft().previewPath,short_ack:true});
+    const x=await call('post_frame_render',{...frameArgs(),...mixArgs(),review:true,qa_ack:true,preview_path:draft().previewPath,short_ack:true});
     d.draft=x.export.path;d.final=x.export.path;persist();
     if(alive()){q('postPreview').innerHTML=video(x.export);q('monitorInfo').textContent='PHIM ĐÃ CẮT · 720p · 30 FPS';q('postResult').textContent='Đã dựng 720p · '+x.export.frames+' frame xác minh · '+x.export.duration.toFixed(3)+'s'}
    }
@@ -1130,6 +1158,11 @@ if(DESKTOP_FLAG){
             if desktop and self.path=="/desktop-info":return self.reply(200,{"product":dw.PRODUCT,"workspace":workspace})
             if re.fullmatch(r"/media/[A-Za-z0-9_-]{43}",self.path):
                 return self.media_get(self.path.split("/")[-1])
+            if re.fullmatch(r"/post-progress/[0-9a-f]{32}",self.path):
+                if not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):return self.reply(403,{"error":"Local session required"})
+                from app import muse_post_progress
+                row=muse_post_progress.read(self.path.rsplit("/",1)[-1])
+                return self.reply(200,row) if row is not None else self.reply(404,{"error":"Progress not found"})
             self.reply(404,{"error":"Not found"})
         def attach_previews(self,d,r):
             from app.muse_studio_post import inside
@@ -1184,7 +1217,11 @@ if(DESKTOP_FLAG){
                     try:
                         if closing.is_set():return self.reply(503,{"error":"Studio closing"})
                         self.connection.settimeout(120)
-                        result=muse_post_import.create(base,self.rfile,n,unquote(self.headers.get("X-Video-Name","")),sys.modules[__name__])
+                        from app import muse_post_progress
+                        from contextlib import nullcontext
+                        key=self.headers.get("X-Post-Progress")
+                        with muse_post_progress.operation(key,"post_import") if key else nullcontext():
+                            result=muse_post_import.create(base,self.rfile,n,unquote(self.headers.get("X-Video-Name","")),sys.modules[__name__])
                     finally:lock.release()
                     return self.reply(200,result)
                 if not 0<n<=8*1024*1024:raise ValueError("Request size")
@@ -1198,7 +1235,11 @@ if(DESKTOP_FLAG){
                         self.reply(200,{"state":"CLOSED"})
                         threading.Thread(target=self.server.shutdown,daemon=True).start()
                         return
-                    r=run_action(d,base)
+                    from app import muse_post_progress
+                    from contextlib import nullcontext
+                    key=self.headers.get("X-Post-Progress") if str(d.get("action","")).startswith("post_") else None
+                    with muse_post_progress.operation(key,d["action"]) if key else nullcontext():
+                        r=run_action(d,base)
                     if r.get("state") in ("PROJECT_RESET","PROJECT_RESTORED","PROJECT_REPAIRED"):
                         affected=Path(r["root"])
                         for key,entry in list(tickets.items()):

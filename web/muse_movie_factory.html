@@ -429,7 +429,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
     input.onchange=async()=>{const file=input.files?.[0];if(!file)return;
      if(!confirm('Tạo dự án hậu kỳ mới từ '+file.name+'? Dự án hiện tại không bị ghi đè.')){input.value='';return}
      button.disabled=true;statusBox.textContent='Đang nhập và kiểm tra video local…';
-     try{const x=await window.museImportLocalVideo(file);if(statusBox.isConnected)openLocalPost(x);else toast('Đã lưu dự án hậu kỳ mới; mở lại trong mục 05.')}
+     try{const x=await window.museImportLocalVideo(file,window.museMakePostProgress(statusBox.parentElement));if(statusBox.isConnected)openLocalPost(x);else toast('Đã lưu dự án hậu kỳ mới; mở lại trong mục 05.')}
      catch(e){if(statusBox.isConnected)statusBox.textContent=e.message;else toast(e.message)}
      finally{button.disabled=false;input.value=''}
     };
@@ -536,7 +536,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.4 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.5 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>

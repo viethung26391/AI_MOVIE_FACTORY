@@ -92,9 +92,9 @@ def checked_export(root,aspect,row,decode=False):
     return p,info
 
 def upscale_file(source,dest,aspect,target):
-    from . import postproduction as pp
+    from . import muse_post_progress as progress
     w,h=output_size(aspect,target)
-    pp.run([media._tool("ffmpeg"),"-nostdin","-v","error","-i",str(source),"-vf",f"scale={w}:{h}:flags=lanczos,setsar=1","-map","0:v:0","-map","0:a?","-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",str(dest)])
+    progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error","-i",str(source),"-vf",f"scale={w}:{h}:flags=lanczos,setsar=1","-map","0:v:0","-map","0:a?","-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",str(dest)],media.probe_media(source)["duration_seconds"],"Upscale "+target)
 
 def select_export(d,data):
     rows=[r for r in d["exports"] if r["path"]==data.get("path") and r["sha256"]==data.get("sha256")]

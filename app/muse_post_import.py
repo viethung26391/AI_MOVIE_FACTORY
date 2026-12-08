@@ -14,6 +14,8 @@ def create(base,stream,length,name,pilot):
     ext=Path(name).suffix.lower()
     if ext not in EXTS:raise ValueError("Unsupported video format")
     if shutil.disk_usage(base).free<length*2+256*1024**2:raise ValueError("Not enough free workspace disk space")
+    from . import muse_post_progress as progress
+    progress.stage("Sao chép video nguồn",length,"byte")
     with tempfile.TemporaryDirectory(prefix="post-import-",dir=base) as td:
         stage=Path(td)/"WORKSPACE";stage.mkdir()
         original=stage/("ORIGINAL"+ext)
@@ -22,8 +24,9 @@ def create(base,stream,length,name,pilot):
             while remaining:
                 chunk=stream.read(min(1024*1024,remaining))
                 if not chunk:raise ValueError("Incomplete video upload")
-                f.write(chunk);remaining-=len(chunk)
+                f.write(chunk);remaining-=len(chunk);progress.advance(length-remaining)
             f.flush();os.fsync(f.fileno())
+        progress.stage("Kiểm tra video nguồn và SHA-256")
         sha=media.file_sha256(original)
         # Accept only actual local video containers, not remote playlists.
         safe_args=["-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,avi"]
@@ -39,7 +42,8 @@ def create(base,stream,length,name,pilot):
         if abs(int(rotation))%180==90:w,h=h,w
         aspect="9:16" if h>w else "16:9"; tw,th=post.ASPECTS[aspect]
         working=stage/"WORKING_720P.mp4"
-        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror",*safe_args,"-i",str(original),"-map","0:"+str(v["index"]),"-map","0:a:0?","-vf",f"scale={tw}:{th}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1","-c:v","libx264","-preset","veryfast","-crf","18","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart",str(working)],capture_output=True,check=True,timeout=1800)
+        progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror",*safe_args,"-i",str(original),"-map","0:"+str(v["index"]),"-map","0:a:0?","-vf",f"scale={tw}:{th}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1","-c:v","libx264","-preset","veryfast","-crf","18","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart",str(working)],duration,"Chuẩn hóa bản làm việc 720p")
+        progress.stage("Xác minh video nhập")
         _,work_hash,checked=post.verify(stage,working.name,aspect,decode=True)
         if abs(checked["duration_seconds"]-duration)>1 or media.file_sha256(original)!=sha:raise ValueError("Imported media duration or original hash mismatch")
         title=Path(name).stem[:150] or "Imported video"

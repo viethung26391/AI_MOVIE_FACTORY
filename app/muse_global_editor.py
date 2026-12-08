@@ -38,6 +38,8 @@ The main picture is the actual film; the HUD is an overlay. Ignore HUD and wavef
 """
 
 def export(root,aspect,data):
+    from . import muse_post_progress as progress
+    progress.stage("Kiểm tra nguồn phim")
     source=legacy.request_inventory(root,aspect,{**data,"target_ms":0})
     n=source["total_frames"]; nonce=uuid.uuid4().hex
     folder=root/("GEMINI_ANALYSIS_"+nonce);folder.mkdir()
@@ -52,15 +54,16 @@ def export(root,aspect,data):
     row={"scene":0,"frames":n,"global_start_frame":0}
     # Same actual master feeds the moving picture and every cut. No thumbnail grid.
     vf=frame.hud_filter(row,w,h,frame.font()).replace("SCENE S000  30 FPS","CLEAN MASTER  30 FPS")
-    legacy._ff(["-i",master,"-vf",vf,"-af",f"aresample=48000,apad,atrim=end_sample={n*1600}","-frames:v",str(n),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","128k",main])
+    progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error","-i",master,"-vf",vf,"-af",f"aresample=48000,apad,atrim=end_sample={n*1600}","-frames:v",str(n),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","aac","-b:a","128k",main],n/30,"Tạo video phân tích · số frame")
     wave=folder/"wave.raw"
     try:
         ww,wh=frame.waveform_raw(main,wave,n)
         full=h+frame.HUD
         graph=f"[0:v]pad={w}:{full+frame.WAVE}:0:0:color=0x101820[base];[1:v]scale={w}:{frame.WAVE}:flags=neighbor,setsar=1[wave];[base][wave]overlay=0:{full}:shortest=1[out]"
-        legacy._ff(["-i",main,"-f","rawvideo","-pixel_format","rgb24","-video_size",f"{ww}x{wh}","-framerate","30","-i",wave,"-filter_complex_threads","1","-filter_complex",graph,"-map","[out]","-map","0:a:0","-frames:v",str(n),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",dest])
+        progress.ffmpeg([media._tool("ffmpeg"),"-nostdin","-v","error","-i",main,"-f","rawvideo","-pixel_format","rgb24","-video_size",f"{ww}x{wh}","-framerate","30","-i",wave,"-filter_complex_threads","1","-filter_complex",graph,"-map","[out]","-map","0:a:0","-frames:v",str(n),"-c:v","libx264","-threads","2","-preset","veryfast","-crf","19","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",dest],n/30,"Ghép sóng âm vào video phân tích")
     finally:
         wave.unlink(missing_ok=True);main.unlink(missing_ok=True)
+    progress.stage("Xác minh gói Gemini và xuất prompt")
     if legacy._count_frames(dest)!=n or not media.probe_media(dest)["has_audio"] or media.file_sha256(master)!=m["sha256"]:raise ValueError("Video phân tích không khớp phim gốc")
     project=data.get("project",{})
     context={k:project[k] for k in ("title","name","genre","style","filmGenre","language") if isinstance(project.get(k),(str,int,list))}
