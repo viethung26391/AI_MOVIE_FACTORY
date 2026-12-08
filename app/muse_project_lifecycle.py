@@ -67,11 +67,15 @@ def blockers(root):
     for n,j in master.jobs(root).items():
         t=j.get("task")
         if t:known.add(t)
+        for old in j.get("history",[]):
+            if old.get("task"):known.add(old["task"])
         if j.get("state") not in master.TERMINAL:result.append("Master "+str(n)+" · "+str(j.get("state")))
     progress=shots.read(root)
     sources={v.get("task") for v in post.state(root)["sources"].values()}
+    terminal_bindings=set()
     for b in shots.bindings(root):
         t=b["task"];known.add(t)
+        if t in sources or progress.get(t,{}).get("state") in shots.TERMINAL:terminal_bindings.add((str(b["episode"]),str(b["scene"]),b["version"]))
         if t not in sources and progress.get(t,{}).get("state") not in shots.TERMINAL and ((root/(t+".submit.json")).exists() or (root/(t+".direct.receipt.json")).exists()):
             result.append("EP "+str(b["episode"])+" · S"+str(b["scene"])+" · chưa kết thúc")
     for p in root.glob("*.submit.json"):
@@ -82,9 +86,9 @@ def blockers(root):
         if t not in known and t not in sources:result.append("Biên nhận chưa xác minh: "+t)
     for q in mq.read(root)["items"].values():
         if q.get("state") in ("DISPATCHING","UNVERIFIED"):result.append("Hàng đợi Master chưa xác minh")
-    for q in auto.read(root)["episodes"].values():
-        for i in q["items"].values():
-            if i.get("state") in ("DISPATCHING","UNVERIFIED"):result.append("Hàng đợi video chưa xác minh")
+    for ep,q in auto.read(root)["episodes"].items():
+        for sc,i in q["items"].items():
+            if i.get("state") in ("DISPATCHING","UNVERIFIED") and (ep,sc,i.get("version")) not in terminal_bindings:result.append("Hàng đợi video chưa xác minh")
     return list(dict.fromkeys(result))
 def episodes(p):
     e=[v["episodeNumber"] for v in p["episodes"]]
@@ -102,6 +106,7 @@ def snapshot_list(base,project=None):
             safe(d)
             meta=read_json(d/"MANIFEST.json")
             if not isinstance(meta,dict) or meta.get("project_id")!=h.name or meta.get("snapshot_id")!=d.name or not safe(d/"WORKSPACE").is_dir():continue
+            if deleted(d/"WORKSPACE"):continue
             out.append({k:meta.get(k) for k in ("project_id","snapshot_id","title","aspect","mode","episode","created_at")})
     return sorted(out,key=lambda x:x["created_at"],reverse=True)
 def inspect(base,root,p,aspect):
@@ -133,7 +138,7 @@ def prune(stage,p,mode,ep):
     if clear_video:gen.setdefault("shots",{}).update({str(n):nonce for n in selected})
     write_json(stage/GEN,gen)
     d=post.state(stage)
-    removed={k:v for k,v in d["sources"].items() if clear_video and (mode=="video" or v.get("shot",{}).get("episode") in selected)}
+    removed={k:v for k,v in d["sources"].items() if clear_video and (mode=="video" or (v.get("shot") or {}).get("episode") in selected)}
     keep_sources={k:v for k,v in d["sources"].items() if k not in removed}
     exports=[v for v in d["exports"] if mode=="video" or v.get("episode") in selected or bool(set(v.get("sources",[]))&set(removed))]
     keep_exports=[v for v in d["exports"] if v not in exports]
@@ -224,6 +229,7 @@ def reset(base,root,p,aspect,data):
     if deleted(root) and mode!="all":raise ValueError("Dự án trong thùng rác. Khôi phục hoặc làm lại toàn bộ.")
     tree_safe(root)
     pause(root)
+    master.recover_legacy(root,root.name,p.get("masterAssets",[]),__import__("app.muse_movie_pilot",fromlist=["digest"]))
     busy=blockers(root)
     if busy:raise ValueError("Đã tạm dừng hàng đợi. Chờ xác minh nhiệm vụ: "+"; ".join(busy[:4]))
     sid=uuid.uuid4().hex
