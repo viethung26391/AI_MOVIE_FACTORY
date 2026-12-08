@@ -30,6 +30,8 @@ try {
         'tests/test_muse_desktop_upgrade.py',
         'app/muse_master_live.py',
         'app/muse_master_queue.py',
+        'app/muse_pool_diagnostics.py',
+        'tests/test_muse_pool_diagnostics.py',
         'app/muse_project_lifecycle.py',
         'tests/test_muse_project_lifecycle.py',
         'tests/test_muse_master_queue.py',
@@ -84,6 +86,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MASTER LIFECYCLE TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_master_queue.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'MASTER DIAGNOSTICS AND QUEUE TEST FAILED' }
+    & $Python -B -m unittest discover -s tests -p 'test_muse_pool_diagnostics.py' -v
+    if ($LASTEXITCODE -ne 0) { throw 'MUSE POOL DIAGNOSTICS TEST FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_project_lifecycle.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'PROJECT LIFECYCLE REGRESSION FAILED' }
     & $Python -B -m unittest discover -s tests -p 'test_muse_only_workflow.py' -v
@@ -202,7 +206,7 @@ $Live = $false
 for ($i = 0; $i -lt 35; $i++) {
     try {
         $Page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19731/' -TimeoutSec 2
-        if ($Page.Content.Contains('DESKTOP V2.8.2') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate') -and $Page.Content.Contains('global_v3') -and $Page.Content.Contains('post_frame_preview') -and $Page.Content.Contains('frameWorkspace') -and $Page.Content.Contains('GLOBAL FRAME EDITOR') -and $Page.Content.Contains('masterDiagnostic') -and $Page.Content.Contains('master_queue_pause') -and $Page.Content.Contains('masterQueueStatus') -and $Page.Content.Contains('projectAdminBody') -and $Page.Content.Contains('project_reset') -and $Page.Content.Contains('project_restore')) {
+        if ($Page.Content.Contains('DESKTOP V2.8.3') -and $Page.Content.Contains('master-card-grid') -and $Page.Content.Contains('musePoolStrip') -and $Page.Content.Contains('shot-card-grid') -and $Page.Content.Contains('masterBatchBar') -and $Page.Content.Contains('qc-layout') -and $Page.Content.Contains('sceneCreateAll') -and $Page.Content.Contains('NO_ELIGIBLE_IDLE_ACCOUNT') -and $Page.Content.Contains('post_smart_proxy') -and $Page.Content.Contains('gemValidate') -and $Page.Content.Contains('global_v3') -and $Page.Content.Contains('post_frame_preview') -and $Page.Content.Contains('frameWorkspace') -and $Page.Content.Contains('GLOBAL FRAME EDITOR') -and $Page.Content.Contains('masterDiagnostic') -and $Page.Content.Contains('master_queue_pause') -and $Page.Content.Contains('masterQueueStatus') -and $Page.Content.Contains('projectAdminBody') -and $Page.Content.Contains('project_reset') -and $Page.Content.Contains('poolDiagnosticReason') -and $Page.Content.Contains('master_queue_cancel_waiting') -and $Page.Content.Contains('project_restore')) {
             $Live = $true
             break
         }
@@ -210,5 +214,5 @@ for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 800
 }
 if (!$Live) { throw 'NEW STUDIO UI NOT VERIFIED - RELEASE INSTALLED BUT STARTUP CHECK FAILED' }
-Write-Host 'DESKTOP V2.8.2 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
+Write-Host 'DESKTOP V2.8.3 UI LIVE PASS (LOCAL PAGE ONLY)' -ForegroundColor Green
 Write-Host "ACTIVE RELEASE: $Release"
