@@ -62,7 +62,10 @@ def save_jobs(root,rows):
         os.replace(tmp,root/JOBS)
     finally:tmp.unlink(missing_ok=True)
 
-def task_for(project,name,prompt,pilot,version=1):
+def task_for(project,name,prompt,pilot,version=1,root=None):
+    if root is not None:
+        from .muse_project_lifecycle import master_identity
+        project=master_identity(root,project)
     spec={"project":project,"asset":name,"prompt":prompt}
     if version>1:spec["version"]=version
     return "master-"+pilot.digest(spec)[:40]
@@ -72,7 +75,7 @@ def recover_legacy(root,project,assets,pilot):
     for a in assets:
         name=a.get("name");prompt=a.get("prompt")
         if not name or not isinstance(prompt,str) or a.get("category") not in IMAGE_CATEGORIES or name in index:continue
-        task=task_for(project,name,prompt,pilot)
+        task=task_for(project,name,prompt,pilot,root=root)
         old=current.get(name)
         if old and old.get("task")==task:
             index[name]={"name":name,"task":task,"version":1,"state":"MEDIA_VERIFIED","history":[]}
@@ -186,7 +189,7 @@ def process(data,root,project,pilot):
             return {"state":"MASTER_APPROVED" if row["approved"] else "MASTER_REVIEW_REQUIRED","master":row,"job":j}
         return {"state":j["state"],"job":j}
     if action=="master_prepare":
-        return {"state":"MANIFEST_READY","task":j["task"] if j else task_for(project,name,prompt,pilot)}
+        return {"state":"MANIFEST_READY","task":j["task"] if j else task_for(project,name,prompt,pilot,root=root)}
     if action not in ("master_submit","master_regenerate"):raise ValueError("Unknown Master action")
     if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
     if row and row.get("approved"):raise ValueError("Approved Master is locked; do not replace references already used")
@@ -200,7 +203,7 @@ def process(data,root,project,pilot):
         history=list(j.get("history",[]))
         if row and not any(h.get("task")==row["task"] for h in history):history.append(dict(row))
         if j["state"]=="FAILED":history.append({"task":j["task"],"version":j["version"],"state":"FAILED"})
-    task=task_for(project,name,prompt,pilot,version)
+    task=task_for(project,name,prompt,pilot,version,root=root)
     Direct,make_manifest,execute=pilot.load_sdk()
     manifest=make_manifest(pilot.TOOL,project,root,task,"image",prompt,[])
     center=Direct.from_saved(pilot.TOOL)
