@@ -86,7 +86,7 @@ def preflight():
     from app.muse_direct_connection import preflight as inspect_direct
     return {"state":"MUSE_DIRECT_PREFLIGHT","muse":inspect_direct()}
 
-def run_action(data, base):
+def run_action(data, base, batch=None):
     action = data["action"]
     if action in ("project_trash_list","project_restore"):
         from app import muse_project_lifecycle as lifecycle
@@ -168,7 +168,7 @@ def run_action(data, base):
         if len(selected)!=1 or not selected[0]["can_create"]:raise ValueError("Scene blocked, missing approved Master, or already submitted")
         row=selected[0]
         refs=muse_master_live.approved_refs(root,row["required"])
-        return run_action({**data,"action":"submit","version":row["next_version"],"references":refs,"referenceTrial":True},base)
+        return run_action({**data,"action":"submit","version":row["next_version"],"references":refs,"referenceTrial":True},base,batch=batch)
     if action.startswith("master_"):
         from app import muse_master_live, muse_master_queue as mq
         if action in ("master_queue_pause","master_queue_resume","master_queue_cancel_waiting"):
@@ -314,7 +314,14 @@ def run_action(data, base):
         if lifecycle.archived_attempt(root,task):raise ValueError("Nhiệm vụ đã gửi ở bản lưu cũ. Làm lại tập để cấp mã mới.")
         marker = root / (task+".submit.json")
         save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
+        if batch is not None:
+            from app import muse_shot_cards as cards
+            batch.reserve(center,root,manifest,task,execute,lambda result,error:cards.finish_submission(root,task,result,error))
+            return {"state":"SUBMIT_ATTEMPTED","task":task}
         result = execute(center,root,manifest,task,action="submit",allow_generation=True)
+        if direct:
+            from app import muse_shot_cards as cards
+            cards.finish_submission(root,task,result,None)
     else:
         result = execute(center,root,manifest,task,action=action)
     if action=="collect":
@@ -347,7 +354,7 @@ def serve(base,desktop=False):
     scheduler_status={}
     def master_recovery():
         from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto, muse_master_queue as mq
-        from app import muse_project_lifecycle as lifecycle, muse_pool_diagnostics as pd
+        from app import muse_project_lifecycle as lifecycle, muse_pool_diagnostics as pd, muse_parallel_submit as parallel
         cursor={}
         turn=0
         # Recover receipts, then dispatch only explicitly authorized persisted queue items.
@@ -381,12 +388,22 @@ def serve(base,desktop=False):
                             from datetime import datetime, timezone
                             metrics=pd.metrics(pool,pd.load_summary(base))
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
+                            auto.reconcile(root,sys.modules[__name__])
                             master_capacity=metrics["capacity"]
-                            # Alternate preference across passes; refresh capacity on next pass, never double dispatch.
-                            if turn%2==1 and mq.dispatch(root,sys.modules[__name__],master_capacity):continue
-                            if (root/auto.QUEUE).is_file() and any(q.get("running") and any(i["state"]=="QUEUED" for i in q["items"].values()) for q in auto.read(root)["episodes"].values()):
-                                auto.dispatch(root,base,sys.modules[__name__],master_capacity)
-                            else:mq.dispatch(root,sys.modules[__name__],master_capacity)
+                            # Reserve up to the observed shared slot budget, then send concurrently.
+                            batch=parallel.Batch(master_capacity)
+                            try:
+                                for slot in range(master_capacity):
+                                    before=len(batch.items)
+                                    if (turn+slot)%2:
+                                        if not mq.dispatch(root,sys.modules[__name__],1,batch=batch):
+                                            auto.dispatch(root,base,sys.modules[__name__],1,batch=batch)
+                                    else:
+                                        if not auto.dispatch(root,base,sys.modules[__name__],1,batch=batch):
+                                            mq.dispatch(root,sys.modules[__name__],1,batch=batch)
+                                    if len(batch.items)==before:break
+                            finally:
+                                batch.run()
                     except Exception as exc:
                         scheduler_status[root.name]={"reason":"WORKER_ERROR","error_type":type(exc).__name__}
                     finally:lock.release()
