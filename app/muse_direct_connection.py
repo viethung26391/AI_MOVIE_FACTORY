@@ -91,6 +91,7 @@ def diagnostic_code(value, fallback="PROVIDER_REASON_UNKNOWN"):
     m=re.search(r"\bhttp[ _-]?(400|401|403|404|408|409|413|422|429|5[0-9]{2})\b",s)
     if m:return "HTTP_"+m.group(1)
     for code,pattern in (
+        ("ASPECT_CONFLICT",r"aspect.ratio.*(?:conflict|mismatch|contradict)|(?:9:16|16:9).*冲突|比例.*冲突"),
         ("CONTENT_POLICY",r"content.policy|safety|moderation|policy.violation|blocked.prompt|nsfw"),
         ("QUOTA_OR_CREDIT",r"quota|credit|insufficient.balance|out.of.balance|resource.exhausted"),
         ("NO_AVAILABLE_ACCOUNT",r"no.available.account|no.eligible|no.idle.account|all.accounts.busy|pool.exhausted"),
@@ -182,7 +183,10 @@ def execute(center,root,manifest,task,action,allow_generation=False):
             refs.append(p)
         # Parent pilot writes its immutable attempt marker BEFORE this request.
         try:
-            if kind=="image":r=client.image(manifest["prompt"],references=refs,idempotency_key=task)
+            if kind=="image":
+                size=manifest.get("size")
+                if size not in ("9:16","16:9"):raise DiagnosticError("INVALID_IMAGE_ASPECT")
+                r=client.image(manifest["prompt"],references=refs,size=size,idempotency_key=task)
             else:
                 r=client.video(manifest["prompt"],references=refs,duration=manifest["duration"],size=manifest["size"],allow_unverified_references=bool(refs),idempotency_key=task)
         except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"SUBMIT_RESPONSE_UNVERIFIED")) from None
