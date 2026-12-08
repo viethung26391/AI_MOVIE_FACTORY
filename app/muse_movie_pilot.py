@@ -696,8 +696,9 @@ function makePostProgress(host){
  host.prepend(box);box.hidden=true;
  return x=>{if(!box.isConnected)return;box.hidden=false;
   box.querySelector('[data-progress-title]').textContent=x.stage||'Đang xử lý';
-  box.querySelector('[data-progress-number]').textContent=x.percent==null?'Đang xử lý':x.percent+'%'+(x.state==='RUNNING'?' · công đoạn':'');
-  const bar=box.querySelector('progress');if(x.percent==null)bar.removeAttribute('value');else bar.value=x.percent;
+  const stopped=x.state==='FAILED'||x.state==='UNKNOWN';
+  box.querySelector('[data-progress-number]').textContent=stopped?(x.state==='FAILED'?'Không hoàn tất':'Chưa xác minh'):x.percent==null?'Đang xử lý':x.percent+'%'+(x.state==='RUNNING'?' · công đoạn':'');
+  const bar=box.querySelector('progress');bar.hidden=stopped;if(x.percent==null)bar.removeAttribute('value');else bar.value=x.percent;
   box.querySelector('[data-progress-detail]').textContent=(x.total!=null?Number(x.done||0).toFixed(x.unit==='s'?1:0)+' / '+Number(x.total).toFixed(x.unit==='s'?1:0)+' '+x.unit+' · ':'')+'Đã chạy: '+Math.floor(x.elapsed_seconds||0)+'s';
  };
 }
@@ -708,7 +709,9 @@ async function trackedPost(url,options,paint){
  async function poll(){if(stopped)return;try{const res=await fetch('/post-progress/'+id,{headers:{'X-Local-Session':SESSION},cache:'no-store'});if(res.ok){const x=await res.json();if(!stopped)paint(x)}}catch(_){}finally{if(!stopped)timer=setTimeout(poll,750)}}
  poll();
  try{const response=await fetch(url,{...options,headers:{...options.headers,'X-Post-Progress':id}});
-  paint({state:response.ok?'DONE':'FAILED',stage:response.ok?'Hoàn tất và xác minh':'Tác vụ chưa hoàn tất · xem thông báo lỗi',percent:response.ok?100:null,elapsed_seconds:(Date.now()-started)/1000});
+  let failure='Tác vụ chưa hoàn tất';
+  if(!response.ok){try{const x=await response.clone().json();if(x.error)failure=x.error}catch(_){}}
+  paint({state:response.ok?'DONE':'FAILED',stage:response.ok?'Hoàn tất và xác minh':failure,percent:response.ok?100:null,elapsed_seconds:(Date.now()-started)/1000});
   return response;
  }catch(e){paint({state:'UNKNOWN',stage:'Mất kết nối · chưa xác minh kết quả',percent:null,elapsed_seconds:(Date.now()-started)/1000});throw e}
  finally{stopped=true;if(timer!==null)clearTimeout(timer)}
@@ -766,13 +769,29 @@ window.musePostWorkspace=async(host,step,localContext=null)=>{
    try{const stored=JSON.parse(localStorage.getItem(storage)||'null');if(stored&&typeof stored==='object'){for(const k of ['clips','tracks','srt','lang','target','audio','plan','draft','final','resolution','smartCuts','smartPlan','smartTarget','smartIds','frameDraft','frameUndo','frameRedo','frameZoom','frameQaAck'])if(stored[k]!==undefined)d[k]=stored[k]}}catch(_){}
    function persist(){try{localStorage.setItem(storage,JSON.stringify(d))}catch(_){}}
    let sceneRows=[],approvedRows=[],sourceMap=new Map(),lastSignature='';
-   host.innerHTML='<div class="cinema-editor"><section class="cinema-library"><div class="cinema-panelbar"><b>VIDEO CỦA TẬP</b><span id="editCount" class="tag"></span></div><div id="editList"></div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>MÀN HÌNH XEM PHIM</b><span class="tag">720p</span></div><div id="postPreview">'+video(null)+'</div><div id="monitorInfo" class="muted small">Chọn cảnh trên timeline để xem.</div><div class="studio-tools">'+btn('playTimeline','Xem lần lượt cảnh gốc')+btn('resetTimeline','Khôi phục điểm cắt')+'</div></section><section class="cinema-inspector"><div class="cinema-panelbar"><b>HẬU KỲ TẬP ĐANG CHỌN</b></div><details open><summary>Gemini · Cắt phim điện ảnh</summary><p>1. Ghép toàn bộ cảnh đã duyệt thành phim gốc 720p. Xuất bản phân tích có số frame lớn trên từng khung hình và sóng âm thật.</p><input id="gemTarget" type="hidden" value="">'+btn('gemRequest','Ghép phim gốc & tạo gói Gemini','class="primary"')+'<div id="gemFiles"></div><p>2. Tải 1 video + 2 JSON bên trên, gửi cùng prompt. Chỉ nhập file kết quả Gemini của đúng gói.</p><label>Nhập JSON kết quả</label><input id="gemImport" type="file" accept=".json,application/json"><textarea id="gemPlan" rows="5" placeholder="Hoặc dán JSON kết quả"></textarea>'+btn('gemValidate','Kiểm tra & xem đề xuất')+'<div id="gemCutsReview"></div><label><input id="gemAudio" type="checkbox"> Tôi đã xem các điểm cắt và kiểm tra thoại / âm thanh.</label>'+btn('gemApply','Duyệt & cắt phim 720p','class="primary"')+'<p class="muted">Không gửi API Gemini, không dùng video 360p làm nguồn dựng.</p></details><details><summary>Âm thanh / phụ đề</summary><label>Audio / SFX tracks (JSON)</label><textarea id="postTracks" rows="3"></textarea><label>Phụ đề SRT (đường dẫn trong dự án)</label><input id="postSrt" class="field"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select></details><div class="studio-tools">'+btn('postRender','Duyệt & xuất bản 720p','class="primary"')+'</div>'+result+'</section></div><section class="cinema-timeline"><div hidden><div class="cinema-panelbar"><b>TIMELINE · TỰ XẾP THEO KỊCH BẢN</b><span id="timelineStats" class="tag"></span></div><div id="timelineRuler" class="cinema-ruler"></div><div class="cinema-track"><span class="track-label">V1</span><div id="timelineBlocks" class="cinema-blocks"></div></div><div class="cinema-track secondary"><span class="track-label">A1</span><span>Âm thanh gốc của cảnh · SFX trong inspector</span></div><div class="cinema-track secondary"><span class="track-label">CC</span><span>Phụ đề SRT tùy chọn</span></div><div class="cinema-panelbar"><b>ĐIỂM CẮT IN / OUT</b></div><div id="postTimeline"></div></div><section id="frameWorkspace" class="frame-workspace"></section></section>';
+   host.innerHTML='<div class="cinema-editor"><section class="cinema-library"><div class="cinema-panelbar"><b>VIDEO CỦA TẬP</b><span id="editCount" class="tag"></span></div><div id="editList"></div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>MÀN HÌNH XEM PHIM</b><span class="tag">720p</span></div><div id="postPreview">'+video(null)+'</div><div id="monitorInfo" class="muted small">Chọn cảnh trên timeline để xem.</div><div class="studio-tools">'+btn('playTimeline','Xem lần lượt cảnh gốc')+btn('resetTimeline','Khôi phục điểm cắt')+'</div></section><section class="cinema-inspector"><div class="cinema-panelbar"><b>HẬU KỲ TẬP ĐANG CHỌN</b></div><details open><summary>Gemini · Cắt phim điện ảnh</summary><p>1. Ghép toàn bộ cảnh đã duyệt thành phim gốc 720p. Xuất bản phân tích có số frame lớn trên từng khung hình và sóng âm thật.</p><input id="gemTarget" type="hidden" value="">'+btn('gemRequest','Ghép phim gốc & tạo gói Gemini','class="primary"')+'<div id="gemFiles"></div><p>2. Tải 1 video + 2 JSON bên trên, gửi cùng prompt. Chỉ nhập file kết quả Gemini của đúng gói.</p><label>Nhập JSON kết quả</label><input id="gemImport" type="file" accept=".json,application/json"><textarea id="gemPlan" rows="5" placeholder="Hoặc dán JSON kết quả"></textarea>'+btn('gemValidate','Kiểm tra & xem đề xuất')+'<div id="gemCutsReview"></div><label><input id="gemAudio" type="checkbox"> Tôi đã xem các điểm cắt và kiểm tra thoại / âm thanh.</label>'+btn('gemApply','Duyệt & cắt phim 720p','class="primary"')+'<p class="muted">Không gửi API Gemini, không dùng video 360p làm nguồn dựng.</p></details><details><summary>Âm thanh / phụ đề</summary><label>Audio / SFX tracks (JSON)</label><textarea id="postTracks" rows="3"></textarea><label>Phụ đề SRT (đường dẫn trong dự án)</label><input id="postSrt" class="field"><select id="postLang"><option value="en">English</option><option value="vi">Vietnamese</option></select></details><div class="studio-tools">'+btn('postBuildOriginal','Dựng bản gốc 720p')+'</div><label class="label">Bản 720p đã dựng · chọn đúng thành phẩm</label><select id="postReadyRender"></select><div class="studio-tools">'+btn('postShowReady','Xem bản đã dựng')+btn('postRender','Duyệt & xuất bản 720p (không dựng lại)','class="primary"')+'</div><div id="postDownloadReady"></div>'+result+'</section></div><section class="cinema-timeline"><div hidden><div class="cinema-panelbar"><b>TIMELINE · TỰ XẾP THEO KỊCH BẢN</b><span id="timelineStats" class="tag"></span></div><div id="timelineRuler" class="cinema-ruler"></div><div class="cinema-track"><span class="track-label">V1</span><div id="timelineBlocks" class="cinema-blocks"></div></div><div class="cinema-track secondary"><span class="track-label">A1</span><span>Âm thanh gốc của cảnh · SFX trong inspector</span></div><div class="cinema-track secondary"><span class="track-label">CC</span><span>Phụ đề SRT tùy chọn</span></div><div class="cinema-panelbar"><b>ĐIỂM CẮT IN / OUT</b></div><div id="postTimeline"></div></div><section id="frameWorkspace" class="frame-workspace"></section></section>';
    const field=(id,k,check=false)=>{const el=q(id);if(check)el.checked=!!d[k];else el.value=d[k]??'';el.oninput=()=>{d[k]=check?el.checked:el.value;persist()}};
    field('gemTarget','target');field('gemAudio','audio',true);field('gemPlan','plan');field('postTracks','tracks');field('postSrt','srt');field('postLang','lang');
    const complete=()=>d.clips.length>0&&d.clips.every(v=>v.id&&Number.isFinite(v.in)&&Number.isFinite(v.out)&&v.in>=0&&v.out>v.in&&v.out<=v.duration+.001);
    const smartValid=()=>Array.isArray(d.smartCuts)&&Array.isArray(d.smartIds)&&JSON.stringify(d.smartIds)===JSON.stringify(d.clips.map(v=>v.id));
    const displayClips=()=>d.clips;
-   function controls(){const ok=complete()&&!busy;for(const id of ['postRender','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;q('playTimeline').disabled=!displayClips().some(v=>v.id)}
+   function selectedReady(){return drafts.find(v=>v.path===q('postReadyRender').value)}
+   function readyOptions(preferred){
+    const sel=q('postReadyRender');sel.replaceChildren(new Option('Chọn bản 720p đã dựng…',''));
+    for(const v of drafts){const o=new Option(exportLabel(v),v.path);sel.append(o)}
+    sel.value=drafts.some(v=>v.path===preferred)?preferred:(drafts.length===1?drafts[0].path:'');
+   }
+   function rememberReady(v){
+    const i=drafts.findIndex(a=>a.path===v.path);
+    if(i<0)drafts.push(v);else drafts[i]=v;
+    d.draft=v.path;d.final=v.path;readyOptions(v.path);q('postDownloadReady').replaceChildren();persist();
+   }
+   function controls(){const ok=complete()&&!busy;for(const id of ['postBuildOriginal','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;
+    q('postRender').disabled=busy||!selectedReady();q('postShowReady').disabled=busy||!selectedReady();q('playTimeline').disabled=!displayClips().some(v=>v.id)}
+   readyOptions(d.draft);
+   q('postReadyRender').onchange=()=>{q('postDownloadReady').replaceChildren();controls()};
+   q('postShowReady').onclick=()=>{const v=selectedReady();if(!v)return;playing=false;q('postPreview').innerHTML=video(v);q('monitorInfo').textContent='BẢN 720p ĐÃ DỰNG · '+v.duration.toFixed(3)+'s'};
+
    function clearSmart(){d.smartCuts=null;d.smartPlan=null;d.smartIds=null;d.smartTarget=null;d.frameDraft=null;d.frameUndo=[];d.frameRedo=[];d.frameQaAck=false;d.audio=false;q('gemAudio').checked=false;q('gemCutsReview').textContent='';}
    function drawTrack(){
     const list=displayClips(),duration=list.reduce((n,v)=>n+Math.max(0,Number(v.out)-Number(v.in)||0),0),ready=d.clips.filter(v=>v.id).length;
@@ -996,18 +1015,27 @@ window.musePostWorkspace=async(host,step,localContext=null)=>{
     d.audio=true;d.frameQaAck=true;q('gemAudio').checked=true;persist();
     playing=false;
     const x=await call('post_frame_render',{...frameArgs(),...mixArgs(),review:true,qa_ack:true,preview_path:draft().previewPath,short_ack:true});
-    d.draft=x.export.path;d.final=x.export.path;persist();
+    if(!alive())return;
+    rememberReady(x.export);
     if(alive()){q('postPreview').innerHTML=video(x.export);q('monitorInfo').textContent='PHIM ĐÃ CẮT · 720p · 30 FPS';q('postResult').textContent='Đã dựng 720p · '+x.export.frames+' frame xác minh · '+x.export.duration.toFixed(3)+'s'}
    }
    q('gemApply').onclick=()=>act(renderFrame);
-   q('postRender').onclick=()=>act(async()=>{
-    if(frameValid()){await renderFrame();return}
+   q('postBuildOriginal').onclick=()=>act(async()=>{
     if(!complete())throw Error('Cần duyệt video của tập hiện tại.');
-    if(!confirm('Xuất bản 720p riêng tập '+episode+' từ video đã duyệt?'))return;
+    if(!confirm('Dựng bản gốc 720p tập '+episode+' từ timeline nguồn, không áp dụng các điểm cắt Gemini?'))return;
     const x=await call('post_render',{clips:d.clips.map(v=>({id:v.id,in:v.in,out:v.out})),...mixArgs(),resolution:'720p'});
-    d.draft=x.export.path;d.final=x.export.path;persist();
-    if(alive()){q('postPreview').innerHTML=video(x.export);q('postResult').textContent='EP '+episode+' · '+x.export.duration.toFixed(3)+'s · '+x.export.path}
-
+    if(!alive())return;
+    rememberReady(x.export);q('postPreview').innerHTML=video(x.export);q('postResult').textContent='Đã dựng bản gốc 720p · '+x.export.duration.toFixed(3)+'s';
+   });
+   q('postRender').onclick=()=>act(async()=>{
+    const v=selectedReady();if(!v)throw Error('Chọn bản 720p đã dựng. Nút xuất bản không dựng phim.');
+    if(!confirm('Xuất chính bản 720p đã dựng '+v.duration.toFixed(3)+'s? Không áp dụng thay đổi timeline chưa dựng. Không mã hóa lại.'))return;
+    const x=await call('post_finalize',{path:v.path,sha256:v.sha256,review:true});
+    if(!alive())return;
+    rememberReady(x.export);q('postPreview').innerHTML=video(x.export);
+    q('monitorInfo').textContent='ĐÃ DUYỆT XUẤT BẢN · 720p';
+    q('postResult').textContent='FINAL_APPROVED · Giữ nguyên video đã dựng · '+x.export.duration.toFixed(3)+'s · SHA-256 '+x.export.sha256+'\nFile: '+r.root+'\\'+x.export.path;
+    appendDownload(q('postDownloadReady'),'Tải MP4 720p đã duyệt',x.export);
    });
    if(boundProject.postOnly){
     const pending=rows.find(v=>!v.approved&&!v.rejected);
@@ -1038,7 +1066,7 @@ window.musePostWorkspace=async(host,step,localContext=null)=>{
   }
   if(message&&q('postResult'))q('postResult').textContent=message;
  }
- async function act(fn){if(busy)return;busy=true;const output=q('postResult');const btns=[...host.querySelectorAll('button')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);if(output)output.textContent='Đang xử lý…';try{await fn()}catch(e){if(alive()&&q('postResult'))q('postResult').textContent=e.message}finally{busy=false;btns.forEach(b=>b.disabled=false);if(alive()&&step===9&&q('postRender')){const ok=d.clips.length>0&&d.clips.every(v=>v.id&&Number.isFinite(v.in)&&Number.isFinite(v.out)&&v.in>=0&&v.out>v.in&&v.out<=v.duration+.001);for(const id of ['postRender','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;}if(alive()&&step===14&&q('upRun'))q('upRun').disabled=q('draftSelect').value===''}}
+ async function act(fn){if(busy)return;busy=true;const output=q('postResult');const btns=[...host.querySelectorAll('button')].filter(b=>!b.disabled);btns.forEach(b=>b.disabled=true);if(output)output.textContent='Đang xử lý…';try{await fn()}catch(e){if(alive()&&q('postResult'))q('postResult').textContent=e.message}finally{busy=false;btns.forEach(b=>b.disabled=false);if(alive()&&step===9&&q('postRender')){const ok=d.clips.length>0&&d.clips.every(v=>v.id&&Number.isFinite(v.in)&&Number.isFinite(v.out)&&v.in>=0&&v.out>v.in&&v.out<=v.duration+.001);for(const id of ['postBuildOriginal','gemRequest','gemValidate','gemApply'])q(id).disabled=!ok;const ready=!!q('postReadyRender')?.value;q('postRender').disabled=!ready;q('postShowReady').disabled=!ready;}if(alive()&&step===14&&q('upRun'))q('upRun').disabled=q('draftSelect').value===''}}
  host.innerHTML='<p>Đang đọc thư viện video đã xác minh…</p>';
  try{await draw()}catch(e){if(alive()){
   host.replaceChildren();const panel=document.createElement('section');panel.className='studio-panel';

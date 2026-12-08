@@ -87,7 +87,11 @@ def checked_export(root,aspect,row,decode=False):
         raise ValueError("Rendered resolution mismatch")
     if not math.isfinite(info["duration_seconds"]) or info["duration_seconds"]<=0:raise ValueError("Invalid render")
     if decode:
-        media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
+        from . import muse_post_progress as progress
+        args=[media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(p),"-map","0:v:0","-map","0:a?","-f","null","-"]
+        if progress.active():progress.ffmpeg(args,info["duration_seconds"],"Kiểm tra giải mã bản dựng · không mã hóa lại")
+        else:media.quiet_run(args,capture_output=True,check=True,timeout=3600)
+        progress.stage("Xác minh SHA-256 cuối")
     if media.file_sha256(p)!=row["sha256"]:raise ValueError("Rendered file changed")
     return p,info
 
@@ -120,11 +124,17 @@ def episode_value(data):
     return n
 
 def deliver(root,aspect,d,data):
-    action=data["action"];row=select_export(d,data);verify_sources(root,aspect,d,row)
+    from . import muse_post_progress as progress
+    action=data["action"];row=select_export(d,data)
+    if action=="post_finalize" and data.get("review") is not True:raise ValueError("Explicit final review required")
+    progress.stage("Xác minh video nguồn đã duyệt")
+    verify_sources(root,aspect,d,row)
+    progress.stage("Kiểm tra SHA-256 và thông số bản dựng")
     source,info=checked_export(root,aspect,row,decode=action=="post_finalize")
     if action=="post_finalize":
-        if data.get("review") is not True:raise ValueError("Explicit final review required")
-        row["status"]="FINAL_APPROVED";save(root,d)
+        progress.stage("Lưu xác nhận xuất bản · không mã hóa lại")
+        if row.get("status")!="FINAL_APPROVED":
+            row["status"]="FINAL_APPROVED";save(root,d)
         return {"state":"FINAL_APPROVED","root":str(root),"export":row}
     target=data.get("resolution")
     if row["resolution"]!="720p" or target not in ("1080p","2K","4K"):

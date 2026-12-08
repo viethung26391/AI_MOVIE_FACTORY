@@ -35,6 +35,18 @@ class InlinePostTests(unittest.TestCase):
             out=p.process(self.root,"16:9",self.request("post_finalize",review=True))
             self.assertEqual(out["state"],"FINAL_APPROVED")
             self.assertEqual(p.state(self.root)["exports"][0]["status"],"FINAL_APPROVED")
+    def test_finalize_reuses_existing_file_without_render(self):
+        before=self.source.read_bytes()
+        with patch.object(p,"verify_sources"),patch.object(p,"checked_export",return_value=(self.source,{"duration_seconds":1.0})) as check,patch("app.postproduction.render_edit",side_effect=AssertionError("Must not render")),patch("app.muse_frame_editor.render_segments",side_effect=AssertionError("Must not cut")),patch.object(p,"upscale_file",side_effect=AssertionError("Must not upscale")):
+            a=p.process(self.root,"16:9",self.request("post_finalize",review=True))
+            b=p.process(self.root,"16:9",self.request("post_finalize",review=True))
+            self.assertEqual(a,b)
+            self.assertEqual(a["export"]["path"],self.source.name)
+            self.assertEqual(a["export"]["sha256"],self.row["sha256"])
+            self.assertEqual(check.call_count,2)
+        self.assertEqual(self.source.read_bytes(),before)
+        self.assertEqual(len(p.state(self.root)["exports"]),1)
+        self.assertEqual(list(self.root.glob("EXPORT_*")),[])
     def test_wrong_episode_rejected(self):
         data=self.request("post_finalize",review=True);data["episode"]=2
         with self.assertRaises(ValueError):p.process(self.root,"16:9",data)
