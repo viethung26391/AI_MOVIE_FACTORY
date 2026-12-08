@@ -327,6 +327,7 @@ def run_action(data, base, batch=None):
         prompt+="\nUse the designated continuity frame as the visual starting-state reference; preserve identity, positions and motion continuity."
     manifest = make_manifest(TOOL, project, root, task, "video", prompt, [x.relative_to(root).as_posix() for x in paths], duration=s.get("durationSeconds",10), size=aspect)
     binding={"task":task,"references":bindings}
+    if data.get("whole_episode") is True:binding["whole_episode"]=True
     if proof and action in ("prepare","submit"):
         lineage_path=root/(task+".lineage.json")
         if lineage_path.exists():
@@ -381,6 +382,7 @@ def run_action(data, base, batch=None):
         info=probe_media(path)
         if (info["width"],info["height"])!=ASPECTS[aspect]:
             raise RuntimeError("Muse output not native 720p")
+        if data.get("whole_episode") is True and abs(info["duration_seconds"]-s["durationSeconds"])>1:raise ValueError("DURATION_MISMATCH")
         from app.muse_studio_post import register
         registered=register(root,path.relative_to(root).as_posix(),aspect,("DIRECT_MUSE_VERIFIED" if direct else "CENTER_MUSE_VERIFIED"),result["sha256"],task,shot={"episode":data["episode"],"scene":data["scene"],"version":version})
         return {"state":"MEDIA_VERIFIED","task":task,"path":str(path),"sha256":result["sha256"],"post_source":registered["source"]}
@@ -554,7 +556,7 @@ window.museShotCards=(host,review=false)=>{
  function draw(){
   const grid=q('shotGrid'),approved=rows.filter(r=>phase(r)==='APPROVED').length;
   const sent=rows.filter(r=>['SUBMIT_ATTEMPTED','PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
-  q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
+  q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' video toàn tập · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
    q('shotSummary').textContent+=' · SONG SONG LUÔN BẬT · 1 VIDEO/TẬP';
    q('episodeOverview').innerHTML='<b>HÀNG ĐỢI TOÀN SERIES · '+allEpisodes.length+' TẬP</b><div class="studio-tools">'+allEpisodes.map(r=>{const qi=episodeQueues[String(r.episode)]?.items?.[r.scene];return '<button data-jump-ep="'+r.episode+'" '+(r.episode===boundEpisode?'class="primary"':'')+'>EP '+r.episode+' · '+r.duration+'s · '+esc(qi?.state||labels[phase(r)]||phase(r))+'</button>'}).join('')+'</div>';
@@ -573,18 +575,18 @@ window.museShotCards=(host,review=false)=>{
    if(el.dataset.signature===signature)continue;
    el.dataset.signature=signature;el.classList.toggle('master-selected',selected.has(r.scene)||(review&&current===r.scene));
    const check='<input type="checkbox" data-scene-check="'+key+'" '+(selected.has(r.scene)?'checked':'')+'>';
-   const head='<div class="headrow"><label class="master-check">'+check+'<span class="tag">S'+String(r.scene).padStart(2,'0')+' · '+r.duration+'s</span></label><span class="master-state '+(p==='APPROVED'?'approved':p==='FAILED'?'failed':'running')+'">'+esc(st)+'</span></div>';
+   const head='<div class="headrow"><label class="master-check">'+check+'<span class="tag">EP'+String(r.episode).padStart(4,'0')+' · '+r.duration+'s</span></label><span class="master-state '+(p==='APPROVED'?'approved':p==='FAILED'?'failed':'running')+'">'+esc(st)+'</span></div>';
    const name='<h3>'+esc(r.title)+'</h3>';
    if(review){const qaVi=v=>({HIGH:'Cao',MEDIUM:'Trung bình',LOW:'Thấp',CRITICAL:'Nghiêm trọng',PROMPT_TEXT_LEAK:'Lộ chữ kỹ thuật',STYLE_DRIFT:'Lệch phong cách',CHARACTER_DRIFT:'Lệch nhân vật',PROP_DRIFT:'Lệch đạo cụ',ENVIRONMENT_DRIFT:'Lệch bối cảnh',VISUAL_ARTIFACT:'Lỗi hình ảnh',ANATOMY_ERROR:'Lỗi giải phẫu',MOTION_ERROR:'Lỗi chuyển động',CONTINUITY_ERROR:'Lỗi liên tục',AUDIO_ISSUE:'Lỗi âm thanh',LIP_SYNC_ERROR:'Lỗi khớp khẩu hình',KEEP_AS_IS:'Giữ nguyên',TRIMMED_OUT:'Cắt bỏ',MANUAL_REVIEW:'Kiểm tra thủ công',RERENDER_SCENE:'Tạo lại cảnh'}[v]||v);const qa=(r.qa_alerts||[]).map(a=>'<div class="frame-qa-alert"><b>'+esc(qaVi(a.severity)+' · '+qaVi(a.issue_type))+'</b><small>'+esc(a.detail+' · '+qaVi(a.recommended_action))+'</small></div>').join('');el.innerHTML=head+name+qa+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
    const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
-   const reasonVi={PROVIDER_INTERNAL:'Lỗi xử lý phía Muse',TIMEOUT:'Hết thời gian phản hồi',CONNECTION:'Lỗi kết nối',HTTP_500:'Lỗi máy chủ',HTTP_502:'Lỗi gateway',HTTP_503:'Dịch vụ tạm không sẵn sàng',HTTP_504:'Gateway hết thời gian',HTTP_408:'Hết thời gian yêu cầu',CONTENT_POLICY:'Nội dung bị chặn',ASPECT_CONFLICT:'Mâu thuẫn tỷ lệ',QUOTA_OR_CREDIT:'Giới hạn lượt',RATE_LIMIT:'Giới hạn tốc độ',ACCOUNT_AUTH:'Lỗi xác thực',INVALID_INPUT:'Đầu vào không hợp lệ',PROVIDER_REASON_UNKNOWN:'Muse chưa cung cấp nguyên nhân',SUBMIT_RESPONSE_UNVERIFIED:'Chưa xác minh đã gửi'};const qi=queue.items?.[r.scene]||{};const why=v?.diagnostic_code||qi.last_failure;const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'')+(why?' · '+(reasonVi[why]||why):'')+(qi.retry_count?' · Thử lại '+qi.retry_count+'/2':'');
-   const prompts='<details class="shot-prompt"><summary>Prompt gốc cảnh '+r.scene+'</summary><textarea readonly rows="6" style="width:100%;resize:vertical;font-family:Consolas,monospace">'+esc(scriptPrompt(r.scene))+'</textarea><div class="studio-tools"><button data-copy-prompt="'+key+'">Sao chép</button>'+(v?.task?'<button data-sent-prompt="'+key+'">Prompt đã gửi</button>':'')+'</div><textarea readonly data-sent-text rows="8" style="width:100%;resize:vertical" hidden></textarea></details>';
+   const reasonVi={DURATION_MISMATCH:'Video không đạt thời lượng JSON',PROVIDER_INTERNAL:'Lỗi xử lý phía Muse',TIMEOUT:'Hết thời gian phản hồi',CONNECTION:'Lỗi kết nối',HTTP_500:'Lỗi máy chủ',HTTP_502:'Lỗi gateway',HTTP_503:'Dịch vụ tạm không sẵn sàng',HTTP_504:'Gateway hết thời gian',HTTP_408:'Hết thời gian yêu cầu',CONTENT_POLICY:'Nội dung bị chặn',ASPECT_CONFLICT:'Mâu thuẫn tỷ lệ',QUOTA_OR_CREDIT:'Giới hạn lượt',RATE_LIMIT:'Giới hạn tốc độ',ACCOUNT_AUTH:'Lỗi xác thực',INVALID_INPUT:'Đầu vào không hợp lệ',PROVIDER_REASON_UNKNOWN:'Muse chưa cung cấp nguyên nhân',SUBMIT_RESPONSE_UNVERIFIED:'Chưa xác minh đã gửi'};const qi=queue.items?.[r.scene]||{};const why=v?.diagnostic_code||qi.last_failure;const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'')+(why?' · '+(reasonVi[why]||why):'')+(qi.retry_count?' · Thử lại '+qi.retry_count+'/2':'');
+   const prompts='<details class="shot-prompt"><summary>Master Prompt tập '+r.episode+'</summary><textarea readonly rows="6" style="width:100%;resize:vertical;font-family:Consolas,monospace">'+esc(scriptPrompt(r.scene))+'</textarea><div class="studio-tools"><button data-copy-prompt="'+key+'">Sao chép</button>'+(v?.task?'<button data-sent-prompt="'+key+'">Prompt đã gửi</button>':'')+'</div><textarea readonly data-sent-text rows="8" style="width:100%;resize:vertical" hidden></textarea></details>';
    el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+prompts+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
   }
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
   if(review){
    const r=rows.find(r=>r.scene===current),v=r&&latest(r),src=v?.source,monitor=q('qcMonitor');
-   q('qcTitle').textContent=r?'S'+String(r.scene).padStart(2,'0')+' · '+r.title+' · '+status(r)+(r.qa_alerts?.length?' · Cảnh báo Gemini: '+r.qa_alerts.length+' cảnh báo':''):'Chưa có cảnh';
+   q('qcTitle').textContent=r?'EP'+String(r.episode).padStart(4,'0')+' · '+r.title+' · '+status(r)+(r.qa_alerts?.length?' · Cảnh báo Gemini: '+r.qa_alerts.length+' cảnh báo':''):'Chưa có cảnh';
    const sig=String(current)+':'+(src?.preview||'');
    if(monitor.dataset.signature!==sig){monitor.dataset.signature=sig;monitor.innerHTML=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="cinema-monitor empty">Chưa có video để duyệt</div>';const player=monitor.querySelector('video');if(player)player.onended=()=>{if(playingAll)move(1,true)}}
   }

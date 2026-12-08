@@ -28,7 +28,7 @@ def bindings(root):
             row=json.loads(post.inside(root,p.name,{".json"}).read_text(encoding="utf-8"))
             task=row.get("task")
             if not isinstance(task,str) or not TASK.fullmatch(task):continue
-            yield {"episode":int(m[1]),"scene":int(m[2]),"version":int(m[3] or 1),"task":task,"references":row["references"]}
+            yield {"episode":int(m[1]),"scene":int(m[2]),"version":int(m[3] or 1),"task":task,"references":row["references"],"whole_episode":row.get("whole_episode") is True}
         except (ValueError,KeyError,OSError,TypeError):continue
 
 def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_episode=False):
@@ -107,7 +107,7 @@ def observe(root,b):
             row["state"]="DOWNLOADING";save(root,index)
             result=direct.execute(center,root,manifest,task,"collect")
             if result.get("kind")!="video" or not result.get("decoded"):raise ValueError("Verified video required")
-            if type(manifest.get("duration")) is int and manifest["duration"]>10:
+            if type(manifest.get("duration")) is int and (b.get("whole_episode") or manifest["duration"]>10):
                 _,_,info=post.verify(root,result["relative_path"],manifest["size"],result["sha256"])
                 row["requested_seconds"]=manifest["duration"];row["actual_seconds"]=info["duration_seconds"]
                 if abs(info["duration_seconds"]-manifest["duration"])>1:

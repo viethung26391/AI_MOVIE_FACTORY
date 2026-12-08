@@ -168,7 +168,9 @@ def dispatch_capacity(pool,active):
 def queue_view(root,ep,whole_episode=False):
     q=read(root)["episodes"].get(str(ep),{})
     if whole_episode and not q.get("whole_episode"):q={}
-    return {"running":bool(q.get("running")),"strict":bool(q.get("strict")),"items":q.get("items",{}),"whole_episode":bool(q.get("whole_episode"))}
+    items=q.get("items",{})
+    if whole_episode:items={k:v for k,v in items.items() if k==str(q.get("unit"))}
+    return {"running":bool(q.get("running")),"strict":False if whole_episode else bool(q.get("strict")),"items":items,"whole_episode":bool(q.get("whole_episode"))}
 
 def pause_legacy(root):
     # Preserve all receipts and media; never resume obsolete 10s submissions on upgrade.
@@ -192,6 +194,7 @@ def queue_episodes(root,p,aspect,data,rows):
             for item in q["items"].values():
                 if item.get("state")=="QUEUED":item["state"]="SKIPPED_LEGACY"
             q.update(whole_episode=True,strict=False,running=False)
+        q["unit"]=r["scene"]
         v=r["versions"][-1] if r["versions"] else None
         phase=v["state"] if v else "NEW"
         old=q["items"].get(str(r["scene"]),{})
@@ -211,7 +214,8 @@ def queue_action(root,p,aspect,data,pilot,rows):
         raise ValueError("No whole episode queue")
     if action=="queue_pause":q["running"]=False
     elif action=="queue_resume":
-        if not any(x["state"] in ("QUEUED","SENT","DISPATCHING") for x in q["items"].values()):raise ValueError("No queued scene")
+        active_items=[v for k,v in q["items"].items() if not q.get("whole_episode") or k==str(q.get("unit"))]
+        if not any(x["state"] in ("QUEUED","SENT","DISPATCHING") for x in active_items):raise ValueError("No queued episode")
         q["running"]=True
     elif action=="queue_add":
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
@@ -268,7 +272,7 @@ def reconcile(root,pilot):
                 changed=True
             elif phase=="SUBMISSION_UNVERIFIED":
                 item["state"]="UNVERIFIED";changed=True
-        if not any(i["state"] in ("QUEUED","DISPATCHING","SENT") for i in q["items"].values()):
+        if not any(i["state"] in ("QUEUED","DISPATCHING","SENT") for k,i in q["items"].items() if not q.get("whole_episode") or k==str(q.get("unit"))):
             q["running"]=False;changed=True
     if changed:write(root,d)
 
