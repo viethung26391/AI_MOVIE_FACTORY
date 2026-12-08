@@ -81,7 +81,7 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_ep
             latest=versions[-1] if versions else None
             acceptance=full and planner.acceptance_exists(root,ep) and (not latest or (latest["state"] in ("PREPARED","SUBMISSION_UNVERIFIED") and latest["version"]==1))
             if acceptance:blocked=blocked or "Có biên nhận nghiệm thu: nhận lại video trước khi tạo mới"
-            can_create=not blocked and not missing and not readiness["wait"] and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
+            can_create=not project.get("postOnly") and not blocked and not missing and not readiness["wait"] and (not latest or latest["state"] in ("PREPARED","REJECTED","FAILED"))
             result.append({"episode":ep,"scene":sc,"whole_episode":full,"acceptance_available":bool(acceptance),"title":s["title"],"duration":s.get("durationSeconds",10),"required":required,"missing":missing,"blocked":blocked,"waiting":readiness["wait"],"versions":versions,"can_create":can_create,"next_version":(latest["version"]+1 if latest and latest["state"] in ("REJECTED","FAILED") else latest["version"] if latest else 1)})
     return {"state":"SHOT_REGISTRY","scenes":result}
 

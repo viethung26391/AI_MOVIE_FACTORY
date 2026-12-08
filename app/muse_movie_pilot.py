@@ -28,6 +28,9 @@ def prepare_spec(data):
     ep, sc = data["episode"], data["scene"]
     if type(ep) is not int or type(sc) is not int or ep<1 or sc<1:
         raise ValueError("Invalid episode or shot number")
+    if p.get("postOnly"):
+        if ep!=1 or sc!=1:raise ValueError("Invalid imported source")
+        return p,p["episodes"][0]["scenes"][0],aspect,[]
     if data.get("whole_episode") is True:
         from app import muse_episode_planner as planner
         s=planner.episode_unit(p,ep,aspect)
@@ -94,6 +97,9 @@ def preflight():
 
 def run_action(data, base, batch=None):
     action = data["action"]
+    if action=="post_import_projects":
+        from app import muse_post_import
+        return {"state":"POST_IMPORT_PROJECTS","projects":muse_post_import.list_projects(base,sys.modules[__name__])}
     if action in ("project_trash_list","project_restore"):
         from app import muse_project_lifecycle as lifecycle
         if action=="project_trash_list":return {"state":"PROJECT_TRASH","snapshots":lifecycle.snapshot_list(base)}
@@ -149,6 +155,14 @@ def run_action(data, base, batch=None):
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
     if action=="project_manage":return lifecycle.inspect(base,root,p,aspect)
+    if p.get("postOnly"):
+        from app import muse_post_import
+        muse_post_import.verified(root,p,aspect)
+        if action=="project_reset" and data.get("mode") not in ("post","delete"):raise ValueError("Local source is not generated; reset postproduction only")
+        if action not in ("shot_list","project_reset") and not action.startswith("post_"):raise ValueError("Local postproduction project: no Muse generation")
+        if action=="post_import":raise ValueError("Create a separate local import project")
+        if action!="project_reset" and data.get("episode")!=1:raise ValueError("Wrong local episode")
+        data={**data,"whole_episode":False}
     if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data,sys.modules[__name__])
     if lifecycle.deleted(root):raise ValueError("Dự án trong thùng rác. Khôi phục hoặc tạo lại toàn bộ từ Quản lý phim.")
     if action=="episode_acceptance_import":
@@ -213,12 +227,12 @@ def run_action(data, base, batch=None):
         elif action in ("master_status","master_collect") and result.get("job"):
             result["job"]=mq.overlay(root,{data.get("asset"):result["job"]})[data.get("asset")]
         return result
-    if action.startswith("post_") and data.get("whole_episode") is True:
+    if action.startswith("post_") and (data.get("whole_episode") is True or p.get("postOnly")):
         from app import muse_episode_planner as planner
         from app.muse_studio_post import state
         ep=data.get("episode")
         if type(ep) is not int:raise ValueError("Episode required")
-        unit=planner.episode_number(p,ep)
+        unit=1 if p.get("postOnly") else planner.episode_number(p,ep)
         registry=state(root)
         def scoped(src):
             shot=src.get("shot") or {}
@@ -667,6 +681,14 @@ healthBtn.onclick=checkConnection;checkConnection();
 const postDrafts=new WeakMap();
 window.museForgetProjectDrafts=(p,root,episodes)=>{postDrafts.delete(p);for(const ep of episodes||[]){try{const base="HUNGPV_TIMELINE_V25:"+root+":"+ep;for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k===base||k?.startsWith(base+":"))localStorage.removeItem(k)}}catch(_){}}};
 window.museProjectAdmin=async(action,extra={})=>{for(let attempt=0;attempt<8;attempt++){const res=await fetch("/pilot",{method:"POST",headers:{"Content-Type":"application/json","X-Local-Session":SESSION},body:JSON.stringify({action,project,aspect,...extra})});const x=await res.json();if(res.status===409&&x.error==="Pilot busy"&&attempt<7){await new Promise(r=>setTimeout(r,500+attempt*250));continue}if(!res.ok)throw Error(x.error||"Không xử lý được dự án");return x}};
+window.museImportLocalVideo=async(file)=>{
+ const response=await fetch('/post-import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Local-Session':SESSION,'X-Video-Name':encodeURIComponent(file.name)},body:file});
+ const x=await response.json();if(!response.ok)throw Error(x.error||'Import failed');return x;
+};
+window.museListLocalVideos=async()=>{
+ const response=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'post_import_projects'})});
+ const x=await response.json();if(!response.ok)throw Error(x.error);return x.projects;
+};
 window.musePostWorkspace=async(host,step)=>{
  const boundProject=project,boundAspect=aspect,boundEpisode=ep,episode=project.episodes[ep].episodeNumber;
  let map=postDrafts.get(project);if(!map){map=new Map();postDrafts.set(project,map)}
@@ -676,7 +698,7 @@ window.musePostWorkspace=async(host,step)=>{
  const alive=()=>host.isConnected&&project===boundProject&&aspect===boundAspect&&ep===boundEpisode;
  async function call(action,extra={}){
   if(!alive())throw Error('Dự án hoặc tập đã đổi');
-  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:true,...extra})});
+  const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action,project:boundProject,aspect:boundAspect,episode,whole_episode:!boundProject.postOnly,...extra})});
   const x=await res.json();if(!res.ok)throw Error(x.error);return x;
  }
  const q=id=>host.querySelector('#'+id);
@@ -942,6 +964,15 @@ window.musePostWorkspace=async(host,step)=>{
     if(alive()){q('postPreview').innerHTML=video(x.export);q('postResult').textContent='EP '+episode+' · '+x.export.duration.toFixed(3)+'s · '+x.export.path}
 
    });
+   if(boundProject.postOnly){
+    const pending=rows.find(v=>!v.approved&&!v.rejected);
+    if(pending){
+     const panel=document.createElement('section');panel.className='studio-panel';
+     panel.innerHTML='<h3>VIDEO NHẬP · DUYỆT NGUỒN</h3>'+video(pending)+'<p>Video gốc được lưu riêng. Bản làm việc 720p · '+pending.duration.toFixed(2)+'s</p>'+btn('localApprove','Duyệt video nguồn & xử lý','class="primary"');
+     host.prepend(panel);
+     q('localApprove').onclick=()=>act(async()=>{if(!confirm('Xác nhận đã xem và duyệt nội dung video nguồn?'))return;await call('post_approve',{id:pending.id,review:true});panel.remove();await sync();drawFrameWorkspace()});
+    }
+   }
    await sync();drawFrameWorkspace();
    async function tick(){if(!alive())return;if(!busy&&!host.contains(document.activeElement)){try{await sync()}catch(e){if(alive())q('postResult').textContent=e.message}}if(alive())setTimeout(tick,6000)}
    setTimeout(tick,6000);
@@ -1140,10 +1171,22 @@ if(DESKTOP_FLAG){
             elif r.get("state") in ("FRAME_PREVIEW_READY","DRAFT_RENDERED","UPSCALE_RENDERED","UPSCALE_REUSED","FINAL_APPROVED"):r["export"]["preview"]=ticket(r["export"])
 
         def do_POST(self):
-            if not self.valid_host() or self.path!="/pilot" or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):
+            if not self.valid_host() or self.path not in ("/pilot","/post-import") or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or not secrets.compare_digest(self.headers.get("X-Local-Session",""),session):
                 return self.reply(403,{"error":"Local session required"})
             try:
                 n=int(self.headers.get("Content-Length","0"))
+                if self.path=="/post-import":
+                    from app import muse_post_import
+                    from urllib.parse import unquote
+                    self.close_connection=True
+                    if self.headers.get("Content-Type")!="application/octet-stream" or not 0<n<=muse_post_import.MAX_BYTES:raise ValueError("Invalid video upload size or type")
+                    if closing.is_set() or not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy; try again"})
+                    try:
+                        if closing.is_set():return self.reply(503,{"error":"Studio closing"})
+                        self.connection.settimeout(120)
+                        result=muse_post_import.create(base,self.rfile,n,unquote(self.headers.get("X-Video-Name","")),sys.modules[__name__])
+                    finally:lock.release()
+                    return self.reply(200,result)
                 if not 0<n<=8*1024*1024:raise ValueError("Request size")
                 d=json.loads(self.rfile.read(n))
                 if closing.is_set():return self.reply(503,{"error":"Studio closing"})

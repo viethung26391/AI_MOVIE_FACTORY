@@ -364,7 +364,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  const selectShot=(i,j,p)=>{ep=i;sh=j;pane=p;go(7);};
  const preview=(file,type)=>file?'<div class="studio-preview">'+(type==='video'?'<video controls preload="metadata" src="'+esc(file.url)+'"></video>':'<img alt="Ảnh local" src="'+esc(file.url)+'">')+'</div>':'<div class="studio-preview">Chưa có '+(type==='video'?'video':'ảnh')+'</div>';
  window.museNavigate=n=>go(n);
- function go(n){if(adminBusy&&n!==16){toast('Đang quản lý dữ liệu dự án.');return}page=n;render();if(n===3&&window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));}
+ function go(n){if(adminBusy&&n!==16){toast('Đang quản lý dữ liệu dự án.');return}if(project.postOnly&&[3,4,5,6,7,8].includes(n)){toast('Dự án hậu kỳ độc lập, không cần tạo Muse.');n=9}page=n;render();if(n===3&&window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));}
 
  let adminBusy=false;
  const resetModes=[
@@ -409,6 +409,10 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
    if($('projectRepair'))$('projectRepair').onclick=()=>{if(confirm('Khôi phục checkpoint quản lý dở dang?'))run(async()=>{const r=await window.museProjectAdmin('project_repair',{confirm:true});purgeCache(r.root,(project.episodes||[]).map(e=>e.episodeNumber));toast('Đã khôi phục checkpoint.')})};
   }).catch(e=>{if(alive())status.textContent=e.message});
  }
+ function openLocalPost(x){
+  purgeCache('',[]);project=x.project;aspect=x.aspect;ep=sh=0;source='VIDEO LOCAL · HẬU KỲ';
+  library[project.seriesId]={project:structuredClone(project),aspect};saveLibrary();page=9;refresh();go(9);
+ }
  function render(){
   const t=stats();
   status.innerHTML='<b>'+esc(project.title)+'</b><span>'+t.episodes+' tập · '+t.shots+' shot · '+t.master+' Master khai báo</span><span>720p · '+esc(aspect)+'</span><span>'+esc(source)+'</span>';
@@ -418,7 +422,19 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
   if(page===16){renderProjectManagement();return}
   if([8,9,14,15].includes(page)){
    const labels={8:['04 · DUYỆT CẢNH','Xem liên tục, duyệt và tạo lại các cảnh. Dùng chung video nguồn 720p.'],9:['05 · GHÉP & CẮT PHIM','Timeline chỉ của tập đang chọn · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
-   view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>')+'<div id="postMount"></div>';
+   view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>'+(page===9?'<div class="studio-tools"><button id="importLocalVideo" class="primary">＋ IMPORT VIDEO · DỰ ÁN MỚI</button><select id="localPostProjects"><option value="">Mở dự án hậu kỳ đã lưu…</option></select><input id="localVideoFile" type="file" accept=".mp4,.mov,.mkv,.avi,.webm,.m4v" hidden></div><p id="localImportStatus" class="muted">Nhập video có sẵn, không cần JSON hay Master. Giữ file gốc, tạo bản làm việc 720p.</p>':''))+'<div id="postMount"></div>';
+   if(page===9&&window.museImportLocalVideo){
+    const input=$('localVideoFile'),statusBox=$('localImportStatus'),select=$('localPostProjects'),button=$('importLocalVideo');
+    button.onclick=()=>input.click();
+    input.onchange=async()=>{const file=input.files?.[0];if(!file)return;
+     if(!confirm('Tạo dự án hậu kỳ mới từ '+file.name+'? Dự án hiện tại không bị ghi đè.')){input.value='';return}
+     button.disabled=true;statusBox.textContent='Đang nhập và kiểm tra video local…';
+     try{const x=await window.museImportLocalVideo(file);if(statusBox.isConnected)openLocalPost(x);else toast('Đã lưu dự án hậu kỳ mới; mở lại trong mục 05.')}
+     catch(e){if(statusBox.isConnected)statusBox.textContent=e.message;else toast(e.message)}
+     finally{button.disabled=false;input.value=''}
+    };
+    window.museListLocalVideos().then(list=>{if(!select.isConnected)return;list.forEach((x,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=x.project.title+' · '+Number(x.duration).toFixed(1)+'s';select.append(o)});select.onchange=()=>{if(select.value!=='')openLocalPost(list[Number(select.value)])}}).catch(e=>{if(statusBox.isConnected)statusBox.textContent=e.message});
+   }
    $('studioEpisode').onchange=e=>{ep=Number(e.target.value);sh=0;render()};
    if(page===8&&window.museShotCards)window.museShotCards($('postMount'),true);
    else if(window.musePostWorkspace)window.musePostWorkspace($('postMount'),page);
@@ -483,7 +499,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  view.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.productionShot!==undefined){sh=Number(b.dataset.productionShot);render();return}if(b.dataset.action){actions[b.dataset.action]?.();return}
  if(b.id==='openProjectManager'){go(16);return}
  if(b.dataset.shotOpen){const [i,j,p]=b.dataset.shotOpen.split(':');selectShot(Number(i),Number(j),p);return}
- if(b.dataset.series!==undefined){const x=Object.values(library)[Number(b.dataset.series)];if(x)apply({...x.project,museProfile:{aspectRatio:x.aspect}},'JSON đã lưu');return}
+ if(b.dataset.series!==undefined){const x=Object.values(library)[Number(b.dataset.series)];if(x?.project?.postOnly)openLocalPost(x);else if(x)apply({...x.project,museProfile:{aspectRatio:x.aspect}},'JSON đã lưu');return}
  if(b.dataset.masterAction!==undefined){const [i,action]=b.dataset.masterAction.split(':');const a=project.masterAssets[Number(i)];if(a&&window.museMasterAction&&masterEligible(a,action)){window.museMasterAction(a,action,{task:liveMasterJobs[a.name]?.task,sha256:liveMasters[a.name]?.sha256})}return}
  if(b.dataset.masterLive!==undefined){const a=project.masterAssets[Number(b.dataset.masterLive)];if(window.museMasterLive)window.museMasterLive(a);else toast('Mở tool qua launcher Python để kết nối Muse.');return}
  if(b.dataset.master!==undefined){const a=project.masterAssets[Number(b.dataset.master)],old=project,k=assetKey(a);pickImage(f=>{if(old!==project){URL.revokeObjectURL(f.url);return}if(masterFiles[k])URL.revokeObjectURL(masterFiles[k].url);masterFiles[k]=f;note('Nạp ảnh Master local: '+a.name);render()});return}
@@ -520,7 +536,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.3 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.9.4 · LONG VIDEO PRO';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
