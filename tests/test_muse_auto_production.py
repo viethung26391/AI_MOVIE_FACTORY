@@ -64,7 +64,7 @@ class AutoProductionTests(unittest.TestCase):
                 {"episode":1,"scene":2,"versions":[],"next_version":1,"can_create":True}]
     def test_queue_skip_approved_and_wait(self):
         rows=self.rows()
-        data={"episode":1,"action":"queue_add","scenes":[1,2],"approve":True}
+        data={"episode":1,"action":"queue_add","scenes":[1,2],"approve":True,"strict":True}
         auto.queue_action(self.root,self.p,self.aspect,data,pilot,rows)
         self.assertEqual(set(auto.queue_view(self.root,1)["items"]),{"2"})
         fake=Mock();fake.digest.side_effect=pilot.digest
@@ -76,6 +76,24 @@ class AutoProductionTests(unittest.TestCase):
             self.assertEqual(fake.run_action.call_count,1)
             auto.dispatch(self.root,self.base,fake,1)
             self.assertEqual(fake.run_action.call_count,1)
+    def test_independent_graph_ignores_scheduling_hints_without_mutating_json(self):
+        before=json.dumps(self.p,sort_keys=True)
+        with patch.object(auto,"latest_sources",return_value={}):
+            self.assertEqual(auto.readiness(self.root,self.p,1,2,connect=False),{"error":None,"wait":[],"lineage":[],"frames":[]})
+        with patch.object(auto,"latest_sources",side_effect=AssertionError("No previous frame required")):
+            self.assertEqual(auto.references(self.root,self.p,self.aspect,1,2,connect=False),({},[]))
+        self.assertEqual(json.dumps(self.p,sort_keys=True),before)
+    def test_unchecked_queue_dispatches_both_without_previous_scene(self):
+        rows=[{"episode":1,"scene":n,"versions":[],"next_version":1,"can_create":True} for n in (1,2)]
+        auto.queue_action(self.root,self.p,self.aspect,{"episode":1,"action":"queue_add","scenes":[1,2],"approve":True,"strict":False},pilot,rows)
+        fake=Mock();fake.digest.side_effect=pilot.digest
+        batch=Mock()
+        with patch.object(cards,"snapshot",return_value={"scenes":rows}),patch.object(auto,"latest_sources",return_value={}):
+            self.assertTrue(auto.dispatch(self.root,self.base,fake,1,batch=batch))
+            self.assertTrue(auto.dispatch(self.root,self.base,fake,1,batch=batch))
+            self.assertFalse(auto.dispatch(self.root,self.base,fake,1,batch=batch))
+        self.assertEqual([call.args[0]["scene"] for call in fake.run_action.call_args_list],[1,2])
+        self.assertTrue(all(call.args[0]["strict"] is False for call in fake.run_action.call_args_list))
     def test_ambiguous_dispatch_not_retried(self):
         rows=self.rows()
         auto.queue_action(self.root,self.p,self.aspect,{"episode":1,"action":"queue_add","scenes":[2],"approve":True},pilot,rows)

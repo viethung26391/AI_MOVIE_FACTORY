@@ -163,7 +163,7 @@ def run_action(data, base, batch=None):
     if action=="shot_list":
         from app import muse_shot_cards
         from app import muse_auto_production as auto
-        r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])
+        r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode",1),connect=data.get("strict"))
         r["queue"]=auto.queue_view(root,data.get("episode",1))
         from app import muse_frame_editor as frame
         qa=frame.load_qa(root)
@@ -173,12 +173,12 @@ def run_action(data, base, batch=None):
         return r
     if action in ("queue_add","queue_pause","queue_resume"):
         from app import muse_auto_production as auto, muse_shot_cards
-        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") if action=="queue_add" else None)["scenes"]
         return auto.queue_action(root,p,aspect,data,sys.modules[__name__],rows)
     if action=="shot_create":
         from app import muse_shot_cards, muse_master_live
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
-        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__])["scenes"]
+        rows=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode"),connect=data.get("strict") is True)["scenes"]
         selected=[r for r in rows if r["episode"]==data.get("episode") and r["scene"]==data.get("scene")]
         if len(selected)!=1 or not selected[0]["can_create"]:raise ValueError("Scene blocked, missing approved Master, or already submitted")
         row=selected[0]
@@ -272,7 +272,7 @@ def run_action(data, base, batch=None):
         raise ValueError("Bind all required Master images before execution")
     from app import muse_auto_production as auto
     if action in ("prepare","submit"):
-        extra,proof=auto.references(root,p,aspect,data["episode"],data["scene"],data.get("strict") is True)
+        extra,proof=auto.references(root,p,aspect,data["episode"],data["scene"],data.get("strict") is True,connect=data.get("strict") is True)
         if set(extra)&set(bindings):raise ValueError("Continuity reference collision")
         bindings={**bindings,**extra}
         names=[*names,*extra]
@@ -484,9 +484,9 @@ window.museShotCards=(host,review=false)=>{
  const approveable=r=>phase(r)==='REVIEW_REQUIRED'&&!!latest(r)?.source?.preview;
  const redoable=r=>['REVIEW_REQUIRED','APPROVED','STALE','REJECTED','FAILED'].includes(phase(r))&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
  const btn=(id,label,style='')=>'<button id="'+id+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
- host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại cảnh lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Chờ duyệt cảnh trước</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
+ host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại cảnh lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Nối cảnh (chờ duyệt cảnh trước)</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
  if(!review){
-  q('strictQC').onchange=e=>strict=e.target.checked;
+  q('strictQC').onchange=e=>{strict=e.target.checked;refresh()};
   const panel=document.createElement('section');panel.className='studio-panel';panel.id='episodePromptPanel';
   panel.innerHTML='<div class="studio-tools"><b>PROMPT TẬP '+boundEpisode+' · '+esc(scriptEpisode?.title||'')+'</b>'+btn('copyEpisodePrompts','Sao chép tất cả')+btn('downloadEpisodePrompts','Lưu TXT')+'</div><details><summary>Xem toàn bộ '+scriptScenes.length+' prompt gốc của tập</summary><textarea readonly id="episodePromptText" rows="12" style="width:100%;resize:vertical;font-family:Consolas,monospace"></textarea></details>';
   host.insertBefore(panel,q('shotGrid'));q('episodePromptText').value=allPrompts();
@@ -524,6 +524,7 @@ window.museShotCards=(host,review=false)=>{
   const sent=rows.filter(r=>['SUBMIT_ATTEMPTED','PROCESSING','DOWNLOADING','RECOVERY_REQUIRED','STATUS_UNKNOWN'].includes(phase(r))).length;
   q('shotSummary').textContent='EP '+boundEpisode+' · '+rows.length+' cảnh · '+approved+' đã duyệt · '+sent+' đang xử lý'+(!review?' · '+(queue.running?'Hàng đợi đang hoạt động':'Hàng đợi dừng'):'');
   if(!review){
+   q('shotSummary').textContent+=' · '+((queue.running?queue.strict:strict)?'Nối cảnh':'Song song độc lập');
    const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
    const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
    q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
@@ -557,7 +558,7 @@ window.museShotCards=(host,review=false)=>{
  }
  async function refresh(){
   if(!alive()||busy)return;
-  busy=true;try{const x=await call('shot_list');if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);queue=x.queue||{items:{}};if(!review&&q('strictQC')&&!q('strictQC').matches(':focus'))q('strictQC').checked=strict=queue.running?queue.strict:strict;draw()}
+  busy=true;try{const x=await call('shot_list',review?{}:{strict});if(!alive())return;rows=x.scenes.filter(s=>s.episode===boundEpisode);queue=x.queue||{items:{}};if(!review&&q('strictQC')){q('strictQC').disabled=!!queue.running;if(queue.running&&strict!==!!queue.strict){strict=!!queue.strict;q('strictQC').checked=strict;rows=(await call('shot_list',{strict})).scenes.filter(s=>s.episode===boundEpisode)}}draw()}
   catch(e){if(alive())q('shotMessage').textContent=e.message}
   finally{busy=false;if(alive())toolbar()}
  }

@@ -31,10 +31,12 @@ def bindings(root):
             yield {"episode":int(m[1]),"scene":int(m[2]),"version":int(m[3] or 1),"task":task,"references":row["references"]}
         except (ValueError,KeyError,OSError,TypeError):continue
 
-def snapshot(root,project,aspect,pilot):
+def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None):
     from . import muse_auto_production as auto
     progress=read(root)
-    graph=auto.graph(project);latest_sources=auto.latest_sources(root)
+    modes=auto.read(root)["episodes"]
+    graphs={False:auto.graph(project,connect=False)}
+    latest_sources=auto.latest_sources(root)
     by_scene={}
     for b in bindings(root):
         key=(b["episode"],b["scene"])
@@ -52,7 +54,9 @@ def snapshot(root,project,aspect,pilot):
                 missing=[n for n in required if n not in approved]
             except (ValueError,KeyError,OSError) as exc:
                 blocked=str(exc)[:180]
-            readiness=auto.readiness(root,project,ep,sc,g=graph,sources=latest_sources)
+            linked=(connect is True) if ep==mode_episode and connect is not None else modes.get(str(ep),{}).get("strict") is True
+            if linked not in graphs:graphs[linked]=auto.graph(project,connect=linked)
+            readiness=auto.readiness(root,project,ep,sc,linked,g=graphs[linked],sources=latest_sources)
             blocked=blocked or readiness["error"]
             if len(required)+len(readiness["frames"])>10:blocked="More than 10 image references"
             versions=[]

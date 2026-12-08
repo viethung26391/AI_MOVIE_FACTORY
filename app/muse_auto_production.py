@@ -31,7 +31,11 @@ def frame_ref(p,ep,ref):
     m=re.fullmatch(r"(.+?)[._:\-](LAST_FRAME|END_FRAME|FIRST_FRAME|START_FRAME|END|START|LAST|FIRST)",ref.strip(),re.I)
     if not m:raise ValueError("Unresolved frame reference: "+ref[:100])
     return resolve(p,ep,m[1]),("last" if m[2].upper() in ("LAST_FRAME","END_FRAME","END","LAST") else "first")
-def graph(p):
+def graph(p, *, connect=True):
+    # Independent production uses the JSON creative prompt, not its scheduling hints.
+    # Never mutate the project: its digest and existing receipts remain authoritative.
+    if not connect:
+        return {k:{"deps":[],"frames":[],"error":None} for k in scene_map(p)}
     result={}
     for k,s in scene_map(p).items():
         try:
@@ -102,8 +106,8 @@ def current(root,row,sources,seen=None):
         src=sources.get((d["episode"],d["scene"]))
         if not src or src["id"]!=d["id"] or src.get("task")!=d["task"] or not current(root,src,sources,seen):return False
     return True
-def readiness(root,p,ep,sc,strict=False,*,g=None,sources=None):
-    g=graph(p) if g is None else g
+def readiness(root,p,ep,sc,strict=False,*,g=None,sources=None,connect=True):
+    g=graph(p,connect=connect) if g is None else g
     spec=g[(ep,sc)]
     if spec["error"]:return {"error":spec["error"],"wait":[],"lineage":[],"frames":[]}
     sources=latest_sources(root) if sources is None else sources
@@ -135,9 +139,10 @@ def frame(root,aspect,src,which):
         with evidence.open("x",encoding="utf-8") as f:json.dump({"source":h,"sha256":digest},f);f.flush();os.fsync(f.fileno())
         return name
     finally:temp.unlink(missing_ok=True)
-def references(root,p,aspect,ep,sc,strict=False):
+def references(root,p,aspect,ep,sc,strict=False,*,connect=True):
+    if not connect:return {},[]
     sources=latest_sources(root)
-    r=readiness(root,p,ep,sc,strict,sources=sources)
+    r=readiness(root,p,ep,sc,strict,sources=sources,connect=connect)
     if r["error"] or r["wait"]:raise ValueError(r["error"] or "Waiting for "+", ".join(r["wait"]))
     for proof in r["lineage"]:
         src=sources[(proof["episode"],proof["scene"])]
@@ -254,7 +259,7 @@ def dispatch(root,base,pilot,capacity,batch=None):
             if r["next_version"]!=item["version"] or (v and v["state"] not in ("PREPARED","FAILED","REJECTED")):
                 item["state"]="SKIPPED";write(root,d);continue
             if not r["can_create"]:continue
-            if readiness(root,p,int(ep),int(sc),q.get("strict",False))["wait"]:continue
+            if readiness(root,p,int(ep),int(sc),q.get("strict",False),connect=q.get("strict") is True)["wait"]:continue
             item["state"]="DISPATCHING";write(root,d)
             try:
                 data={"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)}
