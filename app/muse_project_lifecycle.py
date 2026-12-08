@@ -46,6 +46,17 @@ def pending(base,project):
     return (home(base,project)/"PENDING.json").exists()
 def deleted(root):
     return safe(root/DELETED).exists()
+def archived_attempt(root,task):
+    if not PROJECT.fullmatch(root.name):return False
+    if not re.fullmatch(r"(?:master|shot)-[0-9a-f]{40}",task):raise ValueError("Mã nhiệm vụ không hợp lệ")
+    h=home(root.parent,root.name)
+    if not h.exists():return False
+    for d in h.iterdir():
+        if not SNAP.fullmatch(d.name):continue
+        workspace=safe(safe(d)/"WORKSPACE")
+        for suffix in (".submit.json",".direct.receipt.json"):
+            if safe(workspace/(task+suffix)).exists():return True
+    return False
 def tree_safe(root):
     safe(root)
     if not root.is_dir():raise ValueError("Không tìm thấy thư mục dự án")
@@ -140,7 +151,8 @@ def prune(stage,p,mode,ep):
     d=post.state(stage)
     removed={k:v for k,v in d["sources"].items() if clear_video and (mode=="video" or (v.get("shot") or {}).get("episode") in selected)}
     keep_sources={k:v for k,v in d["sources"].items() if k not in removed}
-    exports=[v for v in d["exports"] if mode=="video" or v.get("episode") in selected or bool(set(v.get("sources",[]))&set(removed))]
+    selected_sources={k for k,v in d["sources"].items() if (v.get("shot") or {}).get("episode") in selected}
+    exports=[v for v in d["exports"] if mode=="video" or v.get("episode") in selected or bool(set(v.get("sources",[]))&set(removed)) or (v.get("episode") is None and bool(v.get("sources")) and set(v["sources"])<=selected_sources)]
     keep_exports=[v for v in d["exports"] if v not in exports]
     retained_paths={v["path"] for v in [*keep_sources.values(),*keep_exports]}
     for v in [*removed.values(),*exports]:
@@ -221,7 +233,7 @@ def swap(h,pack,stage,root,meta):
         if root.exists() and not (pack/"WORKSPACE").exists():(h/"PENDING.json").unlink(missing_ok=True)
         raise
     (h/"PENDING.json").unlink()
-def reset(base,root,p,aspect,data):
+def reset(base,root,p,aspect,data,pilot):
     mode=data.get("mode");ep=data.get("episode")
     if mode not in MODES or data.get("confirm") is not True:raise ValueError("Xác nhận phạm vi làm lại")
     if mode in ("post","episode") and ep not in episodes(p):raise ValueError("Chọn đúng tập phim")
@@ -229,7 +241,7 @@ def reset(base,root,p,aspect,data):
     if deleted(root) and mode!="all":raise ValueError("Dự án trong thùng rác. Khôi phục hoặc làm lại toàn bộ.")
     tree_safe(root)
     pause(root)
-    master.recover_legacy(root,root.name,p.get("masterAssets",[]),__import__("app.muse_movie_pilot",fromlist=["digest"]))
+    master.recover_legacy(root,root.name,p.get("masterAssets",[]),pilot)
     busy=blockers(root)
     if busy:raise ValueError("Đã tạm dừng hàng đợi. Chờ xác minh nhiệm vụ: "+"; ".join(busy[:4]))
     sid=uuid.uuid4().hex
