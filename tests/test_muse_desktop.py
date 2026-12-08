@@ -1,11 +1,59 @@
-import os, unittest
+import os, json, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from app import muse_direct_connection as direct, muse_desktop_credentials as credentials
-from app.providers import MuseClient, ProviderError
+from app.providers import MuseClient, ProviderError, single_video_prompt
 
 class DesktopTests(unittest.TestCase):
+    def test_single_video_contract_for_long_requests(self):
+        c=MuseClient("fixture",base_url=direct.VM_BASE,allow_vm=True)
+        self.addCleanup(c.session.close)
+        original="Scene 1: run. Scene 2: speak."
+        with patch.object(c,"_request",return_value={}) as req,patch("app.providers._normalize_job",return_value={"jobid":"job-1"}):
+            for seconds in (5,10,11,15,30,45,60):
+                c.video(original,duration=seconds,size="9:16")
+                payload=req.call_args.kwargs["json"]
+                sent=payload["prompt"]
+                self.assertEqual(payload["duration"],seconds)
+                if seconds<=10:
+                    self.assertEqual(sent,original)
+                else:
+                    self.assertTrue(sent.startswith(original))
+                    self.assertIn(f"EXACTLY ONE complete final video with a total duration of {seconds} seconds",sent)
+                    self.assertIn("Do not split",sent)
+                    self.assertEqual(single_video_prompt(sent,seconds),sent)
+            self.assertEqual(req.call_count,7)
+
+    def test_long_receipt_preserves_sent_prompt_and_old_status(self):
+        with TemporaryDirectory() as td:
+            root=Path(td);task="shot-"+"a"*40
+            original="One episode, six scenes"
+            manifest=direct.make_manifest("movie","project",root,task,"video",original,duration=60,size="9:16")
+            client=Mock();client.base=direct.VM_BASE
+            client.video.return_value={"jobid":"job-1","status":"started"}
+            client.job.return_value={"jobid":"job-1","status":"completed","result":{"assets":[{},{}]}}
+            center=direct.Direct(client)
+            direct.execute(center,root,manifest,task,"submit",allow_generation=True)
+            sent=client.video.call_args.args[0]
+            self.assertEqual(sent,single_video_prompt(original,60))
+            self.assertEqual(manifest["prompt"],original)
+            receipt=json.loads((root/(task+".direct.receipt.json")).read_text(encoding="utf-8"))
+            self.assertEqual(receipt["manifest"]["prompt"],sent)
+            self.assertEqual(direct.execute(center,root,manifest,task,"status")["state"],"completed")
+            with self.assertRaisesRegex(ValueError,"Expected one media result"):
+                direct.execute(center,root,manifest,task,"collect")
+            client.download.assert_not_called()
+            client.video.assert_called_once()
+            # Historical receipt predating the contract remains readable, without mutation.
+            receipt["manifest"]=manifest
+            path=root/(task+".direct.receipt.json")
+            path.write_text(json.dumps(receipt),encoding="utf-8")
+            before=path.read_bytes()
+            self.assertEqual(direct.execute(center,root,manifest,task,"status")["state"],"completed")
+            self.assertEqual(path.read_bytes(),before)
+            client.video.assert_called_once()
+
     def test_vm_opt_in_and_port(self):
         with self.assertRaises(ProviderError):MuseClient("fixture",base_url=direct.VM_BASE)
         c=MuseClient("fixture",base_url=direct.VM_BASE,allow_vm=True)

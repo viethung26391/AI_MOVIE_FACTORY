@@ -174,8 +174,13 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     if task!=manifest["task"]:raise ValueError("Task mismatch")
     path=root/(task+".direct.receipt.json")
     kind=manifest["operation"];client=center.client
+    from .providers import single_video_prompt
+    def outgoing(spec):
+        if spec["operation"]!="video":return spec
+        return {**spec,"prompt":single_video_prompt(spec["prompt"],spec.get("duration"))}
     if action=="submit":
         if allow_generation is not True:raise ValueError("Explicit submit required")
+        manifest=outgoing(manifest)
         if path.exists():raise ValueError("Task already has a provider receipt")
         refs=[]
         for ref in manifest["refs"]:
@@ -198,7 +203,9 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     if action not in ("status","collect"):raise ValueError("Unknown action")
     if not path.exists():raise ValueError("No direct provider receipt. Do not resend an ambiguous submission.")
     receipt=json.loads(inside(root,path.name,{".json"}).read_text(encoding="utf-8"))
-    if receipt["manifest"]!=manifest or receipt["base"]!=client.base or receipt["kind"]!=kind:raise ValueError("Original task binding changed")
+    # Accept the exact historical manifest or the deterministic contract added at submit.
+    # Never rewrite a prior receipt or send again during status/collect.
+    if (receipt["manifest"]!=manifest and receipt["manifest"]!=outgoing(manifest)) or receipt["base"]!=client.base or receipt["kind"]!=kind:raise ValueError("Original task binding changed")
     try:r=client.job(receipt["job"],kind)
     except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"STATUS_UNAVAILABLE")) from None
     if r.get("jobid")!=receipt["job"]:raise DiagnosticError("PROVIDER_JOB_MISMATCH")

@@ -24,6 +24,21 @@ class ReferenceErrorBeforeSend(ProviderError):
     """Local image preflight failed; no HTTP submission was attempted."""
     pass
 
+def single_video_prompt(prompt, duration):
+    """Append the output contract to new long video requests only."""
+    if type(duration) is not int or duration <= 10:
+        return prompt
+    contract = (
+        "\n\nFINAL DELIVERY CONTRACT — SINGLE VIDEO ONLY\n"
+        f"Generate and return EXACTLY ONE complete final video with a total duration of {duration} seconds. "
+        f"All scenes, shots, dialogue, action, transitions and cinematic cuts must occur inside that single {duration}-second video. "
+        "Scene descriptions and timecodes are internal editing instructions, not separate generation tasks or deliverables. "
+        "Do not split the episode into separate clips or shorter videos. "
+        "Do not return multiple video files, alternative versions, previews, or standalone scene outputs. "
+        "Return only the one complete final video file with the requested aspect ratio and all original creative instructions preserved."
+    )
+    return prompt if prompt.endswith(contract) else prompt + contract
+
 def _json(response):
     try:
         data = response.json()
@@ -268,7 +283,7 @@ class MuseClient:
             raise ProviderError('Fork Muse2API hỗ trợ tối đa 10 reference/tác vụ')
         if type(duration) is not int or not 1 <= duration <= 60:
             raise ProviderError('Muse2API: yêu cầu thời lượng nguyên từ 1 đến 60 giây; cần QC thời lượng đầu ra')
-        data = {'prompt': prompt, 'duration': int(duration), 'size': size}
+        data = {'prompt': single_video_prompt(prompt, duration), 'duration': int(duration), 'size': size}
         if refs:
             if not allow_unverified_references:
                 raise ProviderError('Hãy xác nhận chạy thử video có reference. Fork đã tài liệu hóa trường images nhưng chưa nghiệm thu trên tài khoản này.')
