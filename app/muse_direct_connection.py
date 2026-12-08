@@ -125,18 +125,23 @@ def pool_snapshot():
     try:
         raw=_config.pool_health()
         if not isinstance(raw,dict) or not isinstance(raw.get("accounts"),list):raise ValueError("Pool schema invalid")
-        accounts=[]
+        from .muse_pool_diagnostics import flag, cooldown
+        accounts=[];seen=set()
         for a in raw["accounts"]:
             if not isinstance(a,dict):continue
             aid=observed_id(a.get("account_id"))
             if not aid:continue
+            if aid in seen:return {"state":"UNAVAILABLE","reason":"DUPLICATE_ACCOUNT_ID","accounts":[],"observed_at":stamp}
+            seen.add(aid)
             status=observed_id(a.get("state")) or "UNKNOWN"
-            busy=a.get("busy")
-            if type(busy) is not bool:busy=None
-            cooldown=a.get("cooldown_remaining_sec")
-            if type(cooldown) not in (int,float) or not 0<=cooldown<=864000:cooldown=None
-            accounts.append({"account_id":aid,"state":status,"busy":busy,"cooldown_remaining_sec":cooldown,
-                             "job_id":observed_id(a.get("current_job_id")) or observed_id(a.get("job_id"))})
+            busy=flag(a.get("busy"))
+            cd=cooldown(a.get("cooldown_remaining_sec"))
+            current=a.get("current_job_id");legacy=a.get("job_id")
+            jid=observed_id(current) or observed_id(legacy)
+            invalid=any(v is not None and v!="" and observed_id(v) is None for v in (current,legacy))
+            eligibility=flag(a.get("eligible"))
+            accounts.append({"account_id":aid,"state":status,"busy":busy,"cooldown_remaining_sec":cd,
+                             "job_id":jid,"job_field_invalid":invalid,"eligible":eligibility})
         return {"state":"OBSERVED","accounts":accounts,"observed_at":stamp}
     except Exception as exc:return {"state":"UNAVAILABLE","reason":error_code(exc),"accounts":[],"observed_at":stamp}
 
