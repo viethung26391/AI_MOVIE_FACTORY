@@ -22,6 +22,20 @@ class MasterLiveTests(unittest.TestCase):
         self.sdk.start();self.addCleanup(self.sdk.stop)
     def call(self,action,**extra):
         return m.process({**self.data,"action":action,**extra},self.root,self.project,pilot)
+    def test_master_uses_project_aspect_without_rewriting_prompt(self):
+        self.call("master_submit",aspect="9:16")
+        self.assertEqual(self.manifest.call_args.kwargs["size"],"9:16")
+        self.assertEqual(self.manifest.call_args.args[5],"test image")
+    def test_direct_image_submit_uses_manifest_aspect(self):
+        task="master-"+"a"*40
+        client=Mock()
+        client.base="http://127.0.0.1:19610"
+        client.image.return_value={"jobid":"job-vertical","status":"started"}
+        manifest=d.make_manifest("movie",self.project,self.root,task,"image","Original prompt",[],size="9:16")
+        d.execute(d.Direct(client),self.root,manifest,task,"submit",allow_generation=True)
+        client.image.assert_called_once_with("Original prompt",references=[],size="9:16",idempotency_key=task)
+        receipt=json.loads((self.root/(task+".direct.receipt.json")).read_text())
+        self.assertEqual(receipt["manifest"]["size"],"9:16")
     def test_submit_once(self):
         a=self.call("master_submit")
         self.assertEqual(a["job"]["version"],1)
