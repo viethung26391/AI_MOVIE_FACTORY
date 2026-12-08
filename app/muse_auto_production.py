@@ -169,7 +169,7 @@ def queue_action(root,p,aspect,data,pilot,rows):
     q=episodes.setdefault(str(ep),{"running":False,"strict":False,"items":{}})
     if action=="queue_pause":q["running"]=False
     elif action=="queue_resume":
-        if not any(x["state"]=="QUEUED" for x in q["items"].values()):raise ValueError("No queued scene")
+        if not any(x["state"] in ("QUEUED","SENT","DISPATCHING") for x in q["items"].values()):raise ValueError("No queued scene")
         q["running"]=True
     elif action=="queue_add":
         if data.get("approve") is not True:raise ValueError("Explicit generation approval required")
@@ -191,14 +191,55 @@ def queue_action(root,p,aspect,data,pilot,rows):
     else:raise ValueError("Unknown queue action")
     write(root,d)
     return {"state":"QUEUE_UPDATED","queue":queue_view(root,ep)}
-def dispatch(root,base,pilot,capacity):
-    """One acknowledged submission per tick; never retry an ambiguous dispatch."""
+# Automatic retry applies only to explicit terminal failures with transient evidence.
+# Never retry a policy, authentication, quota, aspect or ambiguous submission.
+RETRY_LIMIT=2
+RETRY_CODES={"PROVIDER_INTERNAL","TIMEOUT","CONNECTION","HTTP_408","HTTP_500","HTTP_502","HTTP_503","HTTP_504"}
+def retryable(v):
+    return bool(v and v.get("state")=="FAILED" and v.get("diagnostic_code") in RETRY_CODES)
+
+def reconcile(root,pilot):
+    import time
     from . import muse_shot_cards as cards
-    if capacity<1:return
     d=read(root);p=d.get("project");aspect=d.get("aspect")
     if not p or aspect not in post.ASPECTS:return
+    if root.name!="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]:return
+    if not any(q.get("running") and any(i.get("state") in ("SENT","DISPATCHING") for i in q["items"].values()) for q in d["episodes"].values()):return
+    rows={(r["episode"],r["scene"]):r for r in cards.snapshot(root,p,aspect,pilot)["scenes"]}
+    changed=False
+    for ep,q in d["episodes"].items():
+        if not q.get("running"):continue
+        for sc,item in q["items"].items():
+            if item["state"] not in ("SENT","DISPATCHING"):continue
+            r=rows.get((int(ep),int(sc)))
+            v=r["versions"][-1] if r and r["versions"] else None
+            if not v or v["version"]!=item["version"]:continue
+            phase=v["state"]
+            if phase in ("APPROVED","REVIEW_REQUIRED","MEDIA_VERIFIED","REJECTED","STALE"):
+                item["state"]="DONE";changed=True
+            elif phase=="FAILED":
+                n=item.get("retry_count",0)
+                if retryable(v) and n<RETRY_LIMIT and r["can_create"]:
+                    # Old failed receipt and task remain intact; new version is unique.
+                    item.update(version=r["next_version"],state="QUEUED",retry_count=n+1,retry_at=time.time()+15,last_failure=v.get("diagnostic_code"))
+                else:item.update(state="FAILED",last_failure=v.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN")
+                changed=True
+            elif phase=="SUBMISSION_UNVERIFIED":
+                item["state"]="UNVERIFIED";changed=True
+        if not any(i["state"] in ("QUEUED","DISPATCHING","SENT") for i in q["items"].values()):
+            q["running"]=False;changed=True
+    if changed:write(root,d)
+
+def dispatch(root,base,pilot,capacity,batch=None):
+    """Reserve one eligible scene; batch caller fills all observed slots."""
+    import time
+    from . import muse_shot_cards as cards
+    if capacity<1:return False
+    d=read(root);p=d.get("project");aspect=d.get("aspect")
+    if not p or aspect not in post.ASPECTS:return False
     expected="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]
-    if root.name!=expected:return
+    if root.name!=expected:return False
+    if not any(q.get("running") and any(i["state"] in ("QUEUED","DISPATCHING") for i in q["items"].values()) for q in d["episodes"].values()):return False
     rows=cards.snapshot(root,p,aspect,pilot)["scenes"]
     for ep,q in d["episodes"].items():
         if not q.get("running"):continue
@@ -209,19 +250,18 @@ def dispatch(root,base,pilot,capacity):
             if item["state"]=="DISPATCHING":
                 item["state"]="SENT" if v and v["version"]==item["version"] and v["state"] not in ("PREPARED","SUBMISSION_UNVERIFIED") else "UNVERIFIED"
                 write(root,d);continue
-            if item["state"]!="QUEUED":continue
+            if item["state"]!="QUEUED" or item.get("retry_at",0)>time.time():continue
             if r["next_version"]!=item["version"] or (v and v["state"] not in ("PREPARED","FAILED","REJECTED")):
                 item["state"]="SKIPPED";write(root,d);continue
             if not r["can_create"]:continue
             if readiness(root,p,int(ep),int(sc),q.get("strict",False))["wait"]:continue
             item["state"]="DISPATCHING";write(root,d)
             try:
-                result=pilot.run_action({"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)},base)
+                data={"action":"shot_create","project":p,"aspect":aspect,"episode":int(ep),"scene":int(sc),"approve":True,"strict":q.get("strict",False)}
+                result=pilot.run_action(data,base,batch=batch) if batch is not None else pilot.run_action(data,base)
                 item["state"]="SENT"
                 if isinstance(result,dict) and isinstance(result.get("job"),str):item["job"]=result["job"]
             except Exception as exc:
-                item["state"]="UNVERIFIED"
-                item["error_type"]=type(exc).__name__
-            write(root,d);return
-        if not any(x["state"] in ("QUEUED","DISPATCHING") for x in q["items"].values()):
-            q["running"]=False;write(root,d)
+                item["state"]="UNVERIFIED";item["error_type"]=type(exc).__name__
+            write(root,d);return True
+    return False
