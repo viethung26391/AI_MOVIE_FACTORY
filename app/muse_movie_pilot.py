@@ -145,6 +145,18 @@ def run_action(data, base, batch=None):
     if action=="project_manage":return lifecycle.inspect(base,root,p,aspect)
     if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data,sys.modules[__name__])
     if lifecycle.deleted(root):raise ValueError("Dự án trong thùng rác. Khôi phục hoặc tạo lại toàn bộ từ Quản lý phim.")
+    if action=="shot_prompt":
+        from app import muse_shot_cards as cards
+        from app.muse_studio_post import inside
+        matches=[b for b in cards.bindings(root) if b["episode"]==data.get("episode") and b["scene"]==data.get("scene") and b["task"]==data.get("task")]
+        if len(matches)!=1:raise ValueError("Không tìm thấy nhiệm vụ thuộc cảnh này")
+        task=matches[0]["task"]
+        rec=json.loads(inside(root,task+".direct.receipt.json",{".json"}).read_text(encoding="utf-8"))
+        manifest=rec.get("manifest",{})
+        if rec.get("task")!=task or rec.get("kind")!="video" or manifest.get("task")!=task or manifest.get("operation")!="video":raise ValueError("Biên nhận không khớp nhiệm vụ")
+        prompt=manifest.get("prompt")
+        if not isinstance(prompt,str) or not prompt or len(prompt)>250000:raise ValueError("Prompt đã gửi không hợp lệ")
+        return {"state":"SHOT_PROMPT","prompt":prompt,"task":task,"version":matches[0]["version"],"aspect":manifest.get("size"),"duration":manifest.get("duration")}
     if action=="shot_list":
         from app import muse_shot_cards
         from app import muse_auto_production as auto
@@ -388,6 +400,7 @@ def serve(base,desktop=False):
                             from datetime import datetime, timezone
                             metrics=pd.metrics(pool,pd.load_summary(base))
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
+                            mq.reconcile(root,sys.modules[__name__])
                             auto.reconcile(root,sys.modules[__name__])
                             master_capacity=metrics["capacity"]
                             # Reserve up to the observed shared slot budget, then send concurrently.
@@ -439,6 +452,12 @@ window.museShotCards=(host,review=false)=>{
   }
  }
  const latest=r=>r.versions.at(-1),phase=r=>latest(r)?.state||'NEW';
+ const scriptEpisode=boundProject.episodes.find(e=>e.episodeNumber===boundEpisode);
+ const scriptScenes=scriptEpisode?.scenes||[];
+ const scriptPrompt=n=>scriptScenes.find(s=>s.sceneNumber===n)?.videoPrompt||"";
+ const allPrompts=()=>scriptScenes.map(s=>"S"+String(s.sceneNumber).padStart(3,"0")+" · "+s.title+"\n"+(s.videoPrompt||"")).join("\n\n");
+ async function copyPrompt(value){try{await navigator.clipboard.writeText(value);q("shotMessage").textContent="Đã sao chép prompt."}catch(_){const t=document.createElement("textarea");t.value=value;host.append(t);t.select();if(document.execCommand("copy")){t.remove();q("shotMessage").textContent="Đã sao chép prompt."}else q("shotMessage").textContent="Chọn và sao chép prompt trong ô văn bản."}}
+
  const labels={SUBMIT_ATTEMPTED:'ĐANG GỬI',PROCESSING:'ĐANG TẠO',DOWNLOADING:'ĐANG TẢI',RECOVERY_REQUIRED:'KHÔI PHỤC',STATUS_UNKNOWN:'CHƯA RÕ',SUBMISSION_UNVERIFIED:'CHƯA XÁC MINH GỬI',FAILED:'LỖI',PREPARED:'SẴN SÀNG',REVIEW_REQUIRED:'CHỜ DUYỆT',APPROVED:'ĐÃ DUYỆT',REJECTED:'ĐÃ TỪ CHỐI',STALE:'CẦN KIỂM TRA LẠI'};
  const status=r=>{
   const p=phase(r),job=queue.items?.[r.scene];
@@ -463,7 +482,15 @@ window.museShotCards=(host,review=false)=>{
  const redoable=r=>['REVIEW_REQUIRED','APPROVED','STALE','REJECTED','FAILED'].includes(phase(r))&&!['QUEUED','DISPATCHING','UNVERIFIED'].includes(queue.items?.[r.scene]?.state);
  const btn=(id,label,style='')=>'<button id="'+id+'" '+(style?'class="'+style+'"':'')+'>'+label+'</button>';
  host.innerHTML='<section class="studio-panel scene-bar"><div class="studio-tools">'+btn('sceneAll','Chọn tất cả')+btn('sceneNone','Bỏ chọn')+'<span id="sceneCount" class="tag"></span></div><div class="studio-tools">'+(review?btn('sceneApproveAll','Duyệt tất cả','primary')+btn('sceneApproveSel','Duyệt ô chọn')+btn('sceneRedoSel','Tạo lại ô chọn'):btn('sceneCreateAll','Tạo tất cả','primary')+btn('sceneCreateSel','Tạo ô chọn')+btn('sceneRetryFailed','Tạo lại cảnh lỗi')+btn('scenePause','Tạm dừng')+btn('sceneResume','Tiếp tục')+'<label><input id="strictQC" type="checkbox"> Chờ duyệt cảnh trước</label>')+'</div><div id="shotSummary" class="shot-summary"></div><div id="shotMessage" class="muted small" role="status"></div></section>'+(review?'<div class="qc-layout"><section class="studio-panel qc-main"><div id="qcTitle"></div><div id="qcMonitor"></div><div class="studio-tools">'+btn('qcPrev','Cảnh trước')+btn('qcNext','Cảnh tiếp')+btn('qcPlayAll','Xem liên tục')+btn('qcApprove','Duyệt & tiếp','primary')+btn('qcRedo','Tạo lại')+'</div></section><section id="shotGrid" class="qc-list"></section></div>':'<div class="shot-card-grid" id="shotGrid"></div>');
- if(!review)q('strictQC').onchange=e=>strict=e.target.checked;
+ if(!review){
+  q('strictQC').onchange=e=>strict=e.target.checked;
+  const panel=document.createElement('section');panel.className='studio-panel';panel.id='episodePromptPanel';
+  panel.innerHTML='<div class="studio-tools"><b>PROMPT TẬP '+boundEpisode+' · '+esc(scriptEpisode?.title||'')+'</b>'+btn('copyEpisodePrompts','Sao chép tất cả')+btn('downloadEpisodePrompts','Lưu TXT')+'</div><details><summary>Xem toàn bộ '+scriptScenes.length+' prompt gốc của tập</summary><textarea readonly id="episodePromptText" rows="12" style="width:100%;resize:vertical;font-family:Consolas,monospace"></textarea></details>';
+  host.insertBefore(panel,q('shotGrid'));q('episodePromptText').value=allPrompts();
+  q('copyEpisodePrompts').onclick=()=>copyPrompt(allPrompts());
+  q('downloadEpisodePrompts').onclick=()=>{const url=URL.createObjectURL(new Blob([allPrompts()],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='EP'+String(boundEpisode).padStart(3,'0')+'_PROMPTS.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+ }
+
  function toolbar(){
   const picked=rows.filter(r=>selected.has(r.scene));
   q('sceneCount').textContent=picked.length+' ô đã chọn';
@@ -501,7 +528,8 @@ window.museShotCards=(host,review=false)=>{
    if(review){const qaVi=v=>({HIGH:'Cao',MEDIUM:'Trung bình',LOW:'Thấp',CRITICAL:'Nghiêm trọng',PROMPT_TEXT_LEAK:'Lộ chữ kỹ thuật',STYLE_DRIFT:'Lệch phong cách',CHARACTER_DRIFT:'Lệch nhân vật',PROP_DRIFT:'Lệch đạo cụ',ENVIRONMENT_DRIFT:'Lệch bối cảnh',VISUAL_ARTIFACT:'Lỗi hình ảnh',ANATOMY_ERROR:'Lỗi giải phẫu',MOTION_ERROR:'Lỗi chuyển động',CONTINUITY_ERROR:'Lỗi liên tục',AUDIO_ISSUE:'Lỗi âm thanh',LIP_SYNC_ERROR:'Lỗi khớp khẩu hình',KEEP_AS_IS:'Giữ nguyên',TRIMMED_OUT:'Cắt bỏ',MANUAL_REVIEW:'Kiểm tra thủ công',RERENDER_SCENE:'Tạo lại cảnh'}[v]||v);const qa=(r.qa_alerts||[]).map(a=>'<div class="frame-qa-alert"><b>'+esc(qaVi(a.severity)+' · '+qaVi(a.issue_type))+'</b><small>'+esc(a.detail+' · '+qaVi(a.recommended_action))+'</small></div>').join('');el.innerHTML=head+name+qa+'<button data-scene-open="'+key+'">'+(current===r.scene?'Đang xem':'Xem cảnh')+'</button>';continue}
    const video=src?.preview?'<video controls playsinline preload="metadata" src="'+esc(src.preview)+'"></video>':'<div class="shot-placeholder"><span>▶</span><b>'+esc(st)+'</b></div>';
    const reasonVi={PROVIDER_INTERNAL:'Lỗi xử lý phía Muse',TIMEOUT:'Hết thời gian phản hồi',CONNECTION:'Lỗi kết nối',HTTP_500:'Lỗi máy chủ',HTTP_502:'Lỗi gateway',HTTP_503:'Dịch vụ tạm không sẵn sàng',HTTP_504:'Gateway hết thời gian',HTTP_408:'Hết thời gian yêu cầu',CONTENT_POLICY:'Nội dung bị chặn',ASPECT_CONFLICT:'Mâu thuẫn tỷ lệ',QUOTA_OR_CREDIT:'Giới hạn lượt',RATE_LIMIT:'Giới hạn tốc độ',ACCOUNT_AUTH:'Lỗi xác thực',INVALID_INPUT:'Đầu vào không hợp lệ',PROVIDER_REASON_UNKNOWN:'Muse chưa cung cấp nguyên nhân',SUBMIT_RESPONSE_UNVERIFIED:'Chưa xác minh đã gửi'};const qi=queue.items?.[r.scene]||{};const why=v?.diagnostic_code||qi.last_failure;const details=(r.missing.length?'Thiếu '+r.missing.join(', '):r.waiting?.length?'Chờ '+r.waiting.join(', '):r.blocked||'')+(queue.items?.[r.scene]?.job?' · Job '+queue.items[r.scene].job:'')+(queue.items?.[r.scene]?.error_type?' · '+queue.items[r.scene].error_type:'')+(why?' · '+(reasonVi[why]||why):'')+(qi.retry_count?' · Thử lại '+qi.retry_count+'/2':'');
-   el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
+   const prompts='<details class="shot-prompt"><summary>Prompt gốc cảnh '+r.scene+'</summary><textarea readonly rows="6" style="width:100%;resize:vertical;font-family:Consolas,monospace">'+esc(scriptPrompt(r.scene))+'</textarea><div class="studio-tools"><button data-copy-prompt="'+key+'">Sao chép</button>'+(v?.task?'<button data-sent-prompt="'+key+'">Prompt đã gửi</button>':'')+'</div><textarea readonly data-sent-text rows="8" style="width:100%;resize:vertical" hidden></textarea></details>';
+   el.innerHTML=head+'<div class="shot-preview '+(boundAspect==='9:16'?'portrait':'')+'">'+video+'</div>'+name+prompts+'<div class="master-meta"><span>V'+(v?.version||1)+'</span><span>720p</span><span>Master '+(r.required.length-r.missing.length)+'/'+r.required.length+'</span>'+(v?.account_id?'<span>Muse · '+esc(v.account_id)+'</span>':'')+'</div>'+(details?'<small class="shot-missing">'+esc(details)+'</small>':'')+'<div class="studio-tools">'+(createable(r)?'<button class="primary" data-scene-create="'+key+'">Đưa vào hàng đợi</button>':'<span class="tag">'+esc(st)+'</span>')+'</div>';
   }
   for(const el of [...grid.children])if(!keep.has(el.dataset.scene))el.remove();
   if(review){
@@ -538,7 +566,7 @@ window.museShotCards=(host,review=false)=>{
  q('sceneAll').onclick=()=>{for(const r of rows)if(review?(approveable(r)||redoable(r)):createable(r))selected.add(r.scene);draw()};
  q('sceneNone').onclick=()=>{selected.clear();draw()};
  q('shotGrid').onchange=e=>{if(e.target.dataset.sceneCheck===undefined)return;const n=Number(e.target.dataset.sceneCheck);if(e.target.checked)selected.add(n);else selected.delete(n);draw()};
- q('shotGrid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.sceneOpen){playingAll=false;current=Number(b.dataset.sceneOpen);draw()}if(b.dataset.sceneCreate){const r=rows.find(r=>r.scene===Number(b.dataset.sceneCreate));if(r&&createable(r))batchCreate([r])}};
+ q('shotGrid').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.copyPrompt){copyPrompt(scriptPrompt(Number(b.dataset.copyPrompt)));return}if(b.dataset.sentPrompt){const r=rows.find(r=>r.scene===Number(b.dataset.sentPrompt));const v=r&&latest(r);if(v?.task)call('shot_prompt',{scene:r.scene,task:v.task}).then(x=>{const t=b.closest('details')?.querySelector('[data-sent-text]');if(t){t.hidden=false;t.value=x.prompt}}).catch(e=>{q('shotMessage').textContent='Chưa có prompt gửi được xác minh: '+e.message});return}if(b.dataset.sceneOpen){playingAll=false;current=Number(b.dataset.sceneOpen);draw()}if(b.dataset.sceneCreate){const r=rows.find(r=>r.scene===Number(b.dataset.sceneCreate));if(r&&createable(r))batchCreate([r])}};
  if(review){
   q('sceneApproveAll').onclick=()=>batchReview(rows.filter(approveable));
   q('sceneApproveSel').onclick=()=>batchReview(rows.filter(r=>selected.has(r.scene)&&approveable(r)));
