@@ -157,7 +157,7 @@ def observe(root,index,name,pilot,diagnose=False):
         if j["state"]!="DOWNLOADING":j["state"]="RECOVERY_REQUIRED"
     save_jobs(root,index)
 
-def process(data,root,project,pilot):
+def process(data,root,project,pilot,batch=None):
     action=data["action"];rows=read(root)
     assets=data["project"].get("masterAssets",[])
     index=recover_legacy(root,project,assets,pilot)
@@ -218,19 +218,36 @@ def process(data,root,project,pilot):
     j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history,"started_at":now(),"aspect":aspect}
     index[name]=j;save_jobs(root,index)
     pilot.save_new(root/(task+".submit.json"),{"task":task,"state":"SUBMIT_ATTEMPTED"})
-    try:
-        result=execute(center,root,manifest,task,action="submit",allow_generation=True)
-        j["job"]=result.get("job");j["account_id"]=result.get("account_id")
-        j["provider_state"]=result.get("state")
-        # Even a completed response needs the collection checkpoint.
-        j["state"]="FAILED" if result.get("state")=="failed" else "PROCESSING"
-        if j["state"]=="FAILED":j["diagnostic_code"]=result.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN";j["finished_at"]=now()
-    except Exception as exc:
-        from . import muse_direct_connection as direct
-        j["diagnostic_code"]=direct.diagnostic_code(exc,"SUBMIT_RESPONSE_UNVERIFIED")
-        j["state"]="SUBMISSION_UNVERIFIED"
-        j["error"]="SUBMISSION_NOT_VERIFIED_NO_RESEND"
-        save_jobs(root,index)
+    if batch is not None:
+        try:
+            batch.reserve(center,root,manifest,task,execute,lambda result,error:finish_submission(root,name,task,result,error))
+            return {"state":"SUBMIT_ATTEMPTED","job":j}
+        except Exception as exc:
+            return finish_submission(root,name,task,None,exc)
+    try:result=execute(center,root,manifest,task,action="submit",allow_generation=True)
+    except Exception as exc:return finish_submission(root,name,task,None,exc)
+    return finish_submission(root,name,task,result,None)
+
+def finish_submission(root,name,task,result,error):
+    from . import muse_direct_connection as direct
+    index=jobs(root);j=index.get(name)
+    if not j or j.get("task")!=task:raise ValueError("Submission checkpoint changed")
+    if j["state"] in TERMINAL or j["state"]=="DOWNLOADING":
         return {"state":j["state"],"job":j}
+    if error is not None:
+        # Do not overwrite newer read-only status evidence, if any.
+        if j.get("provider_state") not in ("started","completed","failed"):
+            j["diagnostic_code"]=direct.diagnostic_code(error,"SUBMIT_RESPONSE_UNVERIFIED")
+            j["state"]="SUBMISSION_UNVERIFIED"
+            j["error"]="SUBMISSION_NOT_VERIFIED_NO_RESEND"
+    else:
+        j["job"]=result.get("job") or j.get("job")
+        j["account_id"]=result.get("account_id") or j.get("account_id")
+        j["provider_state"]=result.get("state")
+        j["state"]="FAILED" if result.get("state")=="failed" else "PROCESSING"
+        j.pop("error",None);j.pop("diagnostic_code",None)
+        if j["state"]=="FAILED":
+            j["diagnostic_code"]=result.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN"
+            j["finished_at"]=now()
     save_jobs(root,index)
     return {"state":j["state"],"job":j}
