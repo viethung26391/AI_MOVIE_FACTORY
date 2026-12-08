@@ -146,7 +146,7 @@ def run_action(data, base):
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
     if action=="project_manage":return lifecycle.inspect(base,root,p,aspect)
-    if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data)
+    if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data,sys.modules[__name__])
     if lifecycle.deleted(root):raise ValueError("Dự án trong thùng rác. Khôi phục hoặc tạo lại toàn bộ từ Quản lý phim.")
     if action=="shot_list":
         from app import muse_shot_cards
@@ -309,6 +309,7 @@ def run_action(data, base):
             opts=cap.get("video_options",{})
             if s.get("durationSeconds",10) not in opts.get("duration",[]) or aspect not in opts.get("size",[]):raise ValueError("Requested duration/aspect not in live Center capabilities")
         # Marker is created BEFORE attempting any submission; ambiguous attempts require status.
+        if lifecycle.archived_attempt(root,task):raise ValueError("Nhiệm vụ đã gửi ở bản lưu cũ. Làm lại tập để cấp mã mới.")
         marker = root / (task+".submit.json")
         save_new(marker,{"task":task,"state":"SUBMIT_ATTEMPTED"})
         result = execute(center,root,manifest,task,action="submit",allow_generation=True)
