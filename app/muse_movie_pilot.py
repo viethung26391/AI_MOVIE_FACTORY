@@ -145,6 +145,9 @@ def run_action(data, base, batch=None):
     if action=="project_manage":return lifecycle.inspect(base,root,p,aspect)
     if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data,sys.modules[__name__])
     if lifecycle.deleted(root):raise ValueError("Dự án trong thùng rác. Khôi phục hoặc tạo lại toàn bộ từ Quản lý phim.")
+    if action=="episode_prompt_plan":
+        from app import muse_episode_planner
+        return {"state":"EPISODE_PROMPT_PLAN",**muse_episode_planner.plan(p,data["episode"],aspect)}
     if action=="shot_prompt":
         from app import muse_shot_cards as cards
         from app.muse_studio_post import inside
@@ -489,6 +492,18 @@ window.museShotCards=(host,review=false)=>{
   host.insertBefore(panel,q('shotGrid'));q('episodePromptText').value=allPrompts();
   q('copyEpisodePrompts').onclick=()=>copyPrompt(allPrompts());
   q('downloadEpisodePrompts').onclick=()=>{const url=URL.createObjectURL(new Blob([allPrompts()],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='EP'+String(boundEpisode).padStart(3,'0')+'_PROMPTS.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+  const full=document.createElement('section');full.className='studio-panel';full.id='fullEpisodePromptPanel';
+  full.innerHTML='<b>MASTER PROMPT TOÀN TẬP · 30/60 GIÂY</b><p class="muted">Tự đọc thời lượng JSON; bản xem trước, chưa gửi video dài qua API.</p><div id="fullEpisodeStatus">Đang lập kế hoạch…</div><details><summary>Xem prompt tổng hợp</summary><textarea id="fullEpisodeText" readonly rows="14" style="width:100%;resize:vertical"></textarea></details><div class="studio-tools"><button id="copyFullEpisode" disabled>Sao chép Master Prompt</button><button id="saveFullEpisode" disabled>Lưu Master Prompt TXT</button></div>';
+  host.insertBefore(full,q('shotGrid'));
+  call('episode_prompt_plan').then(x=>{
+   if(!alive())return;
+   const warning={DURATION_MISMATCH:'Tổng cảnh khác thời lượng mục tiêu; cần sửa JSON, không tự kéo giãn cảnh',EPISODE_OVER_60:'Tổng cảnh vượt 60 giây',REFERENCE_LIMIT_EXCEEDED:'Vượt 10 ảnh tham chiếu'};
+   q('fullEpisodeStatus').textContent='Mục tiêu '+x.target_seconds+'s · Tổng cảnh '+x.planned_seconds+'s · '+x.reference_names.length+' ảnh dự kiến · '+(x.warnings.length?x.warnings.map(w=>warning[w]||w).join(' · '):'Kế hoạch khớp')+' · Chưa xác minh tạo dài qua API.';
+   q('fullEpisodeText').value=x.prompt;q('copyFullEpisode').disabled=false;q('saveFullEpisode').disabled=false;
+   q('copyFullEpisode').onclick=()=>copyPrompt(x.prompt);
+   q('saveFullEpisode').onclick=()=>{const url=URL.createObjectURL(new Blob([x.prompt],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='EP'+String(boundEpisode).padStart(3,'0')+'_MASTER_PROMPT_'+x.planned_seconds+'s.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+  }).catch(e=>{if(alive())q('fullEpisodeStatus').textContent=e.message});
+
  }
 
  function toolbar(){
