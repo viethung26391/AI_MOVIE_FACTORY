@@ -217,8 +217,13 @@ def create_stage(base,root,p,aspect,mode,ep,snapshot_id):
     else:
         # Full old workspace will be renamed into trash. Copy retained files;
         # no hardlinks (immutable archive must not share mutable file contents).
-        tree_safe(root);shutil.copytree(root,stage,symlinks=False)
-        selected=prune(stage,p,mode,ep)
+        tree_safe(root)
+        try:
+            shutil.copytree(root,stage,symlinks=False)
+            selected=prune(stage,p,mode,ep)
+        except BaseException:
+            if stage.exists():shutil.rmtree(stage)
+            raise
     return h,pack,stage,selected
 def swap(h,pack,stage,root,meta):
     write_json(pack/"MANIFEST.json",meta)
@@ -264,9 +269,16 @@ def restore(base,data,pilot):
     if busy:raise ValueError("Đã dừng hàng đợi. Còn nhiệm vụ chưa kết thúc: "+"; ".join(busy[:4]))
     source=safe(pack/"WORKSPACE");tree_safe(source)
     new=uuid.uuid4().hex;backup=safe(h/new);backup.mkdir()
-    stage=backup/"STAGE";shutil.copytree(source,stage,symlinks=False);pause(stage)
-    # A restored deleted marker is not a usable workspace.
-    if deleted(stage):raise ValueError("Bản sao này là trạng thái đã xóa; chọn bản có dữ liệu")
+    stage=backup/"STAGE"
+    if deleted(source):raise ValueError("Bản sao này là trạng thái đã xóa; chọn bản có dữ liệu")
+    try:
+        shutil.copytree(source,stage,symlinks=False);pause(stage)
+        gen=generations(stage);nonce=uuid.uuid4().hex
+        gen.setdefault("post",{}).update({str(n):nonce for n in episodes(p)})
+        write_json(stage/GEN,gen)
+    except BaseException:
+        if stage.exists():shutil.rmtree(stage)
+        raise
     old={"project_id":project,"snapshot_id":new,"title":str(p.get("title",""))[:300],"aspect":aspect,"mode":"before_restore","episode":None,"created_at":now(),"project":p}
     swap(h,backup,stage,root,old)
     return {"state":"PROJECT_RESTORED","root":str(root),"project":p,"aspect":aspect,"episodes":episodes(p),"snapshot_id":sid,"backup_id":new}
