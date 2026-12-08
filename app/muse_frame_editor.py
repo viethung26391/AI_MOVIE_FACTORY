@@ -299,7 +299,7 @@ def output(root,aspect,data,validated,preview=False):
         info=media.probe_media(dest)
         media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(dest),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=3600)
     receipt={**legacy.artifact(root,dest),"resolution":"360p" if preview else "720p","duration":info["duration_seconds"],"frames":validated["total_frames"],"fps":30,"sources":[r["source_id"] for r in validated["inventory"].get("source_scenes",validated["inventory"]["scenes"])],"episode":data["episode"],"upscale":"NONE","status":"PREVIEW_ONLY" if preview else "DRAFT_FINAL_REVIEW_REQUIRED","analysis_id":validated["analysis_id"]}
-    (folder/"FRAME_EDIT_PLAN.json").write_text(json.dumps({"plan":validated.get("wire_plan",validated["plan"]),"edits":validated["edits"],"segments":validated["segments"],"preview_mode":data.get("mode") if preview else None,"video_sha256":receipt["sha256"]},indent=2,ensure_ascii=False),encoding="utf-8")
+    (folder/"FRAME_EDIT_PLAN.json").write_text(json.dumps({"plan":validated.get("wire_plan",validated["plan"]),"edits":validated["edits"],"segments":validated["segments"],"preview_mode":data.get("mode") if preview else None,"episode":data["episode"],"video_sha256":receipt["sha256"]},indent=2,ensure_ascii=False),encoding="utf-8")
     if preview:return {"state":"FRAME_PREVIEW_READY","root":str(root),"export":receipt}
     d=post.state(root);d["exports"].append(receipt);post.save(root,d)
     return {"state":"DRAFT_RENDERED","root":str(root),"export":receipt}
@@ -323,6 +323,7 @@ def stills(root,aspect,validated,index):
     r=next(r for r in validated["inventory"]["scenes"] if r["scene"]==cut["scene"])
     src,sha,_=post.verify(root,r["path"],aspect,r["source_id"])
     folder=root/("FRAME_STILLS_"+uuid.uuid4().hex);folder.mkdir()
+    (folder/"PROJECT_ARTIFACT.json").write_text(json.dumps({"episode":validated["inventory"]["episode"],"analysis_id":validated["analysis_id"]}),encoding="utf-8")
     out=[]
     for label,n in (("LAST_KEEP_BEFORE",e["start_frame"]-1),("FIRST_DISCARD",e["start_frame"]),("LAST_DISCARD",e["end_frame_exclusive"]-1),("FIRST_KEEP_AFTER",e["end_frame_exclusive"])):
         if not 0<=n<r["frames"]:continue
