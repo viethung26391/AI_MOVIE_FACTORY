@@ -136,9 +136,10 @@ def pool_snapshot():
             status=observed_id(a.get("state")) or "UNKNOWN"
             busy=flag(a.get("busy"))
             cd=cooldown(a.get("cooldown_remaining_sec"))
-            current=a.get("current_job_id");legacy=a.get("job_id")
-            jid=observed_id(current) or observed_id(legacy)
-            invalid=any(v is not None and v!="" and observed_id(v) is None for v in (current,legacy))
+            # An explicit current_job_id is authoritative; job_id may be historical.
+            job=a["current_job_id"] if "current_job_id" in a else a.get("job_id")
+            jid=observed_id(job)
+            invalid=job is not None and job!="" and jid is None
             eligibility=flag(a.get("eligible"))
             accounts.append({"account_id":aid,"state":status,"busy":busy,"cooldown_remaining_sec":cd,
                              "job_id":jid,"job_field_invalid":invalid,"eligible":eligibility})
