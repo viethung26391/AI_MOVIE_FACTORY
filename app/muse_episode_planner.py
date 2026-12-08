@@ -65,6 +65,61 @@ def episode_unit(project,episode,aspect):
             "dialogue":"","whole_episode":True,
             "script_dialogue":"\n".join(s.get("dialogue","") for s in e["scenes"])}
 
+def acceptance_folder(root,episode):
+    return root.parent.parent/"LONG_VIDEO_ACCEPTANCE"/root.name/("EP%04d"%episode)
+
+def acceptance_exists(root,episode):
+    folder=acceptance_folder(root,episode)
+    return any((folder/name).exists() for name in ("SUBMIT_ATTEMPT.json","PROVIDER_RECEIPT.json","MEDIA_EVIDENCE.json"))
+
+def adopt_acceptance(root,project,episode,aspect,pilot):
+    """Explicit local import of a verified acceptance job. Never sends a request."""
+    import os, shutil, uuid
+    from . import muse_studio_post as post, muse_master_live as master, muse_shot_cards as cards, muse_direct_connection as direct, media
+    folder=acceptance_folder(root,episode)
+    if not folder.is_dir() or folder.resolve()!=folder:raise ValueError("Acceptance directory unavailable")
+    def load(name):
+        return json.loads(post.inside(folder,name,{".json"}).read_text(encoding="utf-8"))
+    attempt=load("SUBMIT_ATTEMPT.json");receipt=load("PROVIDER_RECEIPT.json");ev=load("MEDIA_EVIDENCE.json")
+    unit=episode_unit(project,episode,aspect)
+    names=unit["assetNames"];refs=master.approved_refs(root,names)
+    if set(refs)!=set(names):raise ValueError("Approved Master missing")
+    old={"episode":episode,"duration":60,"size":aspect,"prompt":unit["videoPrompt"],"references":[{"name":n,"sha256":media.file_sha256(post.inside(root,refs[n],master.IMAGE_EXT))} for n in names]}
+    oldtask="long60-"+pilot.digest({"project":root.name,"manifest":old})[:40]
+    if unit["durationSeconds"]!=60 or attempt.get("manifest")!=old or attempt.get("task")!=oldtask or receipt.get("task")!=oldtask or receipt.get("job")!=ev.get("job") or not direct.observed_id(receipt.get("job")) or receipt.get("base") not in (direct.VM_BASE,"http://127.0.0.1:19610") or ev.get("episode")!=episode or ev.get("requested_seconds")!=60 or ev.get("duration_pass") is not True or ev.get("resolution_pass") is not True:
+        raise ValueError("Acceptance identity or evidence mismatch")
+    src,h,info=post.verify(folder,"EP%04d_NATIVE_60S.mp4"%episode,aspect,ev["sha256"],decode=True)
+    if abs(info["duration_seconds"]-60)>1:raise ValueError("Acceptance duration mismatch")
+    task="shot-"+oldtask.split("-",1)[1]
+    stem=f"ep-{episode}-sc-{unit['sceneNumber']}"
+    binding=root/(stem+".binding.json")
+    spec={"task":task,"references":refs,"whole_episode":True}
+    for b in cards.bindings(root):
+        if b["episode"]==episode and b["scene"]==unit["sceneNumber"] and (b["task"]!=task or b["version"]!=1):raise ValueError("Episode already has a different production version")
+    if binding.exists():
+        if json.loads(post.inside(root,binding.name,{".json"}).read_text(encoding="utf-8"))!=spec:raise ValueError("Episode binding changed")
+    else:pilot.save_new(binding,spec)
+    marker=root/(task+".submit.json")
+    if not marker.exists():pilot.save_new(marker,{"task":task,"state":"IMPORTED_ACCEPTANCE","original_task":oldtask})
+    dest=root/(task+".mp4")
+    if not dest.exists():
+        tmp=root/("acceptance-"+uuid.uuid4().hex+".tmp")
+        try:
+            shutil.copyfile(src,tmp)
+            if media.file_sha256(tmp)!=h:raise ValueError("Acceptance copy SHA256 mismatch")
+            os.replace(tmp,dest)
+        finally:tmp.unlink(missing_ok=True)
+    post.verify(root,dest.name,aspect,h)
+    manifest=direct.make_manifest("movie",root.name,root,task,"video",unit["videoPrompt"],[refs[n] for n in names],duration=60,size=aspect)
+    rec=root/(task+".direct.receipt.json")
+    if not rec.exists():pilot.save_new(rec,{"task":task,"kind":"video","job":receipt["job"],"base":receipt["base"],"manifest":manifest})
+    media_evidence=root/(task+".direct.media.json")
+    if not media_evidence.exists():pilot.save_new(media_evidence,{"kind":"video","decoded":True,"relative_path":dest.name,"sha256":h})
+    result=post.register(root,dest.name,aspect,"DIRECT_MUSE_VERIFIED",h,task,shot={"episode":episode,"scene":unit["sceneNumber"],"version":1})
+    index=cards.read(root);index[task]={"state":"MEDIA_VERIFIED","job":receipt["job"],"requested_seconds":60,"actual_seconds":info["duration_seconds"]}
+    cards.save(root,index)
+    return {"state":"ACCEPTANCE_IMPORTED","episode":episode,"task":task,"sha256":h,"source":result["source"]}
+
 def contract(doc):
     """Inspect explicit bounds/enum for POST /v1/videos. No POST request."""
     try:
