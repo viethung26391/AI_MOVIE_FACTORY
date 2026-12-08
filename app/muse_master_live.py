@@ -209,6 +209,8 @@ def process(data,root,project,pilot):
     center=Direct.from_saved(pilot.TOOL)
     if center.discover()["providers"]["muse"].get("state")!="MODELS_REACHABLE":
         raise ValueError("Muse2API not reachable")
+    from .muse_project_lifecycle import archived_attempt
+    if archived_attempt(root,task):raise ValueError("Nhiệm vụ đã gửi ở bản lưu cũ. Làm lại toàn bộ phim để cấp mã mới.")
     if (root/(task+".submit.json")).exists() or (root/(task+".direct.receipt.json")).exists():
         raise ValueError("Task already attempted; no duplicate submission")
     j={"name":name,"task":task,"version":version,"state":"SUBMIT_ATTEMPTED","history":history,"started_at":now()}
