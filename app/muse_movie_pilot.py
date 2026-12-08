@@ -182,6 +182,9 @@ def run_action(data, base):
         elif action in ("master_status","master_collect") and result.get("job"):
             result["job"]=mq.overlay(root,{data.get("asset"):result["job"]})[data.get("asset")]
         return result
+    if action=="post_list":
+        from app.muse_studio_post import process
+        result=process(root,aspect,data);result["post_epoch"]=lifecycle.generation(root,"post",data.get("episode",1));return result
     if action.startswith("post_"):
         from app.muse_studio_post import process
         from app import muse_auto_production as auto
@@ -562,7 +565,7 @@ healthBtn.onclick=checkConnection;checkConnection();
 
 // One authoritative post workspace, mounted inside steps 4–7. No modal.
 const postDrafts=new WeakMap();
-window.museForgetProjectDrafts=(p,root,episodes)=>{postDrafts.delete(p);for(const ep of episodes||[]){try{localStorage.removeItem("HUNGPV_TIMELINE_V25:"+root+":"+ep)}catch(_){}}};
+window.museForgetProjectDrafts=(p,root,episodes)=>{postDrafts.delete(p);for(const ep of episodes||[]){try{const base="HUNGPV_TIMELINE_V25:"+root+":"+ep;for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k===base||k?.startsWith(base+":"))localStorage.removeItem(k)}}catch(_){}}};
 window.museProjectAdmin=async(action,extra={})=>{for(let attempt=0;attempt<8;attempt++){const res=await fetch("/pilot",{method:"POST",headers:{"Content-Type":"application/json","X-Local-Session":SESSION},body:JSON.stringify({action,project,aspect,...extra})});const x=await res.json();if(res.status===409&&x.error==="Pilot busy"&&attempt<7){await new Promise(r=>setTimeout(r,500+attempt*250));continue}if(!res.ok)throw Error(x.error||"Không xử lý được dự án");return x}};
 window.musePostWorkspace=async(host,step)=>{
  const boundProject=project,boundAspect=aspect,boundEpisode=ep,episode=project.episodes[ep].episodeNumber;
@@ -591,7 +594,8 @@ window.musePostWorkspace=async(host,step)=>{
   const drafts=exports.filter(v=>v.resolution==='720p');
   const options=(list,selected)=>'<option value="">Chọn bản phim…</option>'+list.map((v,i)=>'<option value="'+i+'" '+(v.path===selected?'selected':'')+'>'+esc(exportLabel(v))+'</option>').join('');
   if(step===9){
-   const storage='HUNGPV_TIMELINE_V25:'+r.root+':'+episode;
+   const postEpoch=r.post_epoch||'';if(d.postEpoch!==undefined&&d.postEpoch!==postEpoch)Object.assign(d,{clips:[],tracks:'[]',srt:'',lang:'en',target:'',audio:false,plan:'',draft:'',final:'',smartCuts:null,smartPlan:null,smartIds:null,frameDraft:null,frameUndo:[],frameRedo:[],frameQaAck:false});d.postEpoch=postEpoch;
+   const storage='HUNGPV_TIMELINE_V25:'+r.root+':'+episode+(postEpoch?':'+postEpoch:'');
    try{const stored=JSON.parse(localStorage.getItem(storage)||'null');if(stored&&typeof stored==='object'){for(const k of ['clips','tracks','srt','lang','target','audio','plan','draft','final','resolution','smartCuts','smartPlan','smartTarget','smartIds','frameDraft','frameUndo','frameRedo','frameZoom','frameQaAck'])if(stored[k]!==undefined)d[k]=stored[k]}}catch(_){}
    function persist(){try{localStorage.setItem(storage,JSON.stringify(d))}catch(_){}}
    let sceneRows=[],approvedRows=[],sourceMap=new Map(),lastSignature='';
