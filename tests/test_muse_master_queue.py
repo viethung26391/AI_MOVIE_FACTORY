@@ -73,4 +73,46 @@ class MasterQueueTests(unittest.TestCase):
         self.assertEqual(d.diagnostic_code("HTTP 429: secret-token-data"),"HTTP_429")
         self.assertEqual(d.provider_diagnostic({"error":{"code":"quota_exceeded","message":"private"},"gateway_raw":{}}),"QUOTA_OR_CREDIT")
         self.assertEqual(d.diagnostic_code("arbitrary private data"),"PROVIDER_REASON_UNKNOWN")
+    def test_preflight_failure_retries_without_submission(self):
+        self.add()
+        self.sdk.from_saved.return_value.discover.return_value={"providers":{"muse":{"state":"UNREACHABLE"}}}
+        q.dispatch(self.root,pilot,1)
+        self.send.assert_not_called()
+        self.assertFalse(m.jobs(self.root))
+        self.assertEqual(q.read(self.root)["items"]["CHAR_001"]["state"],"BLOCKED")
+        q.reconcile(self.root,pilot)
+        item=q.read(self.root)["items"]["CHAR_001"]
+        self.assertEqual((item["state"],item["retry_count"]),("QUEUED",1))
+        self.assertFalse(q.dispatch(self.root,pilot,1))
+        self.sdk.from_saved.return_value.discover.return_value={"providers":{"muse":{"state":"MODELS_REACHABLE"}}}
+        with patch.object(q.time,"time",return_value=item["retry_at"]+1):q.dispatch(self.root,pilot,1)
+        self.send.assert_called_once()
+    def test_local_reservation_failure_retries_new_task(self):
+        self.add()
+        batch=Mock();batch.reserve.side_effect=RuntimeError("local reserve failed")
+        q.dispatch(self.root,pilot,1,batch=batch)
+        self.send.assert_not_called()
+        j=m.jobs(self.root)["CHAR_001"]
+        self.assertEqual(j["submission_state"],"NOT_SENT")
+        self.assertEqual(j["state"],"FAILED")
+        self.assertFalse((self.root/(j["task"]+".direct.receipt.json")).exists())
+        q.reconcile(self.root,pilot)
+        item=q.read(self.root)["items"]["CHAR_001"]
+        self.assertEqual((item["action"],item["state"],item["retry_count"]),("master_regenerate","QUEUED",1))
+        with patch.object(q.time,"time",return_value=item["retry_at"]+1):q.dispatch(self.root,pilot,1)
+        self.send.assert_called_once()
+        self.assertNotEqual(m.jobs(self.root)["CHAR_001"]["task"],j["task"])
+        self.assertTrue((self.root/(j["task"]+".submit.json")).exists())
+    def test_unverified_only_retries_after_confirmed_failure(self):
+        self.add()
+        self.send.side_effect=d.DiagnosticError("TIMEOUT")
+        q.dispatch(self.root,pilot,1);q.reconcile(self.root,pilot)
+        self.assertEqual(q.read(self.root)["items"]["CHAR_001"]["state"],"UNVERIFIED")
+        q.reconcile(self.root,pilot)
+        self.assertEqual(q.read(self.root)["items"]["CHAR_001"]["state"],"UNVERIFIED")
+        j=m.jobs(self.root);j["CHAR_001"].update(state="FAILED",provider_state="failed",diagnostic_code="HTTP_503")
+        m.save_jobs(self.root,j)
+        q.reconcile(self.root,pilot)
+        self.assertEqual(q.read(self.root)["items"]["CHAR_001"]["state"],"QUEUED")
+        self.send.assert_called_once()
 if __name__=="__main__":unittest.main()
