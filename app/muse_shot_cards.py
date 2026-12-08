@@ -101,11 +101,13 @@ def pending(root):
 
 def observe(root,b):
     task=b["task"];index=read(root);row=index.setdefault(task,{})
+    stage="RECEIPT"
     try:
         rec=json.loads(post.inside(root,task+".direct.receipt.json",{".json"}).read_text(encoding="utf-8"))
         if rec.get("task")!=task or rec.get("kind")!="video":raise ValueError("Receipt mismatch")
         manifest=rec["manifest"]
         if manifest.get("task")!=task or manifest.get("operation")!="video" or manifest.get("size") not in post.ASPECTS:raise ValueError("Manifest mismatch")
+        stage="STATUS"
         center=direct.Direct.from_saved("movie")
         status=direct.execute(center,root,manifest,task,"status")
         row["job"]=status.get("job") or rec["job"]
@@ -115,7 +117,8 @@ def observe(root,b):
         if phase=="failed":
             row["state"]="FAILED";row["diagnostic_code"]=status.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN";row["failed_at"]=time.time()
         elif phase=="completed":
-            row["state"]="DOWNLOADING";save(root,index)
+            stage="COLLECT"
+            row["state"]="DOWNLOADING";row.pop("diagnostic_code",None);save(root,index)
             result=direct.execute(center,root,manifest,task,"collect")
             if result.get("kind")!="video" or not result.get("decoded"):raise ValueError("Verified video required")
             if type(manifest.get("duration")) is int and (b.get("whole_episode") or manifest["duration"]>10):
@@ -124,20 +127,23 @@ def observe(root,b):
                 if abs(info["duration_seconds"]-manifest["duration"])>1:
                     row.update(state="FAILED",diagnostic_code="DURATION_MISMATCH",failed_at=time.time())
                     save(root,index);return
+            stage="REGISTER"
             post.register(root,result["relative_path"],manifest["size"],"DIRECT_MUSE_VERIFIED",result["sha256"],task,shot={k:b[k] for k in ("episode","scene","version")})
             row["state"]="MEDIA_VERIFIED"
             if result.get("recovery")=="ORDERED_SEGMENTS":row["part_count"]=len(result["parts"])
         elif phase=="started":row["state"]="PROCESSING"
         else:row["state"]="STATUS_UNKNOWN"
         row.pop("error",None)
+        if phase!="failed":row.pop("diagnostic_code",None)
     except Exception as exc:
         from .muse_multi_video import ReviewRequired
         if isinstance(exc,ReviewRequired):
             row.update(state="MULTI_VIDEO_REVIEW",diagnostic_code=exc.code,part_count=exc.count)
             save(root,index);return
-        row["diagnostic_code"]=direct.diagnostic_code(exc,"STATUS_UNAVAILABLE")
+        fallback={"RECEIPT":"RECEIPT_UNVERIFIED","STATUS":"STATUS_UNAVAILABLE","COLLECT":"MEDIA_COLLECT_UNVERIFIED","REGISTER":"MEDIA_REGISTER_UNVERIFIED"}[stage]
+        row["diagnostic_code"]=direct.diagnostic_code(exc,fallback)
         row["error"]="STATUS_OR_MEDIA_UNVERIFIED"
-        if row.get("state")!="DOWNLOADING":row["state"]="RECOVERY_REQUIRED"
+        row["state"]="RECOVERY_REQUIRED"
     save(root,index)
 
 def finish_submission(root,task,result,error):

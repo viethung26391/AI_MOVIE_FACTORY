@@ -54,6 +54,28 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),before)
             client.video.assert_called_once()
 
+    def test_existing_video_recovered_only_when_download_matches(self):
+        from app import muse_movie_pilot as pilot
+        with TemporaryDirectory() as td:
+            root=Path(td).resolve();task="shot-"+"b"*40
+            manifest=direct.make_manifest("movie","project",root,task,"video","test",duration=60,size="9:16")
+            client=Mock();client.base=direct.VM_BASE
+            client.job.return_value={"jobid":"job-1","status":"completed","result":{"assets":[{"type":"video","mime":"video/mp4","assetId":"/v1/media/test.mp4"}]}}
+            pilot.save_new(root/(task+".direct.receipt.json"),{"task":task,"kind":"video","job":"job-1","base":client.base,"manifest":manifest})
+            dest=root/(task+".mp4");dest.write_bytes(b"original")
+            client.download.side_effect=lambda url,path,**kw:path.write_bytes(b"different")
+            center=direct.Direct(client)
+            with patch.object(direct.media,"_tool",return_value="ffmpeg"),patch.object(direct.media,"quiet_run"):
+                with self.assertRaisesRegex(ValueError,"EXISTING_MEDIA_HASH_CONFLICT"):
+                    direct.execute(center,root,manifest,task,"collect")
+                self.assertEqual(dest.read_bytes(),b"original")
+                self.assertFalse((root/(task+".direct.media.json")).exists())
+                client.download.side_effect=lambda url,path,**kw:path.write_bytes(b"original")
+                out=direct.execute(center,root,manifest,task,"collect")
+                self.assertEqual(out["sha256"],direct.media.file_sha256(dest))
+                self.assertEqual(direct.execute(center,root,manifest,task,"collect"),out)
+                self.assertEqual(client.download.call_count,2)
+            client.video.assert_not_called()
     def test_vm_opt_in_and_port(self):
         with self.assertRaises(ProviderError):MuseClient("fixture",base_url=direct.VM_BASE)
         c=MuseClient("fixture",base_url=direct.VM_BASE,allow_vm=True)

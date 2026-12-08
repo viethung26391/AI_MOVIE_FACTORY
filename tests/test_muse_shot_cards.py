@@ -47,6 +47,16 @@ class ShotCardsTests(unittest.TestCase):
             self.assertEqual([x.args[-1] for x in execute.call_args_list],["status","collect"])
             self.assertEqual(register.call_args.kwargs["shot"],{"episode":1,"scene":1,"version":1})
             self.assertEqual(cards.read(self.root)[self.task]["state"],"MEDIA_VERIFIED")
+    def test_collect_error_not_stuck_downloading(self):
+        self.receipt()
+        with patch.object(cards.direct.Direct,"from_saved"),patch.object(cards.direct,"execute",side_effect=[{"state":"completed","job":"job-1"},ValueError("fixture")]):
+            cards.observe(self.root,cards.pending(self.root)[0])
+        row=cards.read(self.root)[self.task]
+        self.assertEqual(row["state"],"RECOVERY_REQUIRED")
+        self.assertEqual(row["diagnostic_code"],"MEDIA_COLLECT_UNVERIFIED")
+        self.assertEqual(len(cards.pending(self.root)),1)
+        with patch.object(cards.master,"approved_refs",return_value={"CHAR_001":"master.png"}):
+            self.assertFalse(self.snapshot()["can_create"])
     def test_rejected_and_failed_offer_next_version(self):
         self.receipt()
         with patch.object(cards.master,"approved_refs",return_value={"CHAR_001":"master.png"}):

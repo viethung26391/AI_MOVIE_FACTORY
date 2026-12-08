@@ -233,6 +233,27 @@ def execute(center,root,manifest,task,action,allow_generation=False):
         row=json.loads(inside(root,evidence.name,{".json"}).read_text(encoding="utf-8"))
         if row["relative_path"]!=dest.name or media.file_sha256(inside(root,dest.name,{ext}))!=row["sha256"]:raise ValueError("Collected file changed")
         return row
+    if kind=="video":
+        # Stage downloads under a unique name. A failed decode cannot leave a
+        # new unverified final file that permanently blocks collection.
+        from .muse_studio_post import replace_checkpoint
+        tmp=root/(task+".recover-"+uuid.uuid4().hex+".mp4")
+        try:
+            try:
+                client.download(asset["assetId"],tmp,expected_kind=kind)
+            except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"MEDIA_DOWNLOAD_UNVERIFIED")) from None
+            try:
+                media.quiet_run([media._tool("ffmpeg"),"-nostdin","-v","error","-xerror","-i",str(tmp),"-map","0:v:0","-map","0:a?","-f","null","-"],capture_output=True,check=True,timeout=360)
+                sha=media.file_sha256(tmp)
+            except Exception as exc:raise DiagnosticError(diagnostic_code(exc,"MEDIA_DECODE_UNVERIFIED")) from None
+            if dest.exists():
+                if media.file_sha256(inside(root,dest.name,{ext}))!=sha:
+                    raise DiagnosticError("EXISTING_MEDIA_HASH_CONFLICT")
+            else:replace_checkpoint(tmp,dest)
+            row={"kind":kind,"decoded":True,"relative_path":dest.name,"sha256":sha}
+            save_new(evidence,row)
+            return row
+        finally:tmp.unlink(missing_ok=True)
     if dest.exists():raise ValueError("Unverified existing media; do not overwrite")
     try:
         client.download(asset["assetId"],dest,expected_kind=kind)
