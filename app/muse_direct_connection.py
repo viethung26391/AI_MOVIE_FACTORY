@@ -212,7 +212,11 @@ def execute(center,root,manifest,task,action,allow_generation=False):
     if action=="status":return {"state":str(r.get("status","UNKNOWN")),"job":receipt["job"],"account_id":observed_account(r),"diagnostic_code":provider_diagnostic(r) if r.get("status")=="failed" else None}
     if r.get("status")!="completed":raise ValueError("Task not completed")
     assets=r.get("result",{}).get("assets",[])
-    if len(assets)!=1:raise ValueError("Expected one media result")
+    if len(assets)!=1:
+        if kind=="video" and len(assets)>1:
+            from . import muse_multi_video
+            return muse_multi_video.recover(root,receipt["manifest"],task,receipt["job"],assets,client)
+        raise ValueError("Expected one media result")
     asset=assets[0];mime=asset.get("mime")
     ext={"image/png":".png","image/jpeg":".jpg","image/webp":".webp","video/mp4":".mp4"}.get(mime)
     if not ext or asset.get("type")!=kind:raise ValueError("Unexpected media type")

@@ -41,7 +41,7 @@ class DesktopTests(unittest.TestCase):
             receipt=json.loads((root/(task+".direct.receipt.json")).read_text(encoding="utf-8"))
             self.assertEqual(receipt["manifest"]["prompt"],sent)
             self.assertEqual(direct.execute(center,root,manifest,task,"status")["state"],"completed")
-            with self.assertRaisesRegex(ValueError,"Expected one media result"):
+            with self.assertRaisesRegex(ValueError,"MULTI_VIDEO_INVALID_ASSET"):
                 direct.execute(center,root,manifest,task,"collect")
             client.download.assert_not_called()
             client.video.assert_called_once()

@@ -272,7 +272,7 @@ def reconcile(root,pilot):
                     item.update(version=r["next_version"],state="QUEUED",retry_count=n+1,retry_at=time.time()+15,last_failure=v.get("diagnostic_code"))
                 else:item.update(state="FAILED",last_failure=v.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN")
                 changed=True
-            elif phase=="SUBMISSION_UNVERIFIED":
+            elif phase in ("SUBMISSION_UNVERIFIED","MULTI_VIDEO_REVIEW"):
                 item["state"]="UNVERIFIED";changed=True
         if not any(i["state"] in ("QUEUED","DISPATCHING","SENT") for k,i in q["items"].items() if not q.get("whole_episode") or k==str(q.get("unit"))):
             q["running"]=False;changed=True

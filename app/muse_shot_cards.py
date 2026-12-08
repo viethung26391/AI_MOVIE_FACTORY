@@ -5,7 +5,7 @@ from . import muse_studio_post as post, muse_master_live as master, muse_direct_
 INDEX="SHOT_PROGRESS.json"
 BINDING=re.compile(r"ep-(\d+)-sc-(\d+)(?:-v(\d+))?\.binding\.json")
 TASK=re.compile(r"shot-[0-9a-f]{40}")
-TERMINAL={"FAILED","MEDIA_VERIFIED"}
+TERMINAL={"FAILED","MEDIA_VERIFIED","MULTI_VIDEO_REVIEW"}
 
 def read(root):
     if not (root/INDEX).exists():return {}
@@ -77,7 +77,7 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_ep
                 attempted=(root/(task+".submit.json")).exists()
                 phase=("APPROVED" if source.get("approved") else "REJECTED" if source.get("rejected") else "REVIEW_REQUIRED") if source else rec.get("state") or ("PROCESSING" if receipt else "SUBMISSION_UNVERIFIED" if attempted else "PREPARED")
                 if source and not source.get("rejected") and not auto.current(root,source,latest_sources):phase="STALE"
-                versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"diagnostic_code":rec.get("diagnostic_code"),"failed_at":rec.get("failed_at"),"source":source})
+                versions.append({"version":b["version"],"task":task,"state":phase,"job":rec.get("job"),"account_id":rec.get("account_id"),"diagnostic_code":rec.get("diagnostic_code"),"failed_at":rec.get("failed_at"),"part_count":rec.get("part_count"),"source":source})
             latest=versions[-1] if versions else None
             acceptance=full and planner.acceptance_exists(root,ep) and (not latest or (latest["state"] in ("PREPARED","SUBMISSION_UNVERIFIED") and latest["version"]==1))
             if acceptance:blocked=blocked or "Có biên nhận nghiệm thu: nhận lại video trước khi tạo mới"
@@ -117,10 +117,15 @@ def observe(root,b):
                     save(root,index);return
             post.register(root,result["relative_path"],manifest["size"],"DIRECT_MUSE_VERIFIED",result["sha256"],task,shot={k:b[k] for k in ("episode","scene","version")})
             row["state"]="MEDIA_VERIFIED"
+            if result.get("recovery")=="ORDERED_SEGMENTS":row["part_count"]=len(result["parts"])
         elif phase=="started":row["state"]="PROCESSING"
         else:row["state"]="STATUS_UNKNOWN"
         row.pop("error",None)
     except Exception as exc:
+        from .muse_multi_video import ReviewRequired
+        if isinstance(exc,ReviewRequired):
+            row.update(state="MULTI_VIDEO_REVIEW",diagnostic_code=exc.code,part_count=exc.count)
+            save(root,index);return
         row["diagnostic_code"]=direct.diagnostic_code(exc,"STATUS_UNAVAILABLE")
         row["error"]="STATUS_OR_MEDIA_UNVERIFIED"
         if row.get("state")!="DOWNLOADING":row["state"]="RECOVERY_REQUIRED"

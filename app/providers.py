@@ -164,6 +164,14 @@ def _normalize_job(raw, kind):
              'image/png')) if isinstance(media_url,str) else 'application/octet-stream'
     assets = ([{'type': kind, 'assetId': media_url, 'mime': mime}]
               if isinstance(media_url, str) and media_url else [])
+    if kind == 'video':
+        from .muse_multi_video import video_assets
+        try:
+            explicit = video_assets(raw)
+            if explicit is not None:assets = explicit
+        except ValueError:
+            # Never fall back to a singular URL when collection evidence conflicts.
+            assets = []
     if status == 'completed' and not assets:
         status = 'UNKNOWN'  # Never silently mark a media-less response as finished.
     return {'jobid': jid, 'id': jid, 'status': status,
