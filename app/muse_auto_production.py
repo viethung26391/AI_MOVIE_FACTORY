@@ -165,8 +165,8 @@ def dispatch_capacity(pool,active):
     capacity=max(0,1-active)
     return {"pool_state":pool.get("state","UNKNOWN"),"accounts":len(accounts),"free":None,"local_active":active,"capacity":capacity,"reason":"CONSERVATIVE_SINGLE_SLOT" if capacity else "LOCAL_CHECKPOINT_LIMIT"}
 
-def queue_view(root,ep,whole_episode=False):
-    q=read(root)["episodes"].get(str(ep),{})
+def queue_view(root,ep,whole_episode=False,*,modes=None):
+    q=(read(root)["episodes"] if modes is None else modes).get(str(ep),{})
     if whole_episode and not q.get("whole_episode"):q={}
     items=q.get("items",{})
     if whole_episode:items={k:v for k,v in items.items() if k==str(q.get("unit"))}

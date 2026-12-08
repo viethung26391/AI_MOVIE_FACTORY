@@ -90,16 +90,14 @@ def waveform_raw(source,path,frames):
     peaks=audio_peaks(source,frames)
     progress.stage("Tạo sóng âm",frames,"frame")
     width,height=180,32
+    # Precompute the exact same RGB cells; no change to waveform data or pixels.
+    dark=b"\x10\x18\x20";green=b"\x78\xe1\xb3";yellow=b"\xff\xdc\x52"
+    cells=[[((green if abs(y-16)<=v else dark)*2+dark) for v in range(16)] for y in range(height)]
+    marker=yellow*2+dark
     with path.open("xb") as out:
         for n in range(frames):
             heights=[max(0,round(15*peaks[i]/32768)) if 0<=i<len(peaks) else 0 for i in range(n-30,n+30)]
-            for y in range(height):
-                row=bytearray()
-                for i,v in enumerate(heights):
-                    color=b"\x78\xe1\xb3" if abs(y-16)<=v else b"\x10\x18\x20"
-                    if i==30:color=b"\xff\xdc\x52"
-                    row.extend(color*2+b"\x10\x18\x20")
-                out.write(row)
+            out.write(b"".join(b"".join(marker if i==30 else row[v] for i,v in enumerate(heights)) for row in cells))
             if n%15==0 or n==frames-1:progress.advance(n+1)
     return width,height
 

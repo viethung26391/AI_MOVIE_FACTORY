@@ -120,12 +120,15 @@ def observed_account(response):
     raw=response.get("gateway_raw",{})
     return observed_id(raw.get("account_id")) if isinstance(raw,dict) else None
 
-def pool_snapshot():
+def pool_snapshot(isolated=False):
     from datetime import datetime, timezone
     stamp=datetime.now(timezone.utc).isoformat()
-    if _config is None:return {"state":"TOKEN_REQUIRED","accounts":[],"observed_at":stamp}
+    configured=_config
+    if configured is None:return {"state":"TOKEN_REQUIRED","accounts":[],"observed_at":stamp}
+    client=None
     try:
-        raw=_config.pool_health()
+        client=configured.fork() if isolated else configured
+        raw=client.pool_health()
         if not isinstance(raw,dict) or not isinstance(raw.get("accounts"),list):raise ValueError("Pool schema invalid")
         from .muse_pool_diagnostics import flag, cooldown
         accounts=[];seen=set()
@@ -147,6 +150,10 @@ def pool_snapshot():
                              "job_id":jid,"job_field_invalid":invalid,"eligible":eligibility})
         return {"state":"OBSERVED","accounts":accounts,"observed_at":stamp}
     except Exception as exc:return {"state":"UNAVAILABLE","reason":error_code(exc),"accounts":[],"observed_at":stamp}
+    finally:
+        if isolated and client is not None:
+            try:client.session.close()
+            except Exception:pass
 
 class Direct:
     def __init__(self,client):self.client=client

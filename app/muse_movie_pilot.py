@@ -9,7 +9,8 @@ HTML = Path(__file__).resolve().parents[1] / "web" / "muse_movie_factory.html"
 TOOL = "movie"
 ALLOWED_DURATIONS = (5, 6, 8, 10)
 ASPECTS = {"16:9": (1280, 720), "9:16": (720, 1280)}
-lock = threading.Lock()
+from app.muse_responsiveness import EngineGate, needs_dispatch, fingerprint
+lock = EngineGate()
 
 def digest(obj):
     return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
@@ -109,7 +110,7 @@ def run_action(data, base, batch=None):
     if action == "muse_monitor":
         from app.muse_direct_connection import pool_snapshot,observed_id
         from app.muse_studio_post import inside
-        snapshot=pool_snapshot()
+        snapshot=pool_snapshot(isolated=True)
         p,aspect=data.get("project"),data.get("aspect")
         links={}
         if isinstance(p,dict) and aspect in ASPECTS:
@@ -189,8 +190,9 @@ def run_action(data, base, batch=None):
         from app import muse_auto_production as auto
         full=data.get("whole_episode") is True
         r=muse_shot_cards.snapshot(root,p,aspect,sys.modules[__name__],mode_episode=data.get("episode",1),connect=data.get("strict"),whole_episode=full)
-        r["queue"]=auto.queue_view(root,data.get("episode",1),full)
-        if full:r["episode_queues"]={str(e["episodeNumber"]):auto.queue_view(root,e["episodeNumber"],True) for e in p["episodes"]}
+        modes=auto.read(root)["episodes"]
+        r["queue"]=auto.queue_view(root,data.get("episode",1),full,modes=modes)
+        if full:r["episode_queues"]={str(e["episodeNumber"]):auto.queue_view(root,e["episodeNumber"],True,modes=modes) for e in p["episodes"]}
         from app import muse_frame_editor as frame
         qa=frame.load_qa(root)
         for row in r["scenes"]:
@@ -432,6 +434,7 @@ def serve(base,desktop=False):
                     if closing.is_set():return
                     if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
                     if lifecycle.pending(base,root.name) or lifecycle.deleted(root):continue
+                    if (root/"POST_IMPORT_PROJECT.json").is_file():continue
                     if not (root/masters.JOBS).is_file() and not (root/auto.QUEUE).is_file() and not (root/mq.QUEUE).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
                     if not lock.acquire(blocking=False):break
                     try:
@@ -450,13 +453,16 @@ def serve(base,desktop=False):
                                 index[n]=index.pop(n)
                                 masters.save_jobs(root,index)
                         if ((root/auto.QUEUE).is_file() or (root/mq.QUEUE).is_file()) and not closing.is_set():
+                            mq.reconcile(root,sys.modules[__name__])
+                            auto.pause_legacy(root)
+                            auto.reconcile(root,sys.modules[__name__])
+                            if not needs_dispatch(mq.read(root),auto.read(root)):
+                                scheduler_status[root.name]={"reason":"IDLE_NO_DISPATCH"}
+                                continue
                             pool=direct.pool_snapshot()
                             from datetime import datetime, timezone
                             metrics=pd.metrics(pool,pd.load_summary(base))
                             scheduler_status[root.name]={**metrics,"observed_at":datetime.now(timezone.utc).isoformat()}
-                            mq.reconcile(root,sys.modules[__name__])
-                            auto.pause_legacy(root)
-                            auto.reconcile(root,sys.modules[__name__])
                             master_capacity=metrics["capacity"]
                             # Reserve up to the observed shared slot budget, then send concurrently.
                             batch=parallel.Batch(master_capacity)
@@ -480,6 +486,7 @@ def serve(base,desktop=False):
     threading.Thread(target=master_recovery,daemon=True,name="muse-master-recovery").start()
     session=secrets.token_urlsafe(32)
     tickets={}
+    monitor_gate=threading.Lock()
     page=HTML.read_text(encoding="utf-8")
     panel=r"""<script>
 
@@ -581,7 +588,7 @@ window.museShotCards=(host,review=false)=>{
    q('shotSummary').textContent+=' · SONG SONG LUÔN BẬT · 1 VIDEO/TẬP';
    q('episodeOverview').innerHTML='<b>HÀNG ĐỢI TOÀN SERIES · '+allEpisodes.length+' TẬP</b><div class="studio-tools">'+allEpisodes.map(r=>{const qi=episodeQueues[String(r.episode)]?.items?.[r.scene];return '<button data-jump-ep="'+r.episode+'" '+(r.episode===boundEpisode?'class="primary"':'')+'>EP '+r.episode+' · '+r.duration+'s · '+esc(qi?.state||labels[phase(r)]||phase(r))+'</button>'}).join('')+'</div>';
    q('episodeOverview').onclick=e=>{const b=e.target.closest('[data-jump-ep]');if(b){const selector=document.getElementById('studioEpisode');if(selector){selector.value=String(boundProject.episodes.findIndex(x=>x.episodeNumber===Number(b.dataset.jumpEp)));selector.dispatchEvent(new Event('change'))}}};
-   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
+   const m=queue.scheduler||{},reasons={READY:'Sẵn sàng gửi',NO_ELIGIBLE_IDLE_ACCOUNT:'Chờ tài khoản đủ điều kiện',LOCAL_CHECKPOINT_LIMIT:'Chờ checkpoint đang xử lý',CONSERVATIVE_SINGLE_SLOT:'Pool chưa xác minh, giới hạn một slot',WORKER_ERROR:'Lỗi worker',TOKEN_REQUIRED:'Chưa kết nối Muse',WAITING_WORKER:'Chờ kiểm tra pool',IDLE_NO_DISPATCH:'Không có nhiệm vụ cần gửi',WAITING_VERIFIED_POOL:'Chưa xác minh pool Muse',POOL_FIELDS_UNVERIFIED:'Thiếu dữ liệu xác minh tài khoản',LOCAL_SCAN_ERROR:'Lỗi đọc checkpoint cục bộ'};
    const counts=Number.isInteger(m.capacity)?' · Slot gửi: '+m.capacity+(Number.isInteger(m.free)?' / '+m.accounts+' tài khoản (rảnh '+m.free+')':'')+' · Checkpoint: '+m.local_active:'';
    q('shotSummary').textContent+=' · '+(reasons[m.reason]||'Chưa đọc trạng thái điều phối')+counts+(m.error_type?' · '+m.error_type:'');
   }
@@ -657,7 +664,7 @@ window.museShotCards=(host,review=false)=>{
   q('scenePause').onclick=()=>act(()=>call('queue_pause'));
   q('sceneResume').onclick=()=>act(()=>call('queue_resume'));
  }
- async function tick(){if(!alive())return;await refresh();if(alive())setTimeout(tick,5000)}
+ async function tick(){if(!alive())return;if(!document.hidden)await refresh();if(alive())setTimeout(tick,queue.running?5000:12000)}
  tick();
 };
 window.museShotLive=host=>window.museShotCards(host,false);
@@ -1012,8 +1019,8 @@ window.musePostWorkspace=async(host,step,localContext=null)=>{
     }
    }
    await sync();drawFrameWorkspace();
-   async function tick(){if(!alive())return;if(!busy&&!host.contains(document.activeElement)){try{await sync()}catch(e){if(alive())q('postResult').textContent=e.message}}if(alive())setTimeout(tick,6000)}
-   setTimeout(tick,6000);
+   async function tick(){if(!alive())return;if(!busy&&!document.hidden&&!host.contains(document.activeElement)){try{await sync()}catch(e){if(alive())q('postResult').textContent=e.message}}if(alive())setTimeout(tick,complete()?20000:8000)}
+   setTimeout(tick,complete()?20000:8000);
   }else if(step===14){
    host.innerHTML='<div class="cinema-upscale"><section class="cinema-preview"><div class="cinema-panelbar"><b>PHIM GỐC · 720p</b><span class="tag">NGUỒN ĐÃ KHÓA</span></div><div id="upSource">'+video(null)+'</div><div id="upSourceMeta" class="muted small">Chưa có bản dựng</div></section><section class="cinema-preview"><div class="cinema-panelbar"><b>XEM BẢN NÂNG ĐỘ PHÂN GIẢI</b><span id="upTargetLabel" class="tag">2K</span></div><div id="postPreview">'+video(null)+'</div><div id="upOutputMeta" class="muted small">Chưa upscale</div></section><section class="studio-panel upscale-controls"><h3>Nâng độ phân giải bản dựng 720p</h3><p>Không dựng lại timeline, không gọi Muse. FFmpeg Lanczos, không phải AI Super Resolution.</p><label class="label">Bản dựng</label><select id="draftSelect">'+options(drafts,d.draft)+'</select><label class="label">Độ phân giải</label><select id="upRes"><option>1080p</option><option>2K</option><option>4K</option></select><div class="studio-tools">'+btn('upRun','Nâng độ phân giải','class="primary"')+'</div>'+result+'</section></div>';
    q('upRes').value=d.resolution;const targetLabel=()=>{const heights={'1080p':1080,'2K':1440,'4K':2160},h=heights[d.resolution],w=Math.round(h*16/9);q('upTargetLabel').textContent=d.resolution+' · '+(boundAspect==='9:16'?h+'×'+w:w+'×'+h)};q('upRes').onchange=()=>{d.resolution=q('upRes').value;targetLabel();showSource()};targetLabel();
@@ -1100,9 +1107,10 @@ async function monitor(){
   const res=await fetch('/pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Session':SESSION},body:JSON.stringify({action:'muse_monitor',project,aspect})});
   const x=await res.json();if(!res.ok)throw Error(x.error);
   window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:x}));
- }catch(e){window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:{state:'UNAVAILABLE',accounts:[]}}))}finally{monitorBusy=false}
+ }catch(e){if(e.message!=='Pilot busy')window.dispatchEvent(new CustomEvent('muse-pool-update',{detail:{state:'UNAVAILABLE',accounts:[]}}))}finally{monitorBusy=false}
 }
-setInterval(()=>{if(document.querySelector('#masterGrid'))window.museMasterRegistry().catch(()=>{});monitor()},6000);
+setInterval(()=>{if(!document.hidden&&document.querySelector('#masterGrid'))window.museMasterRegistry().catch(()=>{})},8000);
+setInterval(()=>{if(!document.hidden)monitor()},15000);
 monitor();
 
 window.museConnectionSettings=()=>{
@@ -1137,12 +1145,12 @@ if(DESKTOP_FLAG){
         def media_get(self,ticket):
             entry=tickets.get(ticket)
             if not entry:return self.reply(404,{"error":"Media not found"})
-            path,root,stat_key=entry
+            path,root,stat_key,expected_hash=entry
             from app.muse_studio_post import inside
             try:
                 p=inside(root,path.relative_to(root).as_posix(),{".mp4",".mov",".mkv",".png",".jpg",".jpeg",".webp"})
                 st=p.stat()
-                if (st.st_size,st.st_mtime_ns)!=stat_key:raise ValueError("Media changed")
+                if fingerprint(st)!=stat_key:raise ValueError("Media changed")
                 size=st.st_size
                 start,end=0,size-1
                 request_range=self.headers.get("Range")
@@ -1185,16 +1193,15 @@ if(DESKTOP_FLAG){
             def ticket(row):
                 try:
                     p=inside(root,row["path"],{".mp4",".mov",".mkv",".png",".jpg",".jpeg",".webp"})
-                    before=p.stat()
-                    if file_sha256(p)!=row.get("sha256",row.get("id")):return None
-                    st=p.stat()
-                    if (before.st_size,before.st_mtime_ns)!=(st.st_size,st.st_mtime_ns):return None
-                    entry=(p,root,(st.st_size,st.st_mtime_ns))
-                    # Reuse unchanged verified preview ticket across polling; avoid invalidating playback.
+                    before=fingerprint(p.stat())
+                    expected=row.get("sha256",row.get("id"))
+                    if not isinstance(expected,str) or not re.fullmatch(r"[0-9a-f]{64}",expected):return None
+                    entry=(p,root,before,expected)
+                    # Preview-only reuse. All submit, approval and export validation
+                    # still perform fresh hashes via their existing verification paths.
                     for old,record in list(tickets.items()):
-                        if record==entry:
-                            tickets[old]=tickets.pop(old)
-                            return "/media/"+old
+                        if record==entry:return "/media/"+old
+                    if file_sha256(p)!=expected or fingerprint(p.stat())!=before:return None
                     t=secrets.token_urlsafe(32)
                     if len(tickets)>=1024:tickets.pop(next(iter(tickets)))
                     tickets[t]=entry
@@ -1227,7 +1234,7 @@ if(DESKTOP_FLAG){
                     from urllib.parse import unquote
                     self.close_connection=True
                     if self.headers.get("Content-Type")!="application/octet-stream" or not 0<n<=muse_post_import.MAX_BYTES:raise ValueError("Invalid video upload size or type")
-                    if closing.is_set() or not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy; try again"})
+                    if closing.is_set() or not lock.acquire(timeout=1.5):return self.reply(409,{"error":"Pilot busy; try again"})
                     try:
                         if closing.is_set():return self.reply(503,{"error":"Studio closing"})
                         self.connection.settimeout(120)
@@ -1241,7 +1248,13 @@ if(DESKTOP_FLAG){
                 if not 0<n<=8*1024*1024:raise ValueError("Request size")
                 d=json.loads(self.rfile.read(n))
                 if closing.is_set():return self.reply(503,{"error":"Studio closing"})
-                if not lock.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy"})
+                # Pool diagnostics only: independent HTTP session, no project mutations,
+                # no use of this read as scheduler authorization.
+                if d.get("action")=="muse_monitor":
+                    if not monitor_gate.acquire(blocking=False):return self.reply(409,{"error":"Pilot busy"})
+                    try:return self.reply(200,run_action(d,base))
+                    finally:monitor_gate.release()
+                if not lock.acquire(timeout=1.5):return self.reply(409,{"error":"Pilot busy"})
                 try:
                     if closing.is_set():return self.reply(503,{"error":"Studio closing"})
                     if desktop and d.get("action")=="desktop_exit":

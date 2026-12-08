@@ -42,6 +42,11 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_ep
         key=(b["episode"],b["scene"])
         by_scene.setdefault(key,[]).append(b)
     sources=post.state(root)["sources"]
+    by_task={}
+    for source in sources.values():by_task.setdefault(source.get("task"),source)
+    # Reuse a Master verification only inside this single snapshot.
+    # Every actual submit still re-verifies the selected refs.
+    verified={}
     result=[]
     from . import muse_episode_planner as planner
     for e in project["episodes"]:
@@ -56,8 +61,12 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_ep
             required=[];missing=[];blocked=None
             try:
                 _,_,_,required=pilot.prepare_spec({"project":project,"aspect":aspect,"episode":ep,"scene":sc,"whole_episode":full})
-                approved=master.approved_refs(root,required)
-                missing=[n for n in required if n not in approved]
+                for name in required:
+                    if name not in verified:
+                        try:verified[name]=(name in master.approved_refs(root,[name]),None)
+                        except (ValueError,KeyError,OSError) as exc:verified[name]=(False,str(exc)[:180])
+                    if verified[name][1] is not None:raise ValueError(verified[name][1])
+                missing=[n for n in required if not verified[n][0]]
             except (ValueError,KeyError,OSError) as exc:
                 blocked=str(exc)[:180]
             if full:
@@ -72,7 +81,7 @@ def snapshot(root,project,aspect,pilot,*,mode_episode=None,connect=None,whole_ep
             for b in entries:
                 task=b["task"]
                 rec=progress.get(task,{})
-                source=next((v for v in sources.values() if v.get("task")==task),None)
+                source=by_task.get(task)
                 receipt=(root/(task+".direct.receipt.json")).exists()
                 attempted=(root/(task+".submit.json")).exists()
                 phase=("APPROVED" if source.get("approved") else "REJECTED" if source.get("rejected") else "REVIEW_REQUIRED") if source else rec.get("state") or ("PROCESSING" if receipt else "SUBMISSION_UNVERIFIED" if attempted else "PREPARED")
