@@ -125,3 +125,36 @@ def dispatch(root,pilot,capacity,batch=None):
                 q["state"]="BLOCKED";q["error"]=direct.diagnostic_code(exc,"QUEUE_PRECHECK_FAILED")
         write(root,d);return True
     return False
+
+def audit(base):
+    """Read-only queue evidence, no prompts, tokens or provider requests."""
+    from . import muse_project_lifecycle as lifecycle
+    out=[]
+    for root in sorted(base.glob("muse-direct-*")):
+        if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
+        if lifecycle.pending(base,root.name) or lifecycle.deleted(root):continue
+        try:
+            d=read(root);index=m.jobs(root);rows=m.read(root);items=[]
+            for name in sorted(set(index)|set(d["items"])):
+                j=index.get(name,{});q=d["items"].get(name,{})
+                task=j.get("task")
+                import re
+                valid=isinstance(task,str) and bool(re.fullmatch(r"master-[0-9a-f]{40}",task))
+                marker=bool(valid and (root/(task+".submit.json")).is_file())
+                receipt=bool(valid and (root/(task+".direct.receipt.json")).is_file())
+                state=j.get("state")
+                if state=="MEDIA_VERIFIED" and q.get("state") not in ("QUEUED","DISPATCHING","BLOCKED"):continue
+                items.append({"master":name,"queue_state":q.get("state"),"job_state":state,"task":task if valid else None,
+                    "attempt_marker":marker,"provider_receipt":receipt,"provider_job":bool(j.get("job")),
+                    "submission_state":j.get("submission_state"),"diagnostic":q.get("error") or j.get("diagnostic_code") or q.get("last_failure"),
+                    "retry_count":q.get("retry_count",0),"retry_wait_seconds":max(0,round(q.get("retry_at",0)-time.time())),
+                    "approved":bool(rows.get(name,{}).get("approved"))})
+            if items:out.append({"project_id":root.name,"running":bool(d.get("running")),"items":items})
+        except Exception as exc:out.append({"project_id":root.name,"audit_error":type(exc).__name__})
+    return out
+
+if __name__=="__main__":
+    import argparse
+    from pathlib import Path
+    ap=argparse.ArgumentParser();ap.add_argument("--root",required=True);args=ap.parse_args()
+    print(json.dumps({"generation_sent":False,"projects":audit(Path(args.root).resolve())},ensure_ascii=True,indent=2))
