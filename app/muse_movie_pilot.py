@@ -88,6 +88,10 @@ def preflight():
 
 def run_action(data, base):
     action = data["action"]
+    if action in ("project_trash_list","project_restore"):
+        from app import muse_project_lifecycle as lifecycle
+        if action=="project_trash_list":return {"state":"PROJECT_TRASH","snapshots":lifecycle.snapshot_list(base)}
+        return lifecycle.restore(base,data,sys.modules[__name__])
     if action == "preflight":
         return preflight()
     if action == "muse_monitor":
@@ -131,9 +135,19 @@ def run_action(data, base):
     # Immutable project identity. Re-importing identical JSON resolves to same directory.
     project = "muse-direct-" + digest({"project":p,"aspect":aspect})[:24]
     root = base / project
+    from app import muse_project_lifecycle as lifecycle
+    if action=="project_repair":
+        if data.get("confirm") is not True:raise ValueError("Xác nhận khôi phục checkpoint")
+        return lifecycle.repair(base,root)
+    if lifecycle.pending(base,project):
+        if action=="project_manage":return {"state":"PROJECT_MANAGEMENT","root":str(root),"pending":True,"deleted":False,"blockers":[],"snapshots":lifecycle.snapshot_list(base,project),"episodes":lifecycle.episodes(p)}
+        raise ValueError("Có thao tác quản lý dở dang. Mở Quản lý phim để khôi phục.")
     root.mkdir(exist_ok=True)
     if root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:
         raise ValueError("Unsafe project path")
+    if action=="project_manage":return lifecycle.inspect(base,root,p,aspect)
+    if action=="project_reset":return lifecycle.reset(base,root,p,aspect,data)
+    if lifecycle.deleted(root):raise ValueError("Dự án trong thùng rác. Khôi phục hoặc tạo lại toàn bộ từ Quản lý phim.")
     if action=="shot_list":
         from app import muse_shot_cards
         from app import muse_auto_production as auto
@@ -254,6 +268,8 @@ def run_action(data, base):
     paths = [safe_project_path(root,bindings[n]) for n in names]
     from app.media import file_sha256
     task = "shot-" + digest({"project":project,"ep":data["episode"],"scene":data["scene"],"refs":[file_sha256(x) for x in paths]})[:40]
+    generation=lifecycle.generation(root,"shot",data["episode"])
+    if generation:task="shot-"+digest({"base_task":task,"generation":generation})[:40]
     if proof:
         task="shot-"+digest({"base_task":task,"lineage":proof})[:40]
     if version>1:task="shot-"+digest({"base_task":task,"version":version})[:40]
@@ -328,6 +344,7 @@ def serve(base,desktop=False):
     scheduler_status={}
     def master_recovery():
         from app import muse_master_live as masters, muse_direct_connection as direct, muse_shot_cards as shots, muse_auto_production as auto, muse_master_queue as mq
+        from app import muse_project_lifecycle as lifecycle
         cursor={}
         turn=0
         # Recover receipts, then dispatch only explicitly authorized persisted queue items.
@@ -338,6 +355,7 @@ def serve(base,desktop=False):
                 for root in base.glob("muse-direct-*"):
                     if closing.is_set():return
                     if not root.is_dir() or root.is_symlink() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&1024:continue
+                    if lifecycle.pending(base,root.name) or lifecycle.deleted(root):continue
                     if not (root/masters.JOBS).is_file() and not (root/auto.QUEUE).is_file() and not (root/mq.QUEUE).is_file() and not any(root.glob("ep-*-sc-*.binding.json")):continue
                     if not lock.acquire(blocking=False):break
                     try:
@@ -543,6 +561,8 @@ healthBtn.onclick=checkConnection;checkConnection();
 
 // One authoritative post workspace, mounted inside steps 4–7. No modal.
 const postDrafts=new WeakMap();
+window.museForgetProjectDrafts=(p,root,episodes)=>{postDrafts.delete(p);for(const ep of episodes||[]){try{localStorage.removeItem("HUNGPV_TIMELINE_V25:"+root+":"+ep)}catch(_){}}};
+window.museProjectAdmin=async(action,extra={})=>{for(let attempt=0;attempt<8;attempt++){const res=await fetch("/pilot",{method:"POST",headers:{"Content-Type":"application/json","X-Local-Session":SESSION},body:JSON.stringify({action,project,aspect,...extra})});const x=await res.json();if(res.status===409&&x.error==="Pilot busy"&&attempt<7){await new Promise(r=>setTimeout(r,500+attempt*250));continue}if(!res.ok)throw Error(x.error||"Không xử lý được dự án");return x}};
 window.musePostWorkspace=async(host,step)=>{
  const boundProject=project,boundAspect=aspect,boundEpisode=ep,episode=project.episodes[ep].episodeNumber;
  let map=postDrafts.get(project);if(!map){map=new Map();postDrafts.set(project,map)}
@@ -1027,6 +1047,11 @@ if(DESKTOP_FLAG){
                         threading.Thread(target=self.server.shutdown,daemon=True).start()
                         return
                     r=run_action(d,base)
+                    if r.get("state") in ("PROJECT_RESET","PROJECT_RESTORED","PROJECT_REPAIRED"):
+                        affected=Path(r["root"])
+                        for key,entry in list(tickets.items()):
+                            if entry[1]==affected:tickets.pop(key,None)
+                        scheduler_status.pop(affected.name,None)
                     if r.get("state")=="SHOT_REGISTRY":
                         from app import muse_direct_connection as direct
                         key="muse-direct-"+digest({"project":d["project"],"aspect":d["aspect"]})[:24]
