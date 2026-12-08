@@ -11,7 +11,7 @@ def write(root,d):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,root/QUEUE)
+        post.replace_checkpoint(tmp,root/QUEUE)
     finally:tmp.unlink(missing_ok=True)
 def key(ep,sc):return (ep,sc)
 def scene_map(p):
@@ -198,6 +198,8 @@ def queue_episodes(root,p,aspect,data,rows):
         v=r["versions"][-1] if r["versions"] else None
         phase=v["state"] if v else "NEW"
         old=q["items"].get(str(r["scene"]),{})
+        if phase=="FAILED" and v.get("diagnostic_code")=="CONTENT_POLICY":
+            skipped.append(ep);continue
         if r.get("blocked") or phase not in ("NEW","PREPARED","REJECTED","FAILED") or (phase in ("REJECTED","FAILED") and data.get("retry") is not True) or (old.get("version")==r["next_version"] and old.get("state") in ("QUEUED","DISPATCHING","SENT","UNVERIFIED")):
             skipped.append(ep);continue
         q["items"][str(r["scene"])]={"version":r["next_version"],"state":"QUEUED"}
@@ -265,7 +267,7 @@ def reconcile(root,pilot):
                 item["state"]="DONE";changed=True
             elif phase=="FAILED":
                 n=item.get("retry_count",0)
-                if retryable(v) and n<RETRY_LIMIT and r["can_create"]:
+                if (retryable(v) or (q.get("whole_episode") and v.get("diagnostic_code")=="DURATION_MISMATCH")) and n<RETRY_LIMIT and r["can_create"]:
                     # Old failed receipt and task remain intact; new version is unique.
                     item.update(version=r["next_version"],state="QUEUED",retry_count=n+1,retry_at=time.time()+15,last_failure=v.get("diagnostic_code"))
                 else:item.update(state="FAILED",last_failure=v.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN")

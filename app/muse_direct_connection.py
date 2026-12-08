@@ -92,7 +92,8 @@ def diagnostic_code(value, fallback="PROVIDER_REASON_UNKNOWN"):
     if m:return "HTTP_"+m.group(1)
     for code,pattern in (
         ("ASPECT_CONFLICT",r"aspect.ratio.*(?:conflict|mismatch|contradict)|(?:9:16|16:9).*冲突|比例.*冲突"),
-        ("CONTENT_POLICY",r"content.policy|safety|moderation|policy.violation|blocked.prompt|nsfw"),
+        ("CONTENT_POLICY",r"content.policy|safety|moderation|policy.violation|blocked.prompt|nsfw|违反.*政策|内容审核"),
+        ("PROVIDER_DECLINED",r"做不出来|无法生成|不能生成|换个.*方向|unable to generate this|cannot create this video"),
         ("QUOTA_OR_CREDIT",r"quota|credit|insufficient.balance|out.of.balance|resource.exhausted"),
         ("NO_AVAILABLE_ACCOUNT",r"no.available.account|no.eligible|no.idle.account|all.accounts.busy|pool.exhausted"),
         ("RATE_LIMIT",r"rate.limit|too.many.requests|throttl"),

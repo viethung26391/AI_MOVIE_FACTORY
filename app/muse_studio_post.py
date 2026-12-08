@@ -26,6 +26,18 @@ def state(root):
         return json.loads(p.read_text(encoding="utf-8"))
     return {"sources":{},"exports":[]}
 
+def replace_checkpoint(tmp,dest):
+    """Retry only atomic filesystem replacement, never a provider request."""
+    import time
+    delays=(0.05,0.10,0.20,0.40,0.80,1.0,1.0,1.0)
+    for attempt in range(len(delays)+1):
+        try:
+            os.replace(tmp,dest)
+            return
+        except PermissionError as exc:
+            if getattr(exc,"winerror",None) not in (5,32,33) or attempt==len(delays):raise
+            time.sleep(delays[attempt])
+
 def save(root,d):
     p=root/"POST_REGISTRY.json"
     if p.exists():inside(root,p.name,{".json"})
@@ -33,7 +45,7 @@ def save(root,d):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,p)
+        replace_checkpoint(tmp,p)
     finally:tmp.unlink(missing_ok=True)
 
 def verify(root,rel,aspect,sha=None,decode=False):

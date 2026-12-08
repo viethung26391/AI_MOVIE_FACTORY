@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 def now():return datetime.now(timezone.utc).isoformat()
 from . import media
+from .muse_studio_post import replace_checkpoint
 
 IMAGE_CATEGORIES={"character","expression","outfit","location","prop","vehicle","creature","vfx","style"}
 IMAGE_EXT={".png",".jpg",".jpeg",".webp"}
@@ -23,7 +24,7 @@ def write(root,rows):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(rows,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,p)
+        replace_checkpoint(tmp,p)
     finally:tmp.unlink(missing_ok=True)
 
 def checked_image(root,row,decode=False):
@@ -59,7 +60,7 @@ def save_jobs(root,rows):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(rows,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,root/JOBS)
+        replace_checkpoint(tmp,root/JOBS)
     finally:tmp.unlink(missing_ok=True)
 
 def task_for(project,name,prompt,pilot,version=1,root=None):

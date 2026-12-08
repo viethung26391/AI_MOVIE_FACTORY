@@ -13,7 +13,7 @@ def write(root,d):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(d,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,root/QUEUE)
+        post.replace_checkpoint(tmp,root/QUEUE)
     finally:tmp.unlink(missing_ok=True)
 
 def view(root):

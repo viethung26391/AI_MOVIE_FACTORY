@@ -17,7 +17,7 @@ def save(root,index):
     try:
         with tmp.open("x",encoding="utf-8") as f:
             json.dump(index,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,root/INDEX)
+        post.replace_checkpoint(tmp,root/INDEX)
     finally:tmp.unlink(missing_ok=True)
 
 def bindings(root):

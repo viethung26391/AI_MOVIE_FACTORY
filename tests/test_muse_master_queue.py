@@ -2,7 +2,7 @@
 import json, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock,patch
+from unittest.mock import Mock,patch,DEFAULT
 from app import muse_master_live as m, muse_master_queue as q, muse_direct_connection as d, muse_auto_production as auto
 from app import muse_movie_pilot as pilot
 
@@ -19,6 +19,26 @@ class MasterQueueTests(unittest.TestCase):
         self.patcher.start();self.addCleanup(self.patcher.stop)
     def add(self,name="CHAR_001",action="master_submit",**extra):
         return q.enqueue(self.root,self.p,self.aspect,{"asset":name,"action":action,"approve":True,**extra},pilot)
+    def test_windows_replace_retries_without_new_provider_request(self):
+        self.add()
+        original=q.post.os.replace
+        error=PermissionError("simulated sharing denial")
+        error.winerror=5
+        with patch.object(q.post.os,"replace",side_effect=[error,error,DEFAULT],wraps=original) as replace, patch("time.sleep") as sleep:
+            q.control(self.root,"master_queue_pause")
+        self.assertEqual(replace.call_count,3)
+        self.assertEqual(sleep.call_count,2)
+        self.assertFalse(q.read(self.root)["running"])
+        self.send.assert_not_called()
+    def test_persistent_windows_denial_keeps_old_checkpoint(self):
+        self.add()
+        before=(self.root/q.QUEUE).read_bytes()
+        error=PermissionError("simulated sharing denial");error.winerror=5
+        with patch.object(q.post.os,"replace",side_effect=error) as replace,patch("time.sleep"):
+            with self.assertRaises(PermissionError):q.control(self.root,"master_queue_pause")
+        self.assertEqual(replace.call_count,9)
+        self.assertEqual((self.root/q.QUEUE).read_bytes(),before)
+        self.send.assert_not_called()
     def test_queue_capacity_pause_and_duplicate(self):
         self.assertEqual(self.add()["state"],"QUEUED")
         self.add("PROP_001")
@@ -73,6 +93,8 @@ class MasterQueueTests(unittest.TestCase):
         self.assertEqual(d.diagnostic_code("HTTP 429: secret-token-data"),"HTTP_429")
         self.assertEqual(d.provider_diagnostic({"error":{"code":"quota_exceeded","message":"private"},"gateway_raw":{}}),"QUOTA_OR_CREDIT")
         self.assertEqual(d.diagnostic_code("arbitrary private data"),"PROVIDER_REASON_UNKNOWN")
+        self.assertEqual(d.diagnostic_code("这条视频我这次做不出来"),"PROVIDER_DECLINED")
+        self.assertFalse(auto.retryable({"state":"FAILED","diagnostic_code":"PROVIDER_DECLINED"}))
     def test_preflight_failure_retries_without_submission(self):
         self.add()
         self.sdk.from_saved.return_value.discover.return_value={"providers":{"muse":{"state":"UNREACHABLE"}}}
