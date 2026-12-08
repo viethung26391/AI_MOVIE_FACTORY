@@ -3,7 +3,7 @@ import threading, unittest, tempfile, time
 from pathlib import Path
 from unittest.mock import Mock, patch
 from app import muse_parallel_submit as parallel, muse_direct_connection as direct
-from app import muse_auto_production as auto, muse_shot_cards as cards, muse_movie_pilot as pilot
+from app import muse_auto_production as auto, muse_shot_cards as cards, muse_movie_pilot as pilot, muse_master_queue as mq, muse_master_live as master
 
 class ParallelTests(unittest.TestCase):
     def test_concurrent_requests_and_serial_commit(self):
@@ -52,4 +52,21 @@ class ParallelTests(unittest.TestCase):
                 self.assertEqual(auto.read(root)["episodes"]["1"]["items"]["1"]["state"],"SENT")
                 q["running"]=True;q["items"]["1"]["retry_count"]=2;auto.write(root,d);auto.reconcile(root,pilot)
                 self.assertEqual(auto.read(root)["episodes"]["1"]["items"]["1"]["state"],"FAILED")
+    def test_master_retry_new_version_only_and_pause(self):
+        with tempfile.TemporaryDirectory() as td:
+            base=Path(td).resolve();p={"masterAssets":[]};aspect="9:16"
+            root=base/("muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]);root.mkdir()
+            task="master-"+"a"*40
+            master.save_jobs(root,{"CHAR":{"task":task,"state":"FAILED","diagnostic_code":"HTTP_503","version":1,"history":[]}})
+            marker=root/(task+".submit.json");marker.write_text("{}")
+            d={"project":p,"aspect":aspect,"running":True,"items":{"CHAR":{"state":"SENT","action":"master_submit","expected_task":None,"queued_at":master.now()}}}
+            mq.write(root,d);mq.reconcile(root,pilot)
+            q=mq.read(root)["items"]["CHAR"]
+            self.assertEqual((q["action"],q["state"],q["expected_task"],q["retry_count"]),("master_regenerate","QUEUED",task,1))
+            self.assertTrue(marker.exists())
+            self.assertFalse(mq.dispatch(root,pilot,1))
+            d=mq.read(root);d["items"]["CHAR"].update(state="SENT",expected_task=None,retry_count=2);mq.write(root,d)
+            mq.reconcile(root,pilot);self.assertEqual(mq.read(root)["items"]["CHAR"]["state"],"FAILED")
+            d["running"]=False;d["items"]["CHAR"].update(state="SENT",retry_count=0);mq.write(root,d);mq.reconcile(root,pilot)
+            self.assertEqual(mq.read(root)["items"]["CHAR"]["state"],"SENT")
 if __name__=="__main__":unittest.main()
