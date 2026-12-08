@@ -271,10 +271,11 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
 </script>
 <script>
 (function(){
- const pages={1:'Thư viện bộ phim',2:'ADD JSON',3:'Tạo Master',7:'Làm phim',8:'Duyệt cảnh / làm lại',9:'Ghép & cắt phim',11:'Nhật ký hoạt động',12:'Cài đặt Muse2API',14:'Upscale 2K / 4K',15:'Xuất phim'};
- const stages=[2,3,7,8,9,14,15],aux=[12,11];
+ const pages={1:'Thư viện bộ phim',2:'ADD JSON',3:'Tạo Master',7:'Làm phim',8:'Duyệt cảnh / làm lại',9:'Ghép & cắt phim',11:'Nhật ký hoạt động',12:'Cài đặt Muse2API',14:'Upscale 2K / 4K',15:'Xuất phim',16:'Quản lý / thùng rác'};
+ const stages=[2,3,7,8,9,14,15],aux=[16,12,11];
  const layout=document.querySelector('.layout'),top=document.querySelector('.top');
  const nav=document.createElement('aside');nav.className='studio-nav';const navBtn=(i,label)=>'<button data-studio="'+i+'"><span class="navnum">'+label+'</span>'+esc(pages[i])+'</button>';nav.innerHTML='<div class="brand2">HUNGPV · MUSE</div><div class="subbrand">MOVIE FACTORY PRO · OBSIDIAN</div><div class="eyebrow" style="padding:9px">QUY TRÌNH SẢN XUẤT</div>'+stages.map((i,n)=>navBtn(i,String(n+1).padStart(2,'0'))).join('')+'<details><summary style="padding:12px 9px;cursor:pointer;color:#9bb5c9">Cài đặt & nhật ký</summary>'+aux.map(i=>navBtn(i,'·')).join('')+'</details><footer>LOCAL WORKSPACE · 720p<br>MUSE2API DIRECT · NO OTHER AI API</footer>';document.body.prepend(nav);
+ const adminBtn=document.createElement('button');adminBtn.textContent='Quản lý phim';adminBtn.className='ghost';adminBtn.onclick=()=>go(16);top.append(adminBtn);
  const status=document.createElement('div');status.className='studio-status';top.after(status);
  const view=document.createElement('main');view.className='studio-content';layout.before(view);
  let page=2,source='DEMO · JSON mẫu',draft='',events=[],masterFiles={},sceneFiles={},library={};
@@ -364,12 +365,57 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  const preview=(file,type)=>file?'<div class="studio-preview">'+(type==='video'?'<video controls preload="metadata" src="'+esc(file.url)+'"></video>':'<img alt="Ảnh local" src="'+esc(file.url)+'">')+'</div>':'<div class="studio-preview">Chưa có '+(type==='video'?'video':'ảnh')+'</div>';
  window.museNavigate=n=>go(n);
  function go(n){page=n;render();if(n===3&&window.museMasterRegistry)window.museMasterRegistry().catch(e=>toast(e.message));}
+
+ let adminBusy=false;
+ const resetModes=[
+  ['post','Làm lại hậu kỳ','Chỉ tập được chọn. Bỏ bản ghép, gói Gemini, điểm cắt, bản xuất và upscale; giữ Master và video nguồn.'],
+  ['episode','Làm lại tập hiện tại','Đặt lại video và hậu kỳ của tập được chọn; giữ Master. Tập khác có thể cần kiểm tra lại nếu dùng cảnh nối tiếp.'],
+  ['video','Làm lại toàn bộ video','Đặt lại tất cả các tập, video và hậu kỳ; giữ Master và JSON.'],
+  ['all','Làm lại toàn bộ phim','Đặt lại Master, toàn bộ video và hậu kỳ; giữ JSON kịch bản.'],
+  ['delete','Xóa dự án vào thùng rác','Đưa toàn bộ workspace vào thùng rác. Không xóa vĩnh viễn.']
+ ];
+ const modeTitle=m=>resetModes.find(x=>x[0]===m)?.[1]||(m==='before_restore'?'Trước khi khôi phục':m);
+ const purgeCache=(root,eps)=>{if(window.museForgetProjectDrafts)window.museForgetProjectDrafts(project,root,eps);release(loaded);release(masterFiles);release(sceneFiles);loaded={};approved={};masterFiles={};sceneFiles={};liveMasters=Object.create(null);liveMasterJobs=Object.create(null);masterSelected=new Set();masterQueue={running:false,items:{}};masterBatch={busy:false,total:0,done:0,ok:0,failed:0,errors:[]}};
+ function renderProjectManagement(){
+  view.innerHTML=heading('QUẢN LÝ & LÀM LẠI PHIM PRO','Dữ liệu cũ được giữ trong bản sao có thể khôi phục. Không tự gửi lại nhiệm vụ Muse.','<div id="projectAdminStatus" class="muted">Đang kiểm tra workspace…</div>')+'<div id="projectAdminBody"></div>';
+  const bound=project,boundAspect=aspect,body=$('projectAdminBody'),status=$('projectAdminStatus');
+  const alive=()=>page===16&&bound===project&&boundAspect===aspect&&body.isConnected;
+  if(!window.museProjectAdmin){status.textContent='Mở ứng dụng bằng launcher Desktop.';return}
+  Promise.all([window.museProjectAdmin('project_manage'),window.museProjectAdmin('project_trash_list')]).then(([x,trash])=>{
+   if(!alive())return;
+   status.textContent='Dự án: '+project.title+' · '+aspect+' · '+(x.pending?'Có thao tác dở dang':x.deleted?'Đã chuyển vào thùng rác':x.blockers.length?'Còn nhiệm vụ chưa xác minh':'Sẵn sàng quản lý');
+   const blockers=x.blockers.length?'<div class="notice"><b>Phải xác minh nhiệm vụ đang chạy trước khi làm lại:</b><p>'+x.blockers.map(esc).join('<br>')+'</p><small>Khi bấm làm lại, tool sẽ tạm dừng hàng đợi; không hủy job đang chạy và không gửi lại.</small></div>':'';
+   const opts=(project.episodes||[]).map((e,i)=>'<option value="'+e.episodeNumber+'" '+(i===ep?'selected':'')+'>Tập '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('');
+   const choices='<section class="studio-panel"><label class="label">Tập muốn làm lại</label><select id="projectResetEpisode">'+opts+'</select><div class="studio-grid">'+resetModes.map(([m,t,d])=>'<section class="studio-panel"><h3>'+esc(t)+'</h3><p>'+esc(d)+'</p><button data-project-reset="'+m+'" '+(x.pending||(x.deleted&&m!=='all')?'disabled':'')+' '+(m==='delete'?'style="color:#ff9b9b"':'')+'>Xác nhận phạm vi</button></section>').join('')+'</div></section>';
+   const list=(trash.snapshots||[]).map(v=>'<div class="studio-panel"><b>'+esc(v.title||v.project_id)+'</b><p>'+esc(modeTitle(v.mode))+(v.episode?' · Tập '+v.episode:'')+' · '+esc(new Date(v.created_at).toLocaleString('vi-VN'))+' · '+esc(v.aspect||'')+'</p><small class="mono muted">'+esc(v.snapshot_id)+'</small><div class="studio-tools"><button data-project-restore="'+esc(v.project_id)+':'+esc(v.snapshot_id)+'">Khôi phục bản sao</button></div></div>').join('');
+   body.innerHTML=blockers+(x.pending?'<section class="studio-panel"><p>Checkpoint quản lý bị gián đoạn. Khôi phục trước khi tiếp tục.</p><button id="projectRepair">Khôi phục checkpoint</button></section>':choices)+'<section class="studio-panel"><h2>THÙNG RÁC & BẢN SAO</h2><p>Khôi phục sẽ thay toàn bộ workspace của đúng dự án bằng bản đã lưu; workspace hiện tại cũng được đưa vào thùng rác. Các hàng đợi sau khôi phục vẫn tạm dừng.</p>'+(list||'<p class="muted">Chưa có bản sao.</p>')+'</section>';
+   const run=async(fn)=>{if(adminBusy||masterBatch.busy){toast('Đang có thao tác xử lý; vui lòng kiểm tra lại.');return}adminBusy=true;body.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent='Đang xử lý dữ liệu local, không gửi Muse…';try{await fn()}catch(e){toast(e.message);if(alive())status.textContent=e.message}finally{adminBusy=false;if(page===16)renderProjectManagement()}};
+   body.querySelectorAll('[data-project-reset]').forEach(b=>b.onclick=()=>{const mode=b.dataset.projectReset,episode=Number($('projectResetEpisode')?.value);if(!confirm(modeTitle(mode)+'? '+resetModes.find(v=>v[0]===mode)[2]+'\nDự án: '+project.title+'\nSao lưu trước khi đặt lại, tạm dừng các hàng đợi và không tự gửi Muse.'))return;run(async()=>{
+     const r=await window.museProjectAdmin('project_reset',{mode,episode,confirm:true});
+     if(!alive())return;
+     purgeCache(r.root,r.episodes);
+     if(r.deleted){for(const [k,v] of Object.entries(library))if(v.aspect===aspect&&JSON.stringify(v.project)===JSON.stringify(project))delete library[k];saveLibrary()}
+     else{const key=project.seriesId||project.title;library[key]={project:structuredClone(project),aspect};saveLibrary()}
+     note(modeTitle(mode)+' · '+project.title);toast('Đã đưa dữ liệu cũ vào thùng rác. Không gửi Muse.');
+   })});
+   body.querySelectorAll('[data-project-restore]').forEach(b=>b.onclick=()=>{const [project_id,snapshot_id]=b.dataset.projectRestore.split(':');const v=(trash.snapshots||[]).find(t=>t.project_id===project_id&&t.snapshot_id===snapshot_id);if(!v||!confirm('Khôi phục '+v.title+'? Toàn bộ trạng thái hiện tại của dự án đó sẽ được sao lưu rồi thay bằng bản đã chọn. Hàng đợi vẫn tạm dừng.'))return;run(async()=>{
+     const r=await window.museProjectAdmin('project_restore',{project_id,snapshot_id,confirm:true});
+     if(!alive())return;
+     purgeCache(r.root,r.episodes);
+     project=r.project;aspect=r.aspect;ep=sh=0;source='Bản sao đã khôi phục';
+     const key=project.seriesId||project.title;library[key]={project:structuredClone(project),aspect};saveLibrary();
+     note('Khôi phục dự án: '+project.title);toast('Đã khôi phục; hàng đợi tạm dừng.');refresh();go(16);
+   })});
+   if($('projectRepair'))$('projectRepair').onclick=()=>{if(confirm('Khôi phục checkpoint quản lý dở dang?'))run(async()=>{const r=await window.museProjectAdmin('project_repair',{confirm:true});purgeCache(r.root,(project.episodes||[]).map(e=>e.episodeNumber));toast('Đã khôi phục checkpoint.')})};
+  }).catch(e=>{if(alive())status.textContent=e.message});
+ }
  function render(){
   const t=stats();
   status.innerHTML='<b>'+esc(project.title)+'</b><span>'+t.episodes+' tập · '+t.shots+' shot · '+t.master+' Master khai báo</span><span>720p · '+esc(aspect)+'</span><span>'+esc(source)+'</span>';
   nav.querySelectorAll('button').forEach(x=>x.classList.toggle('active',Number(x.dataset.studio)===(page===1?2:page)));
   layout.classList.toggle('hidden',page!==5);view.classList.toggle('hidden',page===5);
   if(page===5)return;
+  if(page===16){renderProjectManagement();return}
   if([8,9,14,15].includes(page)){
    const labels={8:['04 · DUYỆT CẢNH','Xem liên tục, duyệt và tạo lại các cảnh. Dùng chung video nguồn 720p.'],9:['05 · GHÉP & CẮT PHIM','Timeline tự điền theo kịch bản · Gemini JSON · dựng 720p.'],14:['06 · UPSCALE','Chọn bản dựng 720p đã có; không dựng lại hoặc gửi Muse.'],15:['07 · XUẤT PHIM','Duyệt bản cuối và tải MP4 đã xác minh.']};
    view.innerHTML=heading(...labels[page],'<label class="label">Tập đang xử lý</label><select id="studioEpisode">'+project.episodes.map((e,i)=>'<option value="'+i+'" '+(i===ep?'selected':'')+'>EP '+e.episodeNumber+' · '+esc(e.title)+'</option>').join('')+'</select>')+'<div id="postMount"></div>';
@@ -470,7 +516,7 @@ $('durationBtn').onclick=showDurationPlanner;$('planBtn').onclick=showDurationPl
  $('saveBtn').onclick=saveProject;
  $('importBtn').hidden=true;$('planBtn').hidden=true;$('durationBtn').hidden=true;
  $('saveBtn').textContent='Lưu dự án';
- const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.8.1 · MASTER DIAGNOSTICS';top.insertBefore(projectLabel,$('saveBtn'));
+ const projectLabel=document.createElement('span');projectLabel.className='tag';projectLabel.textContent='DESKTOP V2.8.2 · PROJECT MANAGEMENT';top.insertBefore(projectLabel,$('saveBtn'));
  render();
 })();
 </script></body></html>
