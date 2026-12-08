@@ -63,22 +63,36 @@ def control(root,action):
     else:raise ValueError("Unknown queue control")
     write(root,d);return {"state":"MASTER_QUEUE_UPDATED","queue":view(root)}
 
+PRECHECK_RETRY_CODES={"CONNECTION","TIMEOUT","NO_AVAILABLE_ACCOUNT","RATE_LIMIT","HTTP_408","HTTP_429","HTTP_500","HTTP_502","HTTP_503","HTTP_504","PREFLIGHT_UNREACHABLE"}
+
 def reconcile(root,pilot):
     from . import muse_auto_production as auto
     d=read(root);p=d.get("project");aspect=d.get("aspect")
     if not d.get("running") or not p or aspect not in post.ASPECTS or root.name!="muse-direct-"+pilot.digest({"project":p,"aspect":aspect})[:24]:return
     index=m.jobs(root);rows=m.read(root);changed=False
     for name,q in d["items"].items():
-        if q.get("state")!="SENT":continue
-        j=index.get(name)
+        phase=q.get("state");j=index.get(name)
+        if rows.get(name,{}).get("approved"):continue
+        if phase=="BLOCKED":
+            # The dispatch catch established no new attempt checkpoint. Retain the original intent.
+            if (j or {}).get("task")==q.get("expected_task") and q.get("error") in PRECHECK_RETRY_CODES and q.get("retry_count",0)<auto.RETRY_LIMIT:
+                q.update(state="QUEUED",retry_count=q.get("retry_count",0)+1,retry_at=time.time()+15,last_failure=q["error"]);q.pop("error",None);changed=True
+            continue
+        if phase not in ("SENT","UNVERIFIED","FAILED"):continue
         if not j or j.get("task")==q.get("expected_task"):continue
         if j.get("state")=="MEDIA_VERIFIED":q["state"]="DONE";changed=True
-        elif j.get("state")=="SUBMISSION_UNVERIFIED":q["state"]="UNVERIFIED";changed=True
+        elif j.get("state")=="SUBMISSION_UNVERIFIED" and phase!="UNVERIFIED":q["state"]="UNVERIFIED";changed=True
+        elif j.get("state") in ("PROCESSING","DOWNLOADING","RECOVERY_REQUIRED","STATUS_UNKNOWN") and phase=="UNVERIFIED":q["state"]="SENT";changed=True
         elif j.get("state")=="FAILED":
             n=q.get("retry_count",0)
-            if auto.retryable(j) and n<auto.RETRY_LIMIT and not rows.get(name,{}).get("approved"):
+            # A known local no-send failure is safe to regenerate. Unknown submission is not.
+            local_no_send=j.get("submission_state")=="NOT_SENT" and j.get("diagnostic_code")=="LOCAL_RESERVATION_FAILED"
+            if (auto.retryable(j) or local_no_send) and n<auto.RETRY_LIMIT and not rows.get(name,{}).get("approved"):
                 q.update(action="master_regenerate",state="QUEUED",expected_task=j["task"],retry_count=n+1,retry_at=time.time()+15,queued_at=m.now(),last_failure=j.get("diagnostic_code"))
-            else:q.update(state="FAILED",last_failure=j.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN")
+            else:
+                failure=j.get("diagnostic_code") or "PROVIDER_REASON_UNKNOWN"
+                if phase=="FAILED" and q.get("last_failure")==failure:continue
+                q.update(state="FAILED",last_failure=failure)
             changed=True
     if changed:write(root,d)
 
